@@ -4,6 +4,8 @@ import Hemoterm.Style
 import Hemoterm.Op
 import Hemoterm.Term
 import Hemoterm.Emit
+import Hemoterm.Proofs.Style
+import Hemoterm.Proofs.Rows
 import Hemoterm.Patch
 import Hemoterm.Commit
 import Hemoterm.Session

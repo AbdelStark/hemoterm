@@ -1,0 +1,142 @@
+namespace hemoterm.tui
+
+fn transcript_status() -> Status {
+    Status {
+        model: "model-a",
+        tokens_in: 12,
+        tokens_out: 34,
+        branch: "main",
+        fuel_left: Option.Some(9),
+        mode: "ask",
+    }
+}
+
+fn transcript_user(text: str) -> Block {
+    Block.User { text: text.clone() }
+}
+
+fn transcript_blocks(n: u64) -> Vec<Block> {
+    let blocks = Vec.new<Block>()
+    for i in 0u64..n {
+        let text = "line "
+        std.text.push_u64(mut text, i)
+        blocks.push(transcript_user(text))
+    }
+    blocks
+}
+
+fn transcript_view(move blocks: Vec<Block>, scroll: ScrollPos) -> View {
+    View {
+        blocks,
+        scroll,
+        editor: Editor.new(),
+        overlay: Overlay.None,
+        status: transcript_status(),
+    }
+}
+
+fn transcript_row(g: Grid, t: Tables, row: u16) -> str {
+    layout_trim(layout_test_row(g, t, row))
+}
+
+fn transcript_paint_view(rows: u16, cols: u16, view: View, mut cache: LineCache) -> (Grid, Tables, Option<Scroll>) {
+    let g = Grid.blank(Size { rows, cols })
+    let t = Tables.empty()
+    let (_, hint) = draw(view, mut cache, mut g, mut t)
+    (g, t, hint)
+}
+
+fn transcript_height(rows: u16, cols: u16) -> u16 {
+    layout_regions(rows, 1, 0).transcript
+}
+
+test "transcript user and notice blocks wrap as plain text" {
+    let blocks = Vec.new<Block>()
+    blocks.push(transcript_user("hello from the user"))
+    blocks.push(Block.Notice { level: Level.Warn, text: "disk is full" })
+    blocks.push(Block.Notice { level: Level.Error, text: "turn failed" })
+    let cache = LineCache.new()
+    let (g, t, hint) = transcript_paint_view(24, 80, transcript_view(blocks, ScrollPos.Tail), mut cache)
+    assert hint is .None
+    assert transcript_row(g, t, 0) == "hello from the user"
+    assert transcript_row(g, t, 1) == "warn: disk is full"
+    assert transcript_row(g, t, 2) == "error: turn failed"
+}
+
+test "transcript with 10000 blocks lays out only visible blocks plus one" {
+    let cache = LineCache.new()
+    let (g, t, _) = transcript_paint_view(24, 80, transcript_view(transcript_blocks(10000), ScrollPos.Tail), mut cache)
+    let visible = transcript_height(24, 80).to_u64()
+    assert cache.entries.len() <= visible + 1
+    assert cache.entries.len() >= visible
+    assert transcript_row(g, t, 0) == "line 9978"
+    assert transcript_row(g, t, visible.to_u16() - 1) == "line 9999"
+}
+
+test "transcript 1000 appended lines leave a paged-up view unchanged" {
+    let cache = LineCache.new()
+    let blocks = transcript_blocks(40)
+    let (_, _, _) = transcript_paint_view(24, 80, transcript_view(blocks, ScrollPos.Tail), mut cache)
+    let paged = transcript_blocks(40)
+    let (before, bt, _) = transcript_paint_view(24, 80, transcript_view(paged, ScrollPos.At { block: 0, line: 0 }), mut cache)
+    let height = transcript_height(24, 80)
+    let snap = Vec.new<str>()
+    for row in 0u16..height {
+        snap.push(transcript_row(before, bt, row))
+    }
+    let grown = transcript_blocks(1040)
+    let (after, at, _) = transcript_paint_view(24, 80, transcript_view(grown, ScrollPos.At { block: 0, line: 0 }), mut cache)
+    for row in 0u16..height {
+        let .Some(want) = snap.get_view(row.to_u64()) else { assert false }
+        assert transcript_row(after, at, row) == want
+    }
+    assert transcript_row(after, at, 0) == "line 0"
+    assert layout_test_row(after, at, 23).contains("below")
+}
+
+test "transcript changing the width drops old entries" {
+    let cache = LineCache.new()
+    let blocks = transcript_blocks(8)
+    let (_, _, _) = transcript_paint_view(24, 80, transcript_view(blocks, ScrollPos.Tail), mut cache)
+    assert cache.entries.len() > 0
+    let i: u64 = 0
+    while i < cache.entries.len() {
+        let .Some(entry) = cache.entries.get_view(i) else { assert false }
+        assert entry.width == 80
+        i = i + 1
+    }
+    let again = transcript_blocks(8)
+    let (_, _, _) = transcript_paint_view(24, 40, transcript_view(again, ScrollPos.Tail), mut cache)
+    assert cache.entries.len() > 0
+    i = 0
+    while i < cache.entries.len() {
+        let .Some(entry) = cache.entries.get_view(i) else { assert false }
+        assert entry.width == 40
+        i = i + 1
+    }
+}
+
+test "transcript wraps a long user line and relays out after a revision" {
+    let blocks = Vec.new<Block>()
+    blocks.push(transcript_user("abcdefghijklmnopqrstuvwxyz"))
+    let cache = LineCache.new()
+    let (g, t, _) = transcript_paint_view(5, 20, transcript_view(blocks, ScrollPos.Tail), mut cache)
+    assert transcript_row(g, t, 0) == "abcdefghijklmnopqrst"
+    assert transcript_row(g, t, 1) == "uvwxyz"
+    let changed = Vec.new<Block>()
+    changed.push(transcript_user("short"))
+    let (next, nt, _) = transcript_paint_view(5, 20, transcript_view(changed, ScrollPos.Tail), mut cache)
+    assert transcript_row(next, nt, 0) == "short"
+    assert transcript_row(next, nt, 1) == ""
+}
+
+test "transcript tail advance returns a scroll hint" {
+    let cache = LineCache.new()
+    let (_, _, first) = transcript_paint_view(24, 80, transcript_view(transcript_blocks(40), ScrollPos.Tail), mut cache)
+    assert first is .None
+    let (_, _, hint) = transcript_paint_view(24, 80, transcript_view(transcript_blocks(41), ScrollPos.Tail), mut cache)
+    let .Some(scroll) = hint else { assert false }
+    assert scroll.top == 0
+    assert scroll.bottom == transcript_height(24, 80)
+    assert scroll.n == 1
+}

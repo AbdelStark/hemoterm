@@ -1,0 +1,9 @@
+name = "hemoterm"
+defaultTargets = ["Hemoterm", "hemoterm-spec"]
+
+[[lean_lib]]
+name = "Hemoterm"
+
+[[lean_exe]]
+name = "hemoterm-spec"
+root = "Main"

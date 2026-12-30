@@ -81,6 +81,11 @@ theorem cellLead_scalar (tables : Tables) (cell : Cell) (h : cell.glyph < cluste
     cellLead tables cell = cellChar cell := by
   simp [cellLead, cellChar, glyphChars_scalar tables cell h]
 
+theorem cellLead_cons (tables : Tables) (cell : Cell) (c : Char) (rest : List Char)
+    (h : glyphChars tables cell.glyph = c :: rest) :
+    cellLead tables cell = c := by
+  simp [cellLead, h]
+
 theorem char_ofNat_glyph (cell : Cell) (h : cell.glyph.isValidChar) :
     (Char.ofNat cell.glyph).toNat = cell.glyph := by
   simp [Char.ofNat, h, Char.ofNatAux, Char.toNat]

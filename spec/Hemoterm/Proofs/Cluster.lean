@@ -114,6 +114,22 @@ theorem writesContinueWalk_cons (pending : List Char) (d : Char) (ds : List Char
   simp [Hemoterm.Grapheme.writesContinue.writesContinueWalk, Bool.and_eq_true] at h
   exact h
 
+theorem applyWrite_start_pending (adv : Adversary) (t : Term) (row col : Nat) (c : Char)
+    (hp : t.pos = .known row col)
+    (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
+    (hcont : Hemoterm.Grapheme.continuesCluster t.pending c = false) :
+    (applyWrite adv t c).pending = [c] ∧
+      (applyWrite adv t c).clusterRow = row ∧
+      (applyWrite adv t c).clusterCol = col ∧
+      (applyWrite adv t c).grid =
+        (paintText adv t row col (String.singleton c)).grid := by
+  have hrow : t.rowOf = row := rowOf_known t row col hp
+  have hcol : t.colOf adv = col := colOf_known adv t row col hp
+  have hbounds : ¬ (row ≥ t.grid.size.rows ∨ col ≥ t.grid.size.cols) := by
+    omega
+  rw [applyWrite_no_continue adv t c hcont]
+  simp [hrow, hcol, hbounds]
+
 theorem applyWrite_fresh_pending (adv : Adversary) (t : Term) (row col : Nat) (c : Char)
     (hp : t.pos = .known row col)
     (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
@@ -122,15 +138,8 @@ theorem applyWrite_fresh_pending (adv : Adversary) (t : Term) (row col : Nat) (c
       (applyWrite adv t c).clusterRow = row ∧
       (applyWrite adv t c).clusterCol = col ∧
       (applyWrite adv t c).grid =
-        (paintText adv t row col (String.singleton c)).grid := by
-  have hcont : Hemoterm.Grapheme.continuesCluster t.pending c = false := by
-    simp [hpend, continuesCluster_nil]
-  have hrow : t.rowOf = row := rowOf_known t row col hp
-  have hcol : t.colOf adv = col := colOf_known adv t row col hp
-  have hbounds : ¬ (row ≥ t.grid.size.rows ∨ col ≥ t.grid.size.cols) := by
-    omega
-  rw [applyWrite_no_continue adv t c hcont]
-  simp [hrow, hcol, hbounds]
+        (paintText adv t row col (String.singleton c)).grid :=
+  applyWrite_start_pending adv t row col c hp hr hc (by simp [hpend, continuesCluster_nil])
 
 theorem runWrites_continue (adv : Adversary) (t : Term) (row col : Nat)
     (pending rest : List Char)
@@ -691,16 +700,16 @@ theorem run_writes_row_length (adv : Adversary) (t : Term) (chars : List Char) (
   | cons c rest ih =>
     rw [run_map_write_cons, ih, stepOp_write_grid, applyWrite_row_length]
 
-theorem stepOp_fresh_pending (adv : Adversary) (t : Term) (row col : Nat) (c : Char)
+theorem stepOp_start_pending (adv : Adversary) (t : Term) (row col : Nat) (c : Char)
     (hp : t.pos = .known row col)
     (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
-    (hpend : t.pending = []) :
+    (hcont : Hemoterm.Grapheme.continuesCluster t.pending c = false) :
     (t.stepOp adv (.write c)).pending = [c] ∧
       (t.stepOp adv (.write c)).clusterRow = row ∧
       (t.stepOp adv (.write c)).clusterCol = col ∧
       (t.stepOp adv (.write c)).grid =
         (paintText adv t row col (String.singleton c)).grid := by
-  have hfresh := applyWrite_fresh_pending adv t row col c hp hr hc hpend
+  have hfresh := applyWrite_start_pending adv t row col c hp hr hc hcont
   refine ⟨?_, ?_, ?_, ?_⟩
   · rw [stepOp_write_pending]
     exact hfresh.1
@@ -751,12 +760,12 @@ theorem run_writes_cluster_state (adv : Adversary) (t : Term) (row col : Nat)
     (c : Char) (rest : List Char)
     (hp : t.pos = .known row col)
     (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
-    (hpend : t.pending = [])
+    (hstart : Hemoterm.Grapheme.continuesCluster t.pending c = false)
     (hw : Hemoterm.Grapheme.writesContinue (c :: rest) = true) :
     (Term.run adv t ((c :: rest).map Op.write)).pending = c :: rest ∧
       (Term.run adv t ((c :: rest).map Op.write)).clusterRow = row ∧
       (Term.run adv t ((c :: rest).map Op.write)).clusterCol = col := by
-  have hfresh := stepOp_fresh_pending adv t row col c hp hr hc hpend
+  have hfresh := stepOp_start_pending adv t row col c hp hr hc hstart
   have hwalk : Hemoterm.Grapheme.writesContinue.writesContinueWalk [c] rest = true := by
     simpa [writesContinue_cons] using hw
   have hcont :=
@@ -769,14 +778,14 @@ theorem run_writes_cluster_grid (adv : Adversary) (t : Term) (row col : Nat)
     (c : Char) (rest : List Char)
     (hp : t.pos = .known row col)
     (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
-    (hpend : t.pending = [])
+    (hstart : Hemoterm.Grapheme.continuesCluster t.pending c = false)
     (hw : Hemoterm.Grapheme.writesContinue (c :: rest) = true) :
     (Term.run adv t ((c :: rest).map Op.write)).grid =
       (paintText adv (Term.run adv t ((c :: rest).dropLast.map Op.write)) row col
         (String.ofList (c :: rest))).grid := by
   cases rest with
   | nil =>
-    have hfresh := stepOp_fresh_pending adv t row col c hp hr hc hpend
+    have hfresh := stepOp_start_pending adv t row col c hp hr hc hstart
     simp [List.map, List.dropLast, Term.run, hfresh.2.2.2]
   | cons d ds =>
     let chars := c :: d :: ds
@@ -787,7 +796,7 @@ theorem run_writes_cluster_grid (adv : Adversary) (t : Term) (row col : Nat)
     have hinit : init = c :: (d :: ds).dropLast := List.dropLast_cons_cons
     have hdrop := writesContinue_dropLast c (d :: ds) hw (List.cons_ne_nil d ds)
     have hstate :=
-      run_writes_cluster_state adv t row col c (d :: ds).dropLast hp hr hc hpend (by
+      run_writes_cluster_state adv t row col c (d :: ds).dropLast hp hr hc hstart (by
         simpa [List.dropLast_cons_cons] using hdrop)
     have hwalk : Hemoterm.Grapheme.writesContinue.writesContinueWalk [c] (d :: ds) = true := by
       simpa [writesContinue_cons] using hw
@@ -876,7 +885,7 @@ theorem run_writes_cluster_cell (adv : Adversary) (t : Term) (row col : Nat)
     (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
     (_hne : t.grid.cells.getD row [] ≠ [])
     (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
-    (hpend : t.pending = [])
+    (hstart : Hemoterm.Grapheme.continuesCluster t.pending c = false)
     (hw : Hemoterm.Grapheme.writesContinue (c :: rest) = true)
     (hnorm : normalize (String.ofList (c :: rest)) = String.ofList (c :: rest))
     (hfit : col + putWidth (String.ofList (c :: rest)) ≤ t.grid.size.cols) :
@@ -889,7 +898,7 @@ theorem run_writes_cluster_cell (adv : Adversary) (t : Term) (row col : Nat)
       { glyph, style := styleIx, kind := if width = 2 then .lead else .narrow } := by
   let text := String.ofList (c :: rest)
   let before := Term.run adv t ((c :: rest).dropLast.map Op.write)
-  have hgrid := run_writes_cluster_grid adv t row col c rest hp hr hc hpend hw
+  have hgrid := run_writes_cluster_grid adv t row col c rest hp hr hc hstart hw
   have hsize : before.grid.size = t.grid.size := run_writes_size adv t _
   have hrB : row < before.grid.size.rows := by
     rw [hsize]
@@ -922,7 +931,7 @@ theorem run_writes_cluster_tail (adv : Adversary) (t : Term) (row col : Nat)
     (hr : row < t.grid.size.rows) (hc : col + 1 < t.grid.size.cols)
     (_hne : t.grid.cells.getD row [] ≠ [])
     (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
-    (hpend : t.pending = [])
+    (hstart : Hemoterm.Grapheme.continuesCluster t.pending c = false)
     (hw : Hemoterm.Grapheme.writesContinue (c :: rest) = true)
     (hnorm : normalize (String.ofList (c :: rest)) = String.ofList (c :: rest))
     (hwidth : putWidth (String.ofList (c :: rest)) = 2) :
@@ -930,7 +939,7 @@ theorem run_writes_cluster_tail (adv : Adversary) (t : Term) (row col : Nat)
     getCell ((Term.run adv t ((c :: rest).map Op.write)).grid.cells.getD row []) (col + 1) =
       { glyph := 0, style := (internStyle before.tables before.pen).2, kind := .tail } := by
   let before := Term.run adv t ((c :: rest).dropLast.map Op.write)
-  have hgrid := run_writes_cluster_grid adv t row col c rest hp hr (by omega) hpend hw
+  have hgrid := run_writes_cluster_grid adv t row col c rest hp hr (by omega) hstart hw
   have hsize : before.grid.size = t.grid.size := run_writes_size adv t _
   have hcB : col + 1 < before.grid.size.cols := by
     rw [hsize]

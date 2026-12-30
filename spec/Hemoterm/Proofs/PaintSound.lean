@@ -379,6 +379,59 @@ theorem pendingReady_after_paint (tables : Tables) (next : Grid) (t1 : Term)
       cases hp
       exact hjeq rfl
 
+theorem paintCols_idle_pos (tables : Tables) (prev next : Grid) (row last : Nat)
+    (hn : Grid.wf tables next = true)
+    (hr : row < next.size.rows)
+    (hcols : last ≤ next.size.cols) :
+    ∀ n pen col, last - col = n →
+      (paintCols tables prev next row last pen col).ops = pen.ops →
+        (paintCols tables prev next row last pen col).pos = pen.pos := by
+  intro n
+  induction n with
+  | zero =>
+    intro pen col hnlen _hops
+    have hge : col ≥ last := by omega
+    rw [paintCols_ge tables prev next row last pen col hge]
+  | succ n ih =>
+    intro pen col hnlen hops
+    by_cases hge : col ≥ last
+    · rw [paintCols_ge tables prev next row last pen col hge]
+    · by_cases hskip : rowSkip prev next row col = true
+      · rw [paintCols_skip tables prev next row last pen col hge hskip] at hops ⊢
+        exact ih pen (col + 1) (by omega) hops
+      · have hskip' : rowSkip prev next row col = false := by
+          cases hs : rowSkip prev next row col <;> simp_all
+        have hlt : col < last := Nat.lt_of_not_ge hge
+        have hcol : col < next.size.cols := Nat.lt_of_lt_of_le hlt hcols
+        by_cases herase : rowErase next row col last = true
+        · rw [paintCols_erase tables prev next row last pen col hge hskip' herase] at hops
+          simp [emitOps, setPen, moveTo, List.append_assoc] at hops
+        · have herase' : rowErase next row col last = false := by
+            cases he : rowErase next row col last <;> simp_all
+          have htail : (cellAt next row col).kind ≠ .tail := (rowSkip_false prev next row col hskip').2
+          have hchars : glyphChars tables (cellAt next row col).glyph ≠ [] :=
+            glyphChars_ne_nil tables (cellAt next row col)
+              (cell_ok_at tables next row col hn hr hcol) htail
+          rw [paintCols_paint tables prev next row last pen col hge hskip' herase'] at hops ⊢
+          obtain ⟨extra, hextra⟩ :=
+            paintCols_extends tables prev next row last (last - (col + 1))
+              (rowPaint tables pen next row col) (col + 1) rfl
+          have hpaintOps := rowPaint_ops tables pen next row col
+          have hlen :
+              pen.ops.length +
+                  (motion pen.pos row col ++
+                    styleTransition pen.style (styleAt tables (cellAt next row col).style) ++
+                    (glyphChars tables (cellAt next row col).glyph).map Op.write ++
+                    extra).length =
+                pen.ops.length := by
+            simpa [hextra, hpaintOps, List.append_assoc] using congrArg List.length hops
+          simp [List.length_append, List.length_map] at hlen
+          cases hlist : glyphChars tables (cellAt next row col).glyph with
+          | nil => exact (hchars hlist).elim
+          | cons _ _ =>
+            rw [hlist] at hlen
+            simp at hlen
+
 theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
     (row last : Nat)
     (hp : Grid.wf tables prev = true)
@@ -394,18 +447,19 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
       col ≤ last →
       t.grid.size = next.size →
       t.pen = pen.style →
-      t.pos = pen.pos →
+      PosAgrees t.pos pen.pos →
       styleOk t.pen = true →
       tablesPrefix tables t.tables →
       RowInv (prev.cells.getD row []) (next.cells.getD row [])
         (t.grid.cells.getD row []) col next.size.cols →
-      pendingReady tables t next row col →
+      pendingReady tables t next row col ∨ (∃ r, pen.pos = .arbitrary r) →
       let pen' := paintCols tables prev next row last pen col
       let t' := Term.run adv t (pen'.ops.drop pen.ops.length)
       RowInv (prev.cells.getD row []) (next.cells.getD row [])
           (t'.grid.cells.getD row []) last next.size.cols ∧
         t'.pen = pen'.style ∧
-        t'.pos = pen'.pos ∧
+        PosAgrees t'.pos pen'.pos ∧
+        (pen'.ops = pen.ops ∨ t'.pos = pen'.pos) ∧
         styleOk t'.pen = true ∧
         tablesPrefix tables t'.tables ∧
         t'.grid.size = next.size ∧
@@ -419,14 +473,16 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
     have hge : col ≥ last := by omega
     have heq : col = last := Nat.le_antisymm hle hge
     subst heq
-    simp [paintCols_ge tables prev next row col pen col hge, Term.run]
+    rw [paintCols_ge tables prev next row col pen col hge]
+    simp [Term.run]
     exact ⟨hinv, hpen, hpos, hpenOk, hpref, htsize⟩
   | succ n ih =>
     intro t pen col hnlen hle htsize hpen hpos hpenOk hpref hinv hready
     by_cases hge : col ≥ last
     · have heq : col = last := Nat.le_antisymm hle hge
       subst heq
-      simp [paintCols_ge tables prev next row col pen col hge, Term.run]
+      rw [paintCols_ge tables prev next row col pen col hge]
+      simp [Term.run]
       exact ⟨hinv, hpen, hpos, hpenOk, hpref, htsize⟩
     · have hlt : col < last := Nat.lt_of_not_ge hge
       have hcols : last ≤ next.size.cols := by
@@ -452,17 +508,77 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
             have htail' : (getCell (next.cells.getD row []) col).kind = .tail := by
               simpa [cellAt_row] using htail
             exact rowInv_skip_tail _ _ _ col next.size.cols hinv hcol htail'
-        have hready' := pendingReady_skip tables t next row col hready
+        have hready' :
+            pendingReady tables t next row (col + 1) ∨ ∃ r, pen.pos = .arbitrary r := by
+          cases hready with
+          | inl hp => exact Or.inl (pendingReady_skip tables t next row col hp)
+          | inr ha => exact Or.inr ha
         have hrec :=
           ih t pen (col + 1) (by omega) (Nat.succ_le_of_lt hlt) htsize hpen hpos hpenOk
             hpref hinv' hready'
-        simpa [paintCols_skip tables prev next row last pen col hge hskip] using hrec
+        obtain ⟨hinvL, hpenL, hposL, hidleL, hokL, hprefL, hsizeL, hlenL, hotherL⟩ := hrec
+        have hidle' :
+            (paintCols tables prev next row last pen col).ops = pen.ops ∨
+              (Term.run adv t
+                  ((paintCols tables prev next row last pen col).ops.drop
+                    pen.ops.length)).pos =
+                (paintCols tables prev next row last pen col).pos := by
+          rw [paintCols_skip tables prev next row last pen col hge hskip]
+          exact hidleL
+        simpa [paintCols_skip tables prev next row last pen col hge hskip] using
+          And.intro hinvL
+            (And.intro hpenL
+              (And.intro hposL
+                (And.intro hidle'
+                  (And.intro hokL
+                    (And.intro hprefL
+                      (And.intro hsizeL (And.intro hlenL hotherL)))))))
       · have hskip' : rowSkip prev next row col = false := by
           cases hs : rowSkip prev next row col <;> simp_all
+        let tA : Term := { t with pos := pen.pos }
+        have hposA : tA.pos = pen.pos := rfl
+        have hgridA : tA.grid = t.grid := rfl
+        have hreadyA : pendingReady tables tA next row col := by
+          cases hpos with
+          | inl heq =>
+            have htA : tA = t := by
+              change { t with pos := pen.pos } = t
+              rw [← heq]
+            rw [htA]
+            cases hready with
+            | inl hp => exact hp
+            | inr harb =>
+              obtain ⟨r, hrpos⟩ := harb
+              refine pendingReady_of_pos_other tables t next row col ?_
+              intro j
+              rw [heq, hrpos]
+              simp
+          | inr harb =>
+            obtain ⟨r, hrpos⟩ := harb
+            refine pendingReady_of_pos_other tables tA next row col ?_
+            intro j
+            simp [tA, hrpos]
+        have hinvA :
+            RowInv (prev.cells.getD row []) (next.cells.getD row [])
+              (tA.grid.cells.getD row []) col next.size.cols := by
+          simpa [tA] using hinv
+        have hrunA (rest : List Op) :
+            Term.run adv t (motion pen.pos row col ++ rest) =
+              Term.run adv tA (motion pen.pos row col ++ rest) := by
+          cases hpos with
+          | inl heq =>
+            have htA : tA = t := by
+              change { t with pos := pen.pos } = t
+              rw [← heq]
+            rw [htA]
+          | inr harb =>
+            obtain ⟨r, hrpos⟩ := harb
+            rw [hrpos]
+            exact run_arbitrary_motion_irrel adv t r row col rest
         by_cases herase : rowErase next row col last = true
         · have herased :=
-            erase_row_eq adv tables prev next t pen row col last hp hn hcanon hstyles hsize
-              hr hpen hpos hpenOk hpref htsize hinv hlt hcols herase hskip'
+            erase_row_eq adv tables prev next tA pen row col last hp hn hcanon hstyles hsize
+              hr hpen hposA hpenOk hpref htsize hinvA hlt hcols herase hskip'
           obtain ⟨hpoint, hlenE, hokRow, hpenE, hposE, hstyleE, hprefE, hsizeE, hlenCells,
             hotherE⟩ := herased
           have hprev := row_of_wf tables prev row hp (by rw [hsize]; exact hr)
@@ -472,71 +588,85 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
                 motion pen.pos row col ++ styleTransition pen.style defaultStyle ++
                   [.eraseLine] :=
             paintCols_erase_ops tables prev next row last pen col hge hskip' herase
+          have hrunEq :
+              Term.run adv t
+                  ((paintCols tables prev next row last pen col).ops.drop pen.ops.length) =
+                Term.run adv tA
+                  ((paintCols tables prev next row last pen col).ops.drop pen.ops.length) := by
+            rw [hops]
+            simpa [List.append_assoc] using
+              hrunA (styleTransition pen.style defaultStyle ++ [.eraseLine])
           have hinvL :
               RowInv (prev.cells.getD row []) (next.cells.getD row [])
                 ((Term.run adv t
                     ((paintCols tables prev next row last pen col).ops.drop
                       pen.ops.length)).grid.cells.getD row [])
                 last next.size.cols := by
-            rw [hops]
+            rw [hrunEq, hops]
             exact rowInv_of_row_eq _ _ _ last next.size.cols hokRow hprev.2.1 hnext.2.1
               hlenE (by rw [hprev.1, hsize]) hnext.1 hcols hpoint
-          refine ⟨hinvL, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-          · rw [hops, hpenE, paintCols_erase_style tables prev next row last pen col hge
+          refine ⟨hinvL, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+          · rw [hrunEq, hops, hpenE, paintCols_erase_style tables prev next row last pen col
+              hge hskip' herase]
+          · rw [hrunEq, hops, hposE, paintCols_erase_pos tables prev next row last pen col hge
               hskip' herase]
-          · rw [hops, hposE, paintCols_erase_pos tables prev next row last pen col hge hskip'
-              herase]
-          · rw [hops]
+            exact PosAgrees_eq rfl
+          · refine Or.inr ?_
+            rw [hrunEq, hops, hposE, paintCols_erase_pos tables prev next row last pen col hge
+              hskip' herase]
+          · rw [hrunEq, hops]
             exact hstyleE
-          · rw [hops]
+          · rw [hrunEq, hops]
             exact hprefE
-          · rw [hops]
+          · rw [hrunEq, hops]
             exact hsizeE
-          · rw [hops]
+          · rw [hrunEq, hops]
             exact hlenCells
           · intro other hother
-            rw [hops]
+            rw [hrunEq, hops]
             exact hotherE other hother
         have herase' : rowErase next row col last = false := by
           cases he : rowErase next row col last <;> simp_all
         have hsf := rowSkip_false prev next row col hskip'
         have htail : (cellAt next row col).kind ≠ .tail := hsf.2
-        have hne : t.grid.cells.getD row [] ≠ [] := by
+        have hne : tA.grid.cells.getD row [] ≠ [] := by
           intro hempty
-          have hlen0 : (t.grid.cells.getD row []).length = 0 := by
+          have hlen0 : (tA.grid.cells.getD row []).length = 0 := by
             rw [hempty]
             rfl
           have : next.size.cols = 0 := by
-            rw [← hinv.lenT, hlen0]
+            rw [← hinvA.lenT, hlen0]
           have : next.size.cols ≥ 1 := (wf_unpack tables next hn).2.1
           omega
-        have hlen : (t.grid.cells.getD row []).length = t.grid.size.cols := by
-          rw [hinv.lenT, htsize]
+        have hlen : (tA.grid.cells.getD row []).length = tA.grid.size.cols := by
+          rw [hinvA.lenT, htsize]
         let painted := rowPaint tables pen next row col
-        let t1 := Term.run adv t (painted.ops.drop pen.ops.length)
+        let t1 := Term.run adv tA (painted.ops.drop pen.ops.length)
         have ht1pen : t1.pen = painted.style := by
-          have := rowPaint_run_cluster_pen adv t tables pen next row col hpenOk hpen hpos hn
+          have := rowPaint_run_cluster_pen adv tA tables pen next row col hpenOk hpen hposA hn
             hstyles htsize hr hcol htail
           simpa [t1, painted, rowPaint_style] using this
         have ht1pos : t1.pos = painted.pos :=
-          rowPaint_run_cluster_pos adv t tables pen next row col hpenOk hpen hpos hn hcanonC
-            hstyles htsize hr hcol htail hready
+          rowPaint_run_cluster_pos adv tA tables pen next row col hpenOk hpen hposA hn hcanonC
+            hstyles htsize hr hcol htail hreadyA
         have ht1size : t1.grid.size = next.size := by
-          have := rowPaint_run_cluster_size adv t tables pen next row col hpen hpos
-          simpa [t1, painted, htsize] using this
+          have := rowPaint_run_cluster_size adv tA tables pen next row col hpen hposA
+          have htAsize : tA.grid.size = next.size := by
+            rw [hgridA, htsize]
+          simpa [t1, painted, htAsize] using this
         have ht1pref : tablesPrefix tables t1.tables :=
-          rowPaint_run_cluster_prefix adv t tables pen next row col hpen hpos tables hpref
+          rowPaint_run_cluster_prefix adv tA tables pen next row col hpen hposA tables hpref
         have ht1ok : rowOk (t1.grid.cells.getD row []) = true :=
-          rowPaint_run_cluster_rowOk adv t tables pen next row col hpenOk hpen hpos hn hstyles
-            htsize hr hcol hne hlen hinv.ok htail hready
+          rowPaint_run_cluster_rowOk adv tA tables pen next row col hpenOk hpen hposA hn hstyles
+            htsize hr hcol hne hlen hinvA.ok htail hreadyA
         have ht1len : (t1.grid.cells.getD row []).length = next.size.cols := by
           have hkeepLen :=
-            rowPaint_run_cluster_length adv t tables pen next row col row hpen hpos
-          rw [hkeepLen, hinv.lenT]
+            rowPaint_run_cluster_length adv tA tables pen next row col row hpen hposA
+          rw [hkeepLen, hinvA.lenT]
         have hcell : getCell (t1.grid.cells.getD row []) col =
             getCell (next.cells.getD row []) col := by
-          have := rowPaint_run_cluster_cell adv t tables pen next row col hpref hcanon hcanonC
-            hstyles hpenOk hpen hpos hn htsize hr hcol hne hlen htail hready
+          have := rowPaint_run_cluster_cell adv tA tables pen next row col hpref hcanon hcanonC
+            hstyles hpenOk hpen hposA hn htsize hr hcol hne hlen htail hreadyA
           simpa [t1, painted, cellAt_row] using this
         have htailW : cellWidth (getCell (next.cells.getD row []) col) = 2 →
             getCell (t1.grid.cells.getD row []) (col + 1) =
@@ -550,46 +680,46 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
             | tail => cases htail hk
             | narrow => simp [hk] at hw'
             | lead => rfl
-          have := rowPaint_run_cluster_tail adv t tables pen next row col hpref hcanon hstyles
-            hpenOk hpen hpos hn htsize hr hcol hne hlen hlead hready
+          have := rowPaint_run_cluster_tail adv tA tables pen next row col hpref hcanon hstyles
+            hpenOk hpen hposA hn htsize hr hcol hne hlen hlead hreadyA
           simpa [t1, painted, cellAt_row] using this
-        have hleft : leftCut (t.grid.cells.getD row []) col = false :=
-          leftCut_false_of_inv _ _ _ col next.size.cols hinv hcol
+        have hleft : leftCut (tA.grid.cells.getD row []) col = false :=
+          leftCut_false_of_inv _ _ _ col next.size.cols hinvA hcol
             (by simpa [cellAt_row] using htail)
         have hkeep : ∀ i, i < next.size.cols → i ≠ col →
             ¬ (cellWidth (getCell (next.cells.getD row []) col) = 2 ∧ i = col + 1) →
-            ¬ (rightCut (t.grid.cells.getD row []) col
+            ¬ (rightCut (tA.grid.cells.getD row []) col
                 (cellWidth (getCell (next.cells.getD row []) col)) = true ∧
               i = col + cellWidth (getCell (next.cells.getD row []) col)) →
             getCell (t1.grid.cells.getD row []) i =
-              getCell (t.grid.cells.getD row []) i := by
+              getCell (tA.grid.cells.getD row []) i := by
           intro i hi hic hwide hright
-          have hi' : i < (t.grid.cells.getD row []).length := by
-            rw [hinv.lenT]
+          have hi' : i < (tA.grid.cells.getD row []).length := by
+            rw [hinvA.lenT]
             exact hi
-          have hiL : ¬ (leftCut (t.grid.cells.getD row []) col = true ∧ i + 1 = col) := by
+          have hiL : ¬ (leftCut (tA.grid.cells.getD row []) col = true ∧ i + 1 = col) := by
             intro hcut
             rw [hleft] at hcut
             cases hcut.1
-          have hk : clusterKeep (t.grid.cells.getD row []) col
+          have hk : clusterKeep (tA.grid.cells.getD row []) col
               (cellWidth (cellAt next row col)) i :=
             ⟨hic, by simpa [cellAt_row] using hwide, hiL,
               by simpa [cellAt_row] using hright⟩
-          have := rowPaint_run_cluster_keep adv t tables pen next row col i hpenOk hpen hpos hn
-            hstyles htsize hr hcol hne hlen hinv.ok htail hi' hk hready
+          have := rowPaint_run_cluster_keep adv tA tables pen next row col i hpenOk hpen hposA hn
+            hstyles htsize hr hcol hne hlen hinvA.ok htail hi' hk hreadyA
           simpa [t1, painted] using this
         have hinv1 :
             RowInv (prev.cells.getD row []) (next.cells.getD row [])
               (t1.grid.cells.getD row []) (col + 1) next.size.cols :=
-          rowInv_paint _ _ _ _ col next.size.cols hinv hcol
+          rowInv_paint _ _ _ _ col next.size.cols hinvA hcol
             (by simpa [cellAt_row] using htail) ht1ok ht1len hcell htailW hkeep
         have hpen1 : styleOk t1.pen = true := by
           rw [ht1pen, rowPaint_style]
           exact styleAt_cell_ok tables next row col hn hstyles hr hcol htail
         have ht1pend :
             t1.pending = glyphChars tables (cellAt next row col).glyph :=
-          rowPaint_run_cluster_pending adv t tables pen next row col hpenOk hpen hpos hn
-            hstyles htsize hr hcol htail hready
+          rowPaint_run_cluster_pending adv tA tables pen next row col hpenOk hpen hposA hn
+            hstyles htsize hr hcol htail hreadyA
         have ht1ready : pendingReady tables t1 next row (col + 1) :=
           pendingReady_after_paint tables next t1 row col hn hr hcol htail
             (by
@@ -598,8 +728,8 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
             ht1pend
         have hrec :=
           ih t1 painted (col + 1) (by omega) (Nat.succ_le_of_lt hlt) ht1size ht1pen
-            ht1pos hpen1 ht1pref hinv1 ht1ready
-        obtain ⟨hinvL, hpenL, hposL, hokL, hprefL, hsizeL, hlenL, hotherL⟩ := hrec
+            (PosAgrees_eq ht1pos) hpen1 ht1pref hinv1 (Or.inl ht1ready)
+        obtain ⟨hinvL, hpenL, hposL, hidleL, hokL, hprefL, hsizeL, hlenL, hotherL⟩ := hrec
         obtain ⟨mid, hmid⟩ := rowPaint_extends tables pen next row col
         obtain ⟨extra, hextra⟩ :=
           paintCols_extends tables prev next row last (last - (col + 1)) painted (col + 1) rfl
@@ -609,6 +739,26 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
           change (paintCols tables prev next row last painted (col + 1)).ops =
             pen.ops ++ mid ++ extra
           rw [hextra, hmid, List.append_assoc]
+        have hrunAPaint :
+            Term.run adv t
+                ((paintCols tables prev next row last pen col).ops.drop pen.ops.length) =
+              Term.run adv tA
+                ((paintCols tables prev next row last pen col).ops.drop pen.ops.length) := by
+          have hdrop :
+              (paintCols tables prev next row last pen col).ops.drop pen.ops.length =
+                mid ++ extra := by
+            rw [hops]
+            simp
+          have hmid' : mid = motion pen.pos row col ++
+              (styleTransition pen.style (styleAt tables (cellAt next row col).style) ++
+                (glyphChars tables (cellAt next row col).glyph).map Op.write) := by
+            have hdropMid : (rowPaint tables pen next row col).ops.drop pen.ops.length = mid := by
+              rw [hmid]
+              simp
+            rw [← hdropMid, rowPaint_newOps]
+            simp [List.append_assoc]
+          rw [hdrop, hmid', List.append_assoc]
+          exact hrunA _
         have hrun :
             Term.run adv t
                 ((paintCols tables prev next row last pen col).ops.drop pen.ops.length) =
@@ -626,9 +776,9 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
                 extra := by
             rw [hextra]
             simp
-          rw [hdrop, hdrop1]
+          rw [hrunAPaint, hdrop, hdrop1]
           simp [t1, painted, hmid, run_append]
-        refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+        refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
         · simpa [hrun] using hinvL
         · have hpen' :
               (paintCols tables prev next row last pen col).style =
@@ -640,18 +790,40 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
                 (paintCols tables prev next row last painted (col + 1)).pos := by
             rw [paintCols_paint tables prev next row last pen col hge hskip' herase']
           simpa [hrun, hpos'] using hposL
+        · refine Or.inr ?_
+          have hpos' :
+              (paintCols tables prev next row last pen col).pos =
+                (paintCols tables prev next row last painted (col + 1)).pos := by
+            rw [paintCols_paint tables prev next row last pen col hge hskip' herase']
+          cases hidleL with
+          | inl hidle =>
+            have htEq :
+                Term.run adv t1
+                    ((paintCols tables prev next row last painted (col + 1)).ops.drop
+                      painted.ops.length) =
+                  t1 := by
+              have : (paintCols tables prev next row last painted (col + 1)).ops.drop
+                  painted.ops.length = [] := by
+                rw [hidle]
+                simp
+              simp [this, Term.run]
+            rw [hrun, htEq, ht1pos, hpos']
+            exact (paintCols_idle_pos tables prev next row last hn hr hcols
+              (last - (col + 1)) painted (col + 1) rfl hidle).symm
+          | inr heq =>
+            rw [hrun, heq, hpos']
         · simpa [hrun] using hokL
         · simpa [hrun] using hprefL
         · simpa [hrun] using hsizeL
-        · have hlen1 : t1.grid.cells.length = t.grid.cells.length :=
-            rowPaint_run_cluster_cells_length adv t tables pen next row col hpen hpos
-          rw [hrun, hlenL, hlen1]
+        · have hlen1 : t1.grid.cells.length = tA.grid.cells.length :=
+            rowPaint_run_cluster_cells_length adv tA tables pen next row col hpen hposA
+          rw [hrun, hlenL, hlen1, hgridA]
         · intro other hother
-          have h1 : t1.grid.cells.getD other [] = t.grid.cells.getD other [] :=
-            rowPaint_run_cluster_other_row adv t tables pen next row col other hpenOk hpen hpos
-              hn hstyles htsize hr hcol htail hother hready
+          have h1 : t1.grid.cells.getD other [] = tA.grid.cells.getD other [] :=
+            rowPaint_run_cluster_other_row adv tA tables pen next row col other hpenOk hpen hposA
+              hn hstyles htsize hr hcol htail hother hreadyA
           have h2 := hotherL other hother
-          rw [hrun, h2, h1]
+          rw [hrun, h2, h1, hgridA]
 
 theorem row_paint_eq (adv : Adversary) (tables : Tables) (prev next : Grid)
     (t : Term) (pen : Pen) (row : Nat)
@@ -664,11 +836,11 @@ theorem row_paint_eq (adv : Adversary) (tables : Tables) (prev next : Grid)
     (hr : row < next.size.rows)
     (htsize : t.grid.size = next.size)
     (hpen : t.pen = pen.style)
-    (hpos : t.pos = pen.pos)
+    (hpos : PosAgrees t.pos pen.pos)
     (hpenOk : styleOk t.pen = true)
     (hpref : tablesPrefix tables t.tables)
     (hrow : t.grid.cells.getD row [] = prev.cells.getD row [])
-    (hready : pendingReady tables t next row 0) :
+    (hready : pendingReady tables t next row 0 ∨ ∃ r, pen.pos = .arbitrary r) :
     let last := rowLast prev next row
     let pen' := paintCols tables prev next row last pen 0
     let t' := Term.run adv t (pen'.ops.drop pen.ops.length)
@@ -676,7 +848,8 @@ theorem row_paint_eq (adv : Adversary) (tables : Tables) (prev next : Grid)
         getCell (t'.grid.cells.getD row []) j = getCell (next.cells.getD row []) j) ∧
       (t'.grid.cells.getD row []).length = next.size.cols ∧
       t'.pen = pen'.style ∧
-      t'.pos = pen'.pos ∧
+      PosAgrees t'.pos pen'.pos ∧
+      (pen'.ops = pen.ops ∨ t'.pos = pen'.pos) ∧
       styleOk t'.pen = true ∧
       tablesPrefix tables t'.tables ∧
       t'.grid.size = next.size ∧
@@ -696,8 +869,8 @@ theorem row_paint_eq (adv : Adversary) (tables : Tables) (prev next : Grid)
     paintCols_sound adv tables prev next row last hp hn hcanon hcanonC hstyles hsize hr rfl
       (last - 0) t pen 0 rfl (Nat.zero_le _) htsize hpen hpos hpenOk hpref hinv
       hready
-  obtain ⟨hinvL, hpenL, hposL, hokL, hprefL, hsizeL, hlenL, hotherL⟩ := hsound
-  refine ⟨?_, hinvL.lenT, hpenL, hposL, hokL, hprefL, hsizeL, hlenL, hotherL⟩
+  obtain ⟨hinvL, hpenL, hposL, hidleL, hokL, hprefL, hsizeL, hlenL, hotherL⟩ := hsound
+  refine ⟨?_, hinvL.lenT, hpenL, hposL, hidleL, hokL, hprefL, hsizeL, hlenL, hotherL⟩
   intro j hj
   have hagree : ∀ k, last ≤ k → k < next.size.cols →
       getCell (prev.cells.getD row []) k = getCell (next.cells.getD row []) k := by
@@ -850,7 +1023,7 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
     (hsize : prev.size = next.size)
     (htsize : t.grid.size = next.size)
     (hpen : t.pen = pen.style)
-    (hpos : t.pos = pen.pos)
+    (hpos : PosAgrees t.pos pen.pos)
     (hpenOk : styleOk t.pen = true)
     (hpref : tablesPrefix tables t.tables)
     (hgrid : t.grid.cells = prev.cells)
@@ -859,7 +1032,7 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
     let t' := Term.run adv t (pen'.ops.drop pen.ops.length)
     t'.grid.cells = next.cells ∧
       t'.pen = pen'.style ∧
-      t'.pos = pen'.pos ∧
+      PosAgrees t'.pos pen'.pos ∧
       styleOk t'.pen = true ∧
       tablesPrefix tables t'.tables ∧
       t'.grid.size = next.size := by
@@ -873,7 +1046,7 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
       t.grid.size = next.size →
       t.grid.cells.length = next.size.rows →
       t.pen = pen.style →
-      t.pos = pen.pos →
+      PosAgrees t.pos pen.pos →
       styleOk t.pen = true →
       tablesPrefix tables t.tables →
       (∀ r, r < row → t.grid.cells.getD r [] = next.cells.getD r []) →
@@ -885,7 +1058,7 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
       (∀ r, r < next.size.rows → t'.grid.cells.getD r [] = next.cells.getD r []) ∧
         t'.grid.cells.length = next.size.rows ∧
         t'.pen = pen'.style ∧
-        t'.pos = pen'.pos ∧
+        PosAgrees t'.pos pen'.pos ∧
         styleOk t'.pen = true ∧
         tablesPrefix tables t'.tables ∧
         t'.grid.size = next.size := by
@@ -908,19 +1081,23 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
       · have hr : row < next.size.rows := Nat.lt_of_not_ge hge
         have hrow : t.grid.cells.getD row [] = prev.cells.getD row [] :=
           hrest row (Nat.le_refl _) hr
-        have hready : pendingReady tables t next row 0 :=
-          pendingReady_of_cursor tables t next row (by
-            cases hcur with
-            | inl hempty => exact Or.inl hempty
-            | inr hpos' => exact Or.inr (hpos' row (Nat.le_refl _)))
+        have hready :
+            pendingReady tables t next row 0 ∨ ∃ r, pen.pos = .arbitrary r := by
+          cases hpos with
+          | inl _ =>
+            exact Or.inl (pendingReady_of_cursor tables t next row (by
+              cases hcur with
+              | inl hempty => exact Or.inl hempty
+              | inr hpos' => exact Or.inr (hpos' row (Nat.le_refl _))))
+          | inr harb => exact Or.inr harb
         have hpainted :=
           row_paint_eq adv tables prev next t pen row hp hn hcanon hcanonC hstyles hsize hr
             htsize hpen hpos hpenOk hpref hrow hready
         let last := rowLast prev next row
         let painted := paintCols tables prev next row last pen 0
         let t1 := Term.run adv t (painted.ops.drop pen.ops.length)
-        obtain ⟨hpoint, hlenRow, hpen1, hpos1, hok1, hpref1, hsize1, hlenCells, hother1⟩ :=
-          hpainted
+        obtain ⟨hpoint, hlenRow, hpen1, hpos1, hidle1, hok1, hpref1, hsize1, hlenCells,
+          hother1⟩ := hpainted
         have hnext := row_of_wf tables next row hn hr
         have hrow1 : t1.grid.cells.getD row [] = next.cells.getD row [] :=
           row_eq_of_getCell _ _ (by rw [hlenRow, hnext.1]) (fun i hi => hpoint i (by
@@ -945,13 +1122,10 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
           rw [hother1 r hne]
           exact hrest r (by omega) hr'
         have hcur1 : t1.pending = [] ∨ ∀ r, row + 1 ≤ r → ∀ col, t1.pos ≠ .known r col := by
-          have hposPaint :=
-            paintCols_pos tables prev next row last (last - 0) pen 0 rfl
-          cases hposPaint with
-          | inl hidle =>
-            have ht1 : t1 = t := by
+          by_cases hidle : painted.ops = pen.ops
+          · have ht1 : t1 = t := by
               have : painted.ops.drop pen.ops.length = [] := by
-                rw [hidle.1]
+                rw [hidle]
                 simp
               simp [t1, this, Term.run]
             rw [ht1]
@@ -961,18 +1135,26 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
               refine Or.inr ?_
               intro r hr' col
               exact hpos' r (Nat.le_of_succ_le hr') col
-          | inr hrowPos =>
+          · have hposEq : t1.pos = painted.pos := by
+              cases hidle1 with
+              | inl h => exact (hidle h).elim
+              | inr h => exact h
+            have hposPaint :=
+              paintCols_pos tables prev next row last (last - 0) pen 0 rfl
             refine Or.inr ?_
             intro r hr' col hp
-            cases hrowPos with
-            | inl ha =>
-              rw [hpos1, ha] at hp
-              cases hp
-            | inr hk =>
-              obtain ⟨c, hc⟩ := hk
-              rw [hpos1, hc] at hp
-              cases hp
-              omega
+            cases hposPaint with
+            | inl hidle' => exact (hidle hidle'.1).elim
+            | inr hrowPos =>
+              cases hrowPos with
+              | inl ha =>
+                rw [hposEq, ha] at hp
+                cases hp
+              | inr hk =>
+                obtain ⟨c, hc⟩ := hk
+                rw [hposEq, hc] at hp
+                cases hp
+                omega
         have hrec :=
           ih t1 painted (row + 1) (by omega) hsize1 hlen1 hpen1 hpos1 hok1 hpref1 hdone1 hrest1
             hcur1

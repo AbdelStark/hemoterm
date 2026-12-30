@@ -65,6 +65,37 @@ theorem run_append (adv : Adversary) (t : Term) (left right : List Op) :
   | cons op rest ih =>
     simp [Term.run, ih]
 
+def PosAgrees (tpos ppos : Pos) : Prop :=
+  tpos = ppos ∨ ∃ r, ppos = .arbitrary r
+
+theorem PosAgrees_eq {tpos ppos : Pos} (h : tpos = ppos) : PosAgrees tpos ppos :=
+  Or.inl h
+
+theorem PosAgrees_arbitrary {tpos : Pos} {r : Nat} : PosAgrees tpos (.arbitrary r) :=
+  Or.inr ⟨r, rfl⟩
+
+theorem motion_arbitrary (r row col : Nat) :
+    motion (.arbitrary r) row col = [.cup row col] := by
+  simp [motion]
+
+theorem run_cup_irrel (adv : Adversary) (t : Term) (pos : Pos) (row col : Nat) :
+    Term.run adv { t with pos := pos } [.cup row col] =
+      Term.run adv t [.cup row col] := by
+  simp [Term.run, Term.stepOp, applyOp, clearPending]
+
+theorem run_cup_append_irrel (adv : Adversary) (t : Term) (pos : Pos) (row col : Nat)
+    (rest : List Op) :
+    Term.run adv { t with pos := pos } (.cup row col :: rest) =
+      Term.run adv t (.cup row col :: rest) := by
+  simp [Term.run, Term.stepOp, applyOp, clearPending]
+
+theorem run_arbitrary_motion_irrel (adv : Adversary) (t : Term) (r row col : Nat)
+    (rest : List Op) :
+    Term.run adv t (motion (.arbitrary r) row col ++ rest) =
+      Term.run adv { t with pos := .arbitrary r } (motion (.arbitrary r) row col ++ rest) := by
+  rw [motion_arbitrary]
+  exact (run_cup_append_irrel adv t (.arbitrary r) row col rest).symm
+
 theorem run_cup (adv : Adversary) (t : Term) (row col : Nat)
     (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols) :
     (Term.run adv t [.cup row col]).pos = .known row col := by

@@ -33,7 +33,7 @@ python3 docs/spec/evidence/interfaces.py /tmp/ifaces && cd /tmp/ifaces && blood 
 
 ## Indicative measurements
 
-One run on an Apple M4 Max. They informed the budgets and are not results to quote.
+One run on one arm64 macOS machine. They informed the budgets and are not results to quote.
 
 | Measurement | 80x24 | 160x48 |
 |---|---|---|

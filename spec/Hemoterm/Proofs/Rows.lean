@@ -101,4 +101,41 @@ theorem motion_sound (adv : Adversary) (t : Term) (row col : Nat)
         rw [hm]
         exact run_cup adv t row col hr hc
 
+theorem run_sgrReset (adv : Adversary) (t : Term) :
+    Term.run adv t [.sgrReset] =
+      { t with pen := defaultStyle, step := t.step + 1 } := by
+  simp [Term.run, Term.stepOp, applyOp]
+
+theorem run_sgr (adv : Adversary) (t : Term) (params : List Nat) :
+    Term.run adv t [.sgr params] =
+      { t with pen := applySgr t.pen params, step := t.step + 1 } := by
+  simp [Term.run, Term.stepOp, applyOp]
+
+theorem run_styleTransition (adv : Adversary) (t : Term) (dst : Style)
+    (hs : styleOk t.pen = true) (hd : styleOk dst = true) :
+    (Term.run adv t (styleTransition t.pen dst)).pen = dst := by
+  unfold styleTransition
+  by_cases he : (t.pen == dst) = true
+  · have : t.pen = dst := beq_eq he
+    simp [Term.run, this]
+  · have he' : (t.pen == dst) = false := by
+      cases h : t.pen == dst <;> simp_all
+    by_cases hdft : (dst == defaultStyle) = true
+    · have hdd : dst = defaultStyle := beq_eq hdft
+      simp [hdd]
+      by_cases hp : t.pen = defaultStyle
+      · simp [hp, Term.run]
+      · simp [hp, run_sgrReset]
+    · have hd' : (dst == defaultStyle) = false := by
+        cases h : dst == defaultStyle <;> simp_all
+      have hne : t.pen ≠ dst := by
+        intro h
+        simp [h] at he'
+      have hnd : dst ≠ defaultStyle := by
+        intro h
+        simp [h] at hd'
+      simp [hne, hnd]
+      rw [run_sgr]
+      exact sgrParams_sound t.pen dst hs hd he' hd'
+
 end Hemoterm

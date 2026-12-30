@@ -157,7 +157,7 @@ theorem rowPaint_run_keep (adv : Adversary) (t : Term) (tables : Tables) (pen : 
           row [])
         i =
       getCell (t.grid.cells.getD row []) i := by
-  rw [rowPaint_run adv t tables pen next row col hpen hpos hpaint htail]
+  rw [rowPaint_run_scalar adv t tables pen next row col hpen hpos hpaint htail]
   have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
     run_pen_move adv t _ (motion_move t.pos row col)
   rw [← hmovePen]
@@ -442,7 +442,7 @@ theorem rowPaint_run_size (adv : Adversary) (t : Term) (tables : Tables) (pen : 
     (htail : (cellAt next row col).kind ≠ .tail) :
     (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.size =
       t.grid.size := by
-  rw [rowPaint_run adv t tables pen next row col hpen hpos hpaint htail]
+  rw [rowPaint_run_scalar adv t tables pen next row col hpen hpos hpaint htail]
   have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
     run_pen_move adv t _ (motion_move t.pos row col)
   rw [← hmovePen]
@@ -472,7 +472,7 @@ theorem rowPaint_run_pos (adv : Adversary) (t : Term) (tables : Tables) (pen : P
     (hreadyPend : pendingReady t next row col) :
     (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).pos =
       (rowPaint tables pen next row col).pos := by
-  rw [rowPaint_run adv t tables pen next row col hpen hpos hpaint htail]
+  rw [rowPaint_run_scalar adv t tables pen next row col hpen hpos hpaint htail]
   have hready := rowPaint_ready adv t tables next row col hsize hr hc hpenOk hn hstyles htail
   dsimp at hready
   have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
@@ -553,7 +553,7 @@ theorem rowPaint_run_length (adv : Adversary) (t : Term) (tables : Tables) (pen 
     ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
         other []).length =
       (t.grid.cells.getD other []).length := by
-  rw [rowPaint_run adv t tables pen next row col hpen hpos hpaint htail]
+  rw [rowPaint_run_scalar adv t tables pen next row col hpen hpos hpaint htail]
   have hmoveGrid : (Term.run adv t (motion t.pos row col)).grid = t.grid :=
     run_motion_grid adv t row col
   have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
@@ -591,7 +591,7 @@ theorem rowPaint_run_rowOk (adv : Adversary) (t : Term) (tables : Tables) (pen :
         ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
           row []) =
       true := by
-  rw [rowPaint_run adv t tables pen next row col hpen hpos hpaint htail]
+  rw [rowPaint_run_scalar adv t tables pen next row col hpen hpos hpaint htail]
   have hready := rowPaint_ready adv t tables next row col hsize hr hc hpenOk hn hstyles htail
   dsimp at hready
   have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
@@ -653,7 +653,7 @@ theorem rowPaint_run_prefix (adv : Adversary) (t : Term) (tables : Tables) (pen 
     (base : Tables) (hp : tablesPrefix base t.tables) :
     tablesPrefix base
       (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).tables := by
-  rw [rowPaint_run adv t tables pen next row col hpen hpos hpaint htail]
+  rw [rowPaint_run_scalar adv t tables pen next row col hpen hpos hpaint htail]
   have hmoveTables : (Term.run adv t (motion t.pos row col)).tables = t.tables :=
     run_tables_motion adv t _ (motion_ops t.pos row col)
   have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=

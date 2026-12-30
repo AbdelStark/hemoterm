@@ -94,7 +94,7 @@ theorem rowPaint_run_cells_length (adv : Adversary) (t : Term) (tables : Tables)
     (htail : (cellAt next row col).kind ≠ .tail) :
     (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.length =
       t.grid.cells.length := by
-  rw [rowPaint_run adv t tables pen next row col hpen hpos hpaint htail]
+  rw [rowPaint_run_scalar adv t tables pen next row col hpen hpos hpaint htail]
   have hmoveGrid : (Term.run adv t (motion t.pos row col)).grid = t.grid :=
     run_motion_grid adv t row col
   have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
@@ -279,7 +279,7 @@ theorem rowPaint_run_pending (adv : Adversary) (t : Term) (tables : Tables) (pen
     (hreadyPend : pendingReady t next row col) :
     (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).pending =
       [Char.ofNat (cellAt next row col).glyph] := by
-  rw [rowPaint_run adv t tables pen next row col hpen hpos hpaint htail]
+  rw [rowPaint_run_scalar adv t tables pen next row col hpen hpos hpaint htail]
   have hready := rowPaint_ready adv t tables next row col hsize hr hc hpenOk hn hstyles htail
   dsimp at hready
   have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=

@@ -662,7 +662,26 @@ theorem rowPaint_cell (adv : Adversary) (t : Term) (tables : Tables) (next : Gri
   rw [hglyph, hput] at hcell
   simpa [hreadyGrid] using hcell
 
-theorem rowPaint_ops_ready (tables : Tables) (pen : Pen) (next : Grid) (row col : Nat)
+theorem rowPaint_ops_ready (tables : Tables) (pen : Pen) (next : Grid) (row col : Nat) :
+    (rowPaint tables pen next row col).ops.drop pen.ops.length =
+      motion pen.pos row col ++
+        styleTransition pen.style (styleAt tables (cellAt next row col).style) ++
+        (glyphChars tables (cellAt next row col).glyph).map Op.write :=
+  rowPaint_newOps tables pen next row col
+
+theorem rowPaint_run (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
+    (row col : Nat)
+    (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos) :
+    Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length) =
+      Term.run adv
+        (Term.run adv
+          (Term.run adv t (motion t.pos row col))
+          (styleTransition t.pen (styleAt tables (cellAt next row col).style)))
+        ((glyphChars tables (cellAt next row col).glyph).map Op.write) := by
+  rw [rowPaint_ops_ready tables pen next row col, hpos, hpen]
+  simp [run_append]
+
+theorem rowPaint_ops_ready_scalar (tables : Tables) (pen : Pen) (next : Grid) (row col : Nat)
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (htail : (cellAt next row col).kind ≠ .tail) :
     (rowPaint tables pen next row col).ops.drop pen.ops.length =
@@ -670,10 +689,10 @@ theorem rowPaint_ops_ready (tables : Tables) (pen : Pen) (next : Grid) (row col 
         styleTransition pen.style (styleAt tables (cellAt next row col).style) ++
         [.write (Char.ofNat (cellAt next row col).glyph)] := by
   have hscalar := (cellWidthOk_scalar (cellAt next row col) hpaint htail).1
-  rw [rowPaint_newOps, glyphChars_scalar tables (cellAt next row col) hscalar]
+  rw [rowPaint_ops_ready, glyphChars_scalar tables (cellAt next row col) hscalar]
   simp
 
-theorem rowPaint_run (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
+theorem rowPaint_run_scalar (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
     (row col : Nat)
     (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos)
     (hpaint : cellWidthOk (cellAt next row col) = true)
@@ -684,8 +703,10 @@ theorem rowPaint_run (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) 
           (Term.run adv t (motion t.pos row col))
           (styleTransition t.pen (styleAt tables (cellAt next row col).style)))
         [.write (Char.ofNat (cellAt next row col).glyph)] := by
-  rw [rowPaint_ops_ready tables pen next row col hpaint htail, hpos, hpen]
-  simp [run_append]
+  have hscalar := (cellWidthOk_scalar (cellAt next row col) hpaint htail).1
+  rw [rowPaint_run adv t tables pen next row col hpen hpos,
+    glyphChars_scalar tables (cellAt next row col) hscalar]
+  simp
 
 theorem rowPaint_kind (cell : Cell) (hpaint : cellWidthOk cell = true) (htail : cell.kind ≠ .tail) :
     (if cellWidth cell = 2 then Kind.lead else Kind.narrow) = cell.kind := by

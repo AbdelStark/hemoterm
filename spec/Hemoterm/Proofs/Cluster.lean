@@ -611,6 +611,18 @@ theorem glyphChars_ne_nil (tables : Tables) (cell : Cell)
   intro hempty
   simp [Hemoterm.Grapheme.singleCluster, hempty] at hsingle
 
+theorem glyphChars_cons (tables : Tables) (cell : Cell)
+    (h : cellOk tables cell = true) (ht : cell.kind ≠ .tail) :
+    ∃ c rest, glyphChars tables cell.glyph = c :: rest := by
+  have hne := glyphChars_ne_nil tables cell h ht
+  cases hchars : glyphChars tables cell.glyph with
+  | nil => exact (hne hchars).elim
+  | cons c rest => exact ⟨c, rest, rfl⟩
+
+theorem ofList_toList (text : String) : String.ofList text.toList = text := by
+  apply String.ext
+  simp
+
 theorem stepOp_write (adv : Adversary) (t : Term) (c : Char) :
     t.stepOp adv (.write c) = { applyWrite adv t c with step := t.step + 1 } := by
   simp [Term.stepOp, applyOp, applyWrite_step]

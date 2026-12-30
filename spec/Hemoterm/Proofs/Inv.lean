@@ -324,7 +324,7 @@ theorem rowPaint_run_cell (adv : Adversary) (t : Term) (tables : Tables) (pen : 
           row [])
         col =
       cellAt next row col := by
-  rw [rowPaint_run adv t tables pen next row col hpen hpos hpaint htail]
+  rw [rowPaint_run_scalar adv t tables pen next row col hpen hpos hpaint htail]
   have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
     run_pen_move adv t _ (motion_move t.pos row col)
   rw [← hmovePen]
@@ -355,7 +355,7 @@ theorem rowPaint_run_tail (adv : Adversary) (t : Term) (tables : Tables) (pen : 
       cellAt next row (col + 1) := by
   have htail : (cellAt next row col).kind ≠ .tail := by
     simp [hlead]
-  rw [rowPaint_run adv t tables pen next row col hpen hpos hpaint htail]
+  rw [rowPaint_run_scalar adv t tables pen next row col hpen hpos hpaint htail]
   have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
     run_pen_move adv t _ (motion_move t.pos row col)
   rw [← hmovePen]
@@ -375,7 +375,7 @@ theorem rowPaint_run_pen (adv : Adversary) (t : Term) (tables : Tables) (pen : P
     (htail : (cellAt next row col).kind ≠ .tail) :
     (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).pen =
       styleAt tables (cellAt next row col).style := by
-  rw [rowPaint_run adv t tables pen next row col hpen hpos hpaint htail]
+  rw [rowPaint_run_scalar adv t tables pen next row col hpen hpos hpaint htail]
   have hready := rowPaint_ready adv t tables next row col hsize hr hc hpenOk hn hstyles htail
   have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
     run_pen_move adv t _ (motion_move t.pos row col)
@@ -398,7 +398,7 @@ theorem rowPaint_run_other_row (adv : Adversary) (t : Term) (tables : Tables) (p
     (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
         other [] =
       t.grid.cells.getD other [] := by
-  rw [rowPaint_run adv t tables pen next row col hpen hpos hpaint htail]
+  rw [rowPaint_run_scalar adv t tables pen next row col hpen hpos hpaint htail]
   have hready := rowPaint_ready adv t tables next row col hsize hr hc hpenOk hn hstyles htail
   dsimp at hready
   have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=

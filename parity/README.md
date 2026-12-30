@@ -17,6 +17,7 @@ Random frames:
 ```sh
 node parity/run.mjs --kind golden
 node parity/run.mjs --kind diff --cases 2000
+node parity/run.mjs --kind terminals --cases 2000
 ```
 
 The runner prints the seed. Repeat a failure with the same seed:

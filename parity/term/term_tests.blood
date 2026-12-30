@@ -1,0 +1,91 @@
+namespace hemoterm.parity
+
+fn write_ops(text: str) -> Vec<Op> {
+    let ops = Vec.new<Op>()
+    ops.push(Op.Cup { row: 0, col: 0 })
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        ops.push(Op.Write { c: d.c })
+        at += d.len
+    }
+    ops
+}
+
+fn cells_eq(a: Term, b: Term) -> bool {
+    if a.rows != b.rows || a.cols != b.cols { return false }
+    for row in 0u64..a.rows {
+        for col in 0u64..a.cols {
+            let left = Term.cell(a, row, col)
+            let right = Term.cell(b, row, col)
+            if left.text != right.text || left.style != right.style || left.kind != right.kind { return false }
+        }
+    }
+    true
+}
+
+test "unstable glyph advance depends on the adversary" {
+    let ops = write_ops("😀x")
+    let left = Term.blank(1, 6)
+    let right = Term.blank(1, 6)
+    Term.run(adversary_fixed(2, 32), mut left, ops)
+    Term.run(adversary_fixed(4, 32), mut right, write_ops("😀x"))
+    assert !cells_eq(left, right)
+}
+
+test "stable glyphs ignore adversary advance" {
+    let left = Term.blank(1, 6)
+    let right = Term.blank(1, 6)
+    Term.run(adversary_fixed(2, 32), mut left, write_ops("ab"))
+    Term.run(adversary_fixed(4, 32), mut right, write_ops("ab"))
+    assert cells_eq(left, right)
+}
+
+test "damaged wide halves keep adversary junk" {
+    let ops = Vec.new<Op>()
+    ops.push(Op.Cup { row: 0, col: 0 })
+    ops.push(Op.Write { c: 0x4E2D })
+    ops.push(Op.Cup { row: 0, col: 0 })
+    ops.push(Op.Write { c: 120 })
+    let left = Term.blank(1, 6)
+    let right = Term.blank(1, 6)
+    Term.run(adversary_fixed(0, 65), mut left, ops)
+    let ops_b = Vec.new<Op>()
+    ops_b.push(Op.Cup { row: 0, col: 0 })
+    ops_b.push(Op.Write { c: 0x4E2D })
+    ops_b.push(Op.Cup { row: 0, col: 0 })
+    ops_b.push(Op.Write { c: 120 })
+    Term.run(adversary_fixed(0, 66), mut right, ops_b)
+    assert !cells_eq(left, right)
+}
+
+test "fresh blank frame keeps spaces" {
+    let t = hemoterm.tui.Tables.empty()
+    let grid = hemoterm.tui.Grid.blank(hemoterm.tui.Size { rows: 2, cols: 8 })
+    let blank = hemoterm.tui.Grid.blank(hemoterm.tui.Size { rows: 2, cols: 8 })
+    let r = hemoterm.tui.Renderer.ready(move blank, t.clone(), hemoterm.tui.Cursor { row: 0, col: 0, visible: true }, true)
+    let out = Vec.new<u8>()
+    hemoterm.tui.Renderer.frame(mut r, move grid, hemoterm.tui.Cursor { row: 0, col: 0, visible: true }, Option.None, hemoterm.tui.TermCaps { sync: false }, mut out)
+    let .Some(ops) = decode(out) else {
+        assert false
+        return
+    }
+    assert ops.len() > 0
+    let term = Term.blank(2, 8)
+    assert Term.feed(adversary(1), mut term, out)
+    let cell = Term.cell(term, 0, 0)
+    assert cell.text == " "
+}
+
+test "decode round trip of a painted frame" {
+    let bytes = Vec.new<u8>()
+    bytes.push(0x1B)
+    bytes.push(0x5B)
+    bytes.push(0x48)
+    bytes.push(97)
+    let .Some(ops) = decode(bytes) else {
+        assert false
+        return
+    }
+    assert ops.len() == 2
+}

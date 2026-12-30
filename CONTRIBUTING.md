@@ -33,6 +33,7 @@ node parity/refused.mjs
 node parity/isolation.mjs
 node parity/run.mjs --kind golden
 node parity/run.mjs --kind diff --cases 2000
+node parity/run.mjs --kind terminals --cases 2000
 node tools/workflow-lint.mjs
 node --test docs/check.test.mjs tools/check-license.test.mjs
 node docs/check.mjs

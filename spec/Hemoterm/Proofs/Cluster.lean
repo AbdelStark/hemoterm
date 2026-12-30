@@ -211,6 +211,24 @@ theorem applyWrite_continue_grid (adv : Adversary) (t : Term) (c : Char)
       (paintText adv t t.clusterRow t.clusterCol (String.ofList (t.pending ++ [c]))).grid := by
   rw [applyWrite_continue adv t c h]
 
+theorem applyWrite_continue_other_row (adv : Adversary) (t : Term) (c : Char) (other : Nat)
+    (h : Hemoterm.Grapheme.continuesCluster t.pending c = true)
+    (hother : other ≠ t.clusterRow) :
+    (applyWrite adv t c).grid.cells.getD other [] = t.grid.cells.getD other [] := by
+  rw [applyWrite_continue_grid adv t c h]
+  exact paintText_other_row adv t t.clusterRow t.clusterCol _ other hother
+
+theorem applyWrite_start_other_row (adv : Adversary) (t : Term) (row col : Nat) (c : Char)
+    (other : Nat)
+    (hp : t.pos = .known row col)
+    (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
+    (hcont : Hemoterm.Grapheme.continuesCluster t.pending c = false)
+    (hother : other ≠ row) :
+    (applyWrite adv t c).grid.cells.getD other [] = t.grid.cells.getD other [] := by
+  have hfresh := applyWrite_start_pending adv t row col c hp hr hc hcont
+  rw [hfresh.2.2.2]
+  exact paintText_other_row adv t row col (String.singleton c) other hother
+
 theorem paintText_size (adv : Adversary) (t : Term) (row col : Nat) (text : String) :
     (paintText adv t row col text).grid.size = t.grid.size := by
   unfold paintText
@@ -685,6 +703,48 @@ theorem run_map_write_append_last (adv : Adversary) (t : Term) (init : List Char
   rw [run_map_write_append]
   rfl
 
+theorem paintCell_cells_length (t : Term) (row col width glyph styleIx : Nat) (adv : Adversary) :
+    (paintCell t row col width glyph styleIx adv).grid.cells.length = t.grid.cells.length := by
+  unfold paintCell
+  cases t.grid.cells.getD row [] with
+  | nil => rfl
+  | cons head rest =>
+    by_cases hfit : col + width > (head :: rest).length
+    · have hlt : rest.length + 1 < col + width := by
+        have : (head :: rest).length = rest.length + 1 := rfl
+        omega
+      simp [hlt]
+    · have hlt : ¬ rest.length + 1 < col + width := by
+        have : (head :: rest).length = rest.length + 1 := rfl
+        omega
+      simp [hlt, setRow_length]
+
+theorem paintText_cells_length (adv : Adversary) (t : Term) (row col : Nat) (text : String) :
+    (paintText adv t row col text).grid.cells.length = t.grid.cells.length := by
+  unfold paintText
+  exact paintCell_cells_length _ _ _ _ _ _ _
+
+theorem applyWrite_cells_length (adv : Adversary) (t : Term) (c : Char) :
+    (applyWrite adv t c).grid.cells.length = t.grid.cells.length := by
+  unfold applyWrite
+  by_cases hcont : Hemoterm.Grapheme.continuesCluster t.pending c = true
+  · simp [hcont]
+    exact paintText_cells_length adv t t.clusterRow t.clusterCol _
+  · have hfalse : Hemoterm.Grapheme.continuesCluster t.pending c = false := by
+      cases h : Hemoterm.Grapheme.continuesCluster t.pending c <;> simp_all
+    simp [hfalse]
+    by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
+    · simp [hb]
+    · simp [hb]
+      exact paintText_cells_length adv t t.rowOf (t.colOf adv) (String.singleton c)
+
+theorem run_writes_cells_length (adv : Adversary) (t : Term) (chars : List Char) :
+    (Term.run adv t (chars.map Op.write)).grid.cells.length = t.grid.cells.length := by
+  induction chars generalizing t with
+  | nil => rfl
+  | cons c rest ih =>
+    rw [run_map_write_cons, ih, stepOp_write_grid, applyWrite_cells_length]
+
 theorem run_writes_size (adv : Adversary) (t : Term) (chars : List Char) :
     (Term.run adv t (chars.map Op.write)).grid.size = t.grid.size := by
   induction chars generalizing t with
@@ -755,6 +815,59 @@ theorem run_writes_continue (adv : Adversary) (t : Term) (row col : Nat)
     have ih' := ih (t.stepOp adv (.write d)) (pending ++ [d]) hpend' hrow' hcol' hne' hw.2
     rw [run_map_write_cons]
     simpa [List.append_assoc] using ih'
+
+theorem run_writes_continue_other_row (adv : Adversary) (t : Term) (row : Nat)
+    (pending rest : List Char) (other : Nat)
+    (hpend : t.pending = pending)
+    (hrow : t.clusterRow = row)
+    (hne : pending ≠ [])
+    (hwalk : Hemoterm.Grapheme.writesContinue.writesContinueWalk pending rest = true)
+    (hother : other ≠ row) :
+    (Term.run adv t (rest.map Op.write)).grid.cells.getD other [] =
+      t.grid.cells.getD other [] := by
+  induction rest generalizing t pending with
+  | nil => rfl
+  | cons d ds ih =>
+    have hw := writesContinueWalk_cons pending d ds hwalk
+    have hcont : Hemoterm.Grapheme.continuesCluster t.pending d = true := by
+      rw [hpend]
+      exact hw.1
+    have hstep := applyWrite_continue adv t d hcont
+    have hpend' : (t.stepOp adv (.write d)).pending = pending ++ [d] := by
+      rw [stepOp_write_pending, hstep, hpend]
+    have hrow' : (t.stepOp adv (.write d)).clusterRow = row := by
+      rw [stepOp_write_clusterRow, hstep]
+      change (paintText adv t t.clusterRow t.clusterCol
+          (String.ofList (t.pending ++ [d]))).clusterRow = row
+      rw [paintText_clusterRow, hrow]
+    have hne' : pending ++ [d] ≠ [] := by simp
+    have hgrid :
+        (t.stepOp adv (.write d)).grid.cells.getD other [] = t.grid.cells.getD other [] := by
+      rw [stepOp_write_grid]
+      exact applyWrite_continue_other_row adv t d other hcont (by rw [hrow]; exact hother)
+    have ih' := ih (t.stepOp adv (.write d)) (pending ++ [d]) hpend' hrow' hne' hw.2
+    rw [run_map_write_cons, ih', hgrid]
+
+theorem run_writes_cluster_other_row (adv : Adversary) (t : Term) (row col : Nat)
+    (c : Char) (rest : List Char) (other : Nat)
+    (hp : t.pos = .known row col)
+    (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
+    (hstart : Hemoterm.Grapheme.continuesCluster t.pending c = false)
+    (hw : Hemoterm.Grapheme.writesContinue (c :: rest) = true)
+    (hother : other ≠ row) :
+    (Term.run adv t ((c :: rest).map Op.write)).grid.cells.getD other [] =
+      t.grid.cells.getD other [] := by
+  have hfresh := stepOp_start_pending adv t row col c hp hr hc hstart
+  have hwalk : Hemoterm.Grapheme.writesContinue.writesContinueWalk [c] rest = true := by
+    simpa [writesContinue_cons] using hw
+  have hgrid :
+      (t.stepOp adv (.write c)).grid.cells.getD other [] = t.grid.cells.getD other [] := by
+    rw [stepOp_write_grid]
+    exact applyWrite_start_other_row adv t row col c other hp hr hc hstart hother
+  have hrest :=
+    run_writes_continue_other_row adv (t.stepOp adv (.write c)) row [c] rest other
+      hfresh.1 hfresh.2.1 (by simp) hwalk hother
+  rw [run_map_write_cons, hrest, hgrid]
 
 theorem run_writes_cluster_state (adv : Adversary) (t : Term) (row col : Nat)
     (c : Char) (rest : List Char)
@@ -957,5 +1070,263 @@ theorem run_writes_cluster_tail (adv : Adversary) (t : Term) (row col : Nat)
     paintText_tail adv before row col (String.ofList (c :: rest)) hnorm hcB hneB hlenB hwidth
   rw [hgrid]
   exact hcell
+
+theorem clusterWidthWalk_zero (rest : List Char) (pict emoji prepend : Bool) :
+    clusterWidthList.walk rest 0 pict emoji prepend = 0 := by
+  induction rest generalizing pict emoji prepend with
+  | nil => simp [clusterWidthList.walk]
+  | cons d ds ih =>
+    simp [clusterWidthList.walk]
+    exact ih _ _ _
+
+theorem clusterWidthWalk_ge_width (rest : List Char) (width : Nat) (pict emoji prepend : Bool) :
+    width ≤ clusterWidthList.walk rest width pict emoji prepend := by
+  induction rest generalizing width pict emoji prepend with
+  | nil => simp [clusterWidthList.walk]
+  | cons d ds ih =>
+    simp [clusterWidthList.walk]
+    refine Nat.le_trans ?_ (ih _ _ _ _)
+    split
+    · rename_i hcond
+      have hw : width = 1 := hcond.1
+      omega
+    · exact Nat.le_refl _
+
+theorem clusterWidthWalk_ne_zero (rest : List Char) (width : Nat) (pict emoji prepend : Bool)
+    (hw : width ≠ 0) :
+    clusterWidthList.walk rest width pict emoji prepend ≠ 0 := by
+  have := clusterWidthWalk_ge_width rest width pict emoji prepend
+  omega
+
+theorem clusterWidthList_ne_zero_head (c : Char) (rest : List Char)
+    (h : clusterWidthList (c :: rest) ≠ 0) :
+    scalarWidth c ≠ 0 := by
+  intro hz
+  apply h
+  simp [clusterWidthList, hz]
+  exact clusterWidthWalk_zero rest _ _ _
+
+theorem clusterWidthWalk_mono (xs ys : List Char) (width : Nat) (pict emoji prepend : Bool)
+    (hp : xs.IsPrefix ys) :
+    clusterWidthList.walk xs width pict emoji prepend ≤
+      clusterWidthList.walk ys width pict emoji prepend := by
+  induction xs generalizing ys width pict emoji prepend with
+  | nil =>
+    simp [clusterWidthList.walk]
+    exact clusterWidthWalk_ge_width ys width pict emoji prepend
+  | cons d ds ih =>
+    cases ys with
+    | nil =>
+      simp [List.IsPrefix] at hp
+    | cons e es =>
+      have he : d = e := (List.cons_prefix_cons.mp hp).1
+      have hds : ds.IsPrefix es := (List.cons_prefix_cons.mp hp).2
+      subst he
+      simp [clusterWidthList.walk]
+      exact ih es _ _ _ _ hds
+
+theorem clusterWidthList_prefix (c : Char) (xs ys : List Char)
+    (hp : xs.IsPrefix ys) :
+    clusterWidthList (c :: xs) ≤ clusterWidthList (c :: ys) := by
+  simp [clusterWidthList]
+  exact clusterWidthWalk_mono xs ys _ _ _ _ hp
+
+theorem putWidth_prefix_le (c : Char) (xs ys : List Char)
+    (hp : xs.IsPrefix ys) :
+    putWidth (String.ofList (c :: xs)) ≤ putWidth (String.ofList (c :: ys)) := by
+  have hle := clusterWidthList_prefix c xs ys hp
+  simp [putWidth, clusterWidth, String.toList_ofList]
+  split <;> split <;> omega
+
+theorem ofList_utf8_prefix (xs ys : List Char) (hp : xs.IsPrefix ys) :
+    (String.ofList xs).utf8ByteSize ≤ (String.ofList ys).utf8ByteSize := by
+  have h := List.prefix_iff_eq_append.mp hp
+  rw [← h, String.ofList_append, String.utf8ByteSize_append]
+  omega
+
+theorem any_unsafe_prefix (xs ys : List Char) (hp : xs.IsPrefix ys)
+    (h : ys.any unsafeScalar = false) :
+    xs.any unsafeScalar = false := by
+  have hr := List.prefix_iff_eq_append.mp hp
+  rw [← hr, List.any_append, Bool.or_eq_false_iff] at h
+  exact h.1
+
+theorem clusterWidth_prefix_ne_zero (c : Char) (xs ys : List Char)
+    (_hp : xs.IsPrefix ys)
+    (h : clusterWidth (String.ofList (c :: ys)) ≠ 0) :
+    clusterWidth (String.ofList (c :: xs)) ≠ 0 := by
+  have hhead := clusterWidthList_ne_zero_head c ys (by
+    simpa [clusterWidth, String.toList_ofList] using h)
+  have hge := clusterWidthWalk_ge_width xs (scalarWidth c)
+    (inFlag pictRanges c.toNat) false (inFlag prependRanges c.toNat)
+  simp [clusterWidth, clusterWidthList, String.toList_ofList]
+  omega
+
+theorem replacement_toList : replacement.toList = [Char.ofNat 0xFFFD] := by
+  simp [replacement]
+
+theorem normalize_self_cases (text : String) (h : normalize text = text) :
+    text = replacement ∨
+      (text.toList.any unsafeScalar = false ∧
+        clusterWidth text ≠ 0 ∧
+          ¬ text.utf8ByteSize > 32 ∧
+            ¬ text.toList.length > 8) := by
+  rw [normalize_eq] at h
+  split at h
+  · exact Or.inl h.symm
+  · rename_i hany
+    split at h
+    · exact Or.inl h.symm
+    · rename_i hw
+      split at h
+      · exact Or.inl h.symm
+      · rename_i hsz
+        refine Or.inr ⟨?_, hw, ?_, ?_⟩
+        · cases hb : text.toList.any unsafeScalar
+          · rfl
+          · exact (hany hb).elim
+        · intro hb
+          apply hsz
+          simp [hb]
+        · intro hl
+          apply hsz
+          simp [hl]
+
+theorem normalize_ofList_prefix (c : Char) (xs ys : List Char)
+    (hp : xs.IsPrefix ys)
+    (hnorm : normalize (String.ofList (c :: ys)) = String.ofList (c :: ys)) :
+    normalize (String.ofList (c :: xs)) = String.ofList (c :: xs) := by
+  have hcons : (c :: xs) <+: (c :: ys) := List.cons_prefix_cons.mpr ⟨rfl, hp⟩
+  cases normalize_self_cases _ hnorm with
+  | inl hrep =>
+    have hto : c :: ys = replacement.toList := by
+      simpa [String.toList_ofList] using congrArg String.toList hrep
+    have hys : ys = [] := by
+      have : (c :: ys).length = 1 := by
+        simp [hto, replacement_toList]
+      cases ys with
+      | nil => rfl
+      | cons _ _ => simp at this
+    have hxs : xs = [] := List.prefix_nil.mp (by simpa [hys] using hp)
+    have hc : c = Char.ofNat 0xFFFD := by
+      simp [hys, replacement_toList] at hto
+      exact hto
+    subst hxs
+    subst hc
+    simpa [replacement] using normalize_replacement
+  | inr hok =>
+    have hsafeP := any_unsafe_prefix (c :: xs) (c :: ys) hcons (by
+      simpa [String.toList_ofList] using hok.1)
+    have hwidthP := clusterWidth_prefix_ne_zero c xs ys hp hok.2.1
+    have hlenP : ¬ (c :: xs).length > 8 := by
+      have := List.IsPrefix.length_le hcons
+      have : ¬ (c :: ys).length > 8 := by
+        simpa [String.toList_ofList] using hok.2.2.2
+      omega
+    have hbytesP : ¬ (String.ofList (c :: xs)).utf8ByteSize > 32 := by
+      have := ofList_utf8_prefix (c :: xs) (c :: ys) hcons
+      omega
+    have hany : (String.ofList (c :: xs)).toList.any unsafeScalar = false := by
+      simpa [String.toList_ofList] using hsafeP
+    have hnotAny : ¬ (String.ofList (c :: xs)).toList.any unsafeScalar = true := by
+      rw [hany]
+      simp
+    have hnotSz :
+        ¬ (((String.ofList (c :: xs)).utf8ByteSize > 32 ||
+            (String.ofList (c :: xs)).toList.length > 8) = true) := by
+      intro hsz
+      have hcases :
+          decide ((String.ofList (c :: xs)).utf8ByteSize > 32) = true ∨
+            decide ((String.ofList (c :: xs)).toList.length > 8) = true :=
+        (Bool.or_eq_true _ _).mp hsz
+      cases hcases with
+      | inl hb => exact hbytesP (of_decide_eq_true hb)
+      | inr hl =>
+        have : (c :: xs).length > 8 := by
+          simpa [String.toList_ofList] using of_decide_eq_true hl
+        exact hlenP this
+    rw [normalize_eq, ite_eq_right hnotAny, ite_eq_right hwidthP, ite_eq_right hnotSz]
+
+theorem paintText_writeRow (adv : Adversary) (t : Term) (row col : Nat) (text : String)
+    (hnorm : normalize text = text)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hfit : col + putWidth text ≤ t.grid.size.cols) :
+    (paintText adv t row col text).grid.cells.getD row [] =
+      (writeRow adv (internCluster (internStyle t.tables t.pen).1 text).1
+        (t.grid.cells.getD row []) t.step row col (putWidth text)
+        (internCluster (internStyle t.tables t.pen).1 text).2
+        (internStyle t.tables t.pen).2).2 := by
+  have hcut : ¬ (putWidth text = 2 ∧ col + 1 ≥ t.grid.size.cols) := by
+    intro hcut
+    have : col + 2 ≤ t.grid.size.cols := by
+      simpa [hcut.1] using hfit
+    omega
+  unfold paintText
+  simp [hnorm, hcut]
+  have hfit' :
+      col + putWidth text ≤
+        (({ t with
+            tables := (internCluster (internStyle t.tables t.pen).1 text).1 } : Term).grid.cells.getD
+          row []).length := by
+    change col + putWidth text ≤ (t.grid.cells.getD row []).length
+    rw [hlen]
+    exact hfit
+  have hne'' :
+      ({ t with
+          tables := (internCluster (internStyle t.tables t.pen).1 text).1 } : Term).grid.cells.getD
+        row [] ≠ [] := by
+    simpa using hne
+  exact paintCell_row _ row col (putWidth text)
+    (internCluster (internStyle t.tables t.pen).1 text).2
+    (internStyle t.tables t.pen).2 adv hne'' hfit'
+
+theorem paintText_pos (adv : Adversary) (t : Term) (row col : Nat) (text : String)
+    (hnorm : normalize text = text)
+    (hfit : col + putWidth text ≤ t.grid.size.cols) :
+    (paintText adv t row col text).pos =
+      afterWrite t row col (putWidth text)
+        (match text.toList with
+          | [ch] => stableScalar ch
+          | _ => false) := by
+  have hcut : ¬ (putWidth text = 2 ∧ col + 1 ≥ t.grid.size.cols) := by
+    intro hcut
+    have : col + 2 ≤ t.grid.size.cols := by
+      simpa [hcut.1] using hfit
+    omega
+  unfold paintText
+  simp [hnorm, hcut]
+  have hsize :
+      (paintCell
+          { t with tables := (internCluster (internStyle t.tables t.pen).1 text).1 }
+          row col (putWidth text)
+          (internCluster (internStyle t.tables t.pen).1 text).2
+          (internStyle t.tables t.pen).2 adv).grid.size =
+        t.grid.size :=
+    paintCell_size _ _ _ _ _ _ _
+  have hnocut :
+      (!decide (putWidth text = 2) || !decide (t.grid.size.cols ≤ col + 1)) = true := by
+    by_cases hw : putWidth text = 2
+    · have hlt : ¬ t.grid.size.cols ≤ col + 1 := by
+        intro hle
+        exact hcut ⟨hw, hle⟩
+      simp [hw, hlt]
+    · simp [hw]
+  have hpos :
+      (paintCell
+          { t with tables := (internCluster (internStyle t.tables t.pen).1 text).1 }
+          row col (putWidth text)
+          (internCluster (internStyle t.tables t.pen).1 text).2
+          (internStyle t.tables t.pen).2 adv).pos =
+        t.pos :=
+    paintCell_pos _ _ _ _ _ _ _
+  unfold afterWrite
+  rw [hsize, hpos]
+  cases ht : text.toList with
+  | nil => simp
+  | cons ch rest =>
+    cases rest with
+    | nil => simp [hnocut]
+    | cons _ _ => simp
 
 end Hemoterm

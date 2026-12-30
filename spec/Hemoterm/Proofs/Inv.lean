@@ -718,6 +718,252 @@ theorem rowPaint_cluster_tail (adv : Adversary) (t : Term) (tables : Tables) (ne
   dsimp
   rw [hcons, hgoal, hnext]
 
+theorem rowPaint_run_cluster_cell (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen)
+    (next : Grid) (row col : Nat)
+    (htables : tablesPrefix tables t.tables)
+    (hcanon : stylesCanonical tables = true)
+    (hcanonC : clustersCanonical tables = true)
+    (hstyles : stylesOk tables = true)
+    (hpenOk : styleOk t.pen = true)
+    (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos)
+    (hn : Grid.wf tables next = true)
+    (hsize : t.grid.size = next.size)
+    (hr : row < next.size.rows) (hc : col < next.size.cols)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (htail : (cellAt next row col).kind ≠ .tail)
+    (hready : pendingReady tables t next row col) :
+    getCell
+        ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
+          row [])
+        col =
+      cellAt next row col := by
+  rw [rowPaint_run adv t tables pen next row col hpen hpos]
+  have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
+    run_pen_move adv t _ (motion_move t.pos row col)
+  rw [← hmovePen]
+  exact rowPaint_cluster_cell adv t tables next row col htables hcanon hcanonC hstyles hpenOk hn
+    hsize hr hc hne hlen htail hready
+
+theorem rowPaint_run_cluster_tail (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen)
+    (next : Grid) (row col : Nat)
+    (htables : tablesPrefix tables t.tables)
+    (hcanon : stylesCanonical tables = true)
+    (hstyles : stylesOk tables = true)
+    (hpenOk : styleOk t.pen = true)
+    (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos)
+    (hn : Grid.wf tables next = true)
+    (hsize : t.grid.size = next.size)
+    (hr : row < next.size.rows) (hc : col < next.size.cols)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hlead : (cellAt next row col).kind = .lead)
+    (hready : pendingReady tables t next row col) :
+    getCell
+        ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
+          row [])
+        (col + 1) =
+      cellAt next row (col + 1) := by
+  rw [rowPaint_run adv t tables pen next row col hpen hpos]
+  have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
+    run_pen_move adv t _ (motion_move t.pos row col)
+  rw [← hmovePen]
+  exact rowPaint_cluster_tail adv t tables next row col htables hcanon hstyles hpenOk hn hsize
+    hr hc hne hlen hlead hready
+
+theorem rowPaint_run_cluster_pen (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen)
+    (next : Grid) (row col : Nat)
+    (hpenOk : styleOk t.pen = true)
+    (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos)
+    (hn : Grid.wf tables next = true)
+    (hstyles : stylesOk tables = true)
+    (hsize : t.grid.size = next.size)
+    (hr : row < next.size.rows) (hc : col < next.size.cols)
+    (htail : (cellAt next row col).kind ≠ .tail) :
+    (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).pen =
+      styleAt tables (cellAt next row col).style := by
+  rw [rowPaint_run adv t tables pen next row col hpen hpos]
+  have hready := rowPaint_ready adv t tables next row col hsize hr hc hpenOk hn hstyles htail
+  have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
+    run_pen_move adv t _ (motion_move t.pos row col)
+  rw [← hmovePen, run_writes_pen]
+  exact hready.2.2.2
+
+theorem rowPaint_run_cluster_size (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen)
+    (next : Grid) (row col : Nat)
+    (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos) :
+    (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.size =
+      t.grid.size := by
+  rw [rowPaint_run adv t tables pen next row col hpen hpos]
+  have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
+    run_pen_move adv t _ (motion_move t.pos row col)
+  have hmoveGrid : (Term.run adv t (motion t.pos row col)).grid = t.grid :=
+    run_motion_grid adv t row col
+  have hstyleGrid :
+      (Term.run adv (Term.run adv t (motion t.pos row col))
+          (styleTransition t.pen (styleAt tables (cellAt next row col).style))).grid =
+        t.grid := by
+    rw [← hmovePen, run_style_grid, hmoveGrid]
+  rw [run_writes_size, hstyleGrid]
+
+theorem rowPaint_run_cluster_length (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen)
+    (next : Grid) (row col other : Nat)
+    (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos) :
+    ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
+        other []).length =
+      (t.grid.cells.getD other []).length := by
+  rw [rowPaint_run adv t tables pen next row col hpen hpos]
+  have hmoveGrid : (Term.run adv t (motion t.pos row col)).grid = t.grid :=
+    run_motion_grid adv t row col
+  have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
+    run_pen_move adv t _ (motion_move t.pos row col)
+  have hreadyGrid :
+      (Term.run adv (Term.run adv t (motion t.pos row col))
+          (styleTransition t.pen (styleAt tables (cellAt next row col).style))).grid =
+        t.grid := by
+    rw [← hmovePen, run_style_grid, hmoveGrid]
+  rw [run_writes_row_length, hreadyGrid]
+
+theorem rowPaint_run_cluster_cells_length (adv : Adversary) (t : Term) (tables : Tables)
+    (pen : Pen) (next : Grid) (row col : Nat)
+    (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos) :
+    (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.length =
+      t.grid.cells.length := by
+  rw [rowPaint_run adv t tables pen next row col hpen hpos]
+  have hmoveGrid : (Term.run adv t (motion t.pos row col)).grid = t.grid :=
+    run_motion_grid adv t row col
+  have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
+    run_pen_move adv t _ (motion_move t.pos row col)
+  have hreadyGrid :
+      (Term.run adv (Term.run adv t (motion t.pos row col))
+          (styleTransition t.pen (styleAt tables (cellAt next row col).style))).grid =
+        t.grid := by
+    rw [← hmovePen, run_style_grid, hmoveGrid]
+  rw [run_writes_cells_length, hreadyGrid]
+
+theorem rowPaint_run_cluster_prefix (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen)
+    (next : Grid) (row col : Nat)
+    (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos)
+    (base : Tables) (hp : tablesPrefix base t.tables) :
+    tablesPrefix base
+      (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).tables := by
+  rw [rowPaint_run adv t tables pen next row col hpen hpos]
+  have hmoveTables : (Term.run adv t (motion t.pos row col)).tables = t.tables :=
+    run_tables_motion adv t _ (motion_ops t.pos row col)
+  have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
+    run_pen_move adv t _ (motion_move t.pos row col)
+  have hstyleTables :
+      (Term.run adv (Term.run adv t (motion t.pos row col))
+          (styleTransition t.pen (styleAt tables (cellAt next row col).style))).tables =
+        t.tables := by
+    rw [← hmovePen, run_tables_motion adv _ _ (styleTransition_ops _ _), hmoveTables]
+  have hp' : tablesPrefix base
+      (Term.run adv (Term.run adv t (motion t.pos row col))
+        (styleTransition t.pen (styleAt tables (cellAt next row col).style))).tables := by
+    rw [hstyleTables]
+    exact hp
+  exact run_writes_prefix adv _ _ base hp'
+
+theorem rowPaint_run_cluster_pending (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen)
+    (next : Grid) (row col : Nat)
+    (hpenOk : styleOk t.pen = true)
+    (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos)
+    (hn : Grid.wf tables next = true)
+    (hstyles : stylesOk tables = true)
+    (hsize : t.grid.size = next.size)
+    (hr : row < next.size.rows) (hc : col < next.size.cols)
+    (htail : (cellAt next row col).kind ≠ .tail)
+    (hreadyPend : pendingReady tables t next row col) :
+    (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).pending =
+      glyphChars tables (cellAt next row col).glyph := by
+  rw [rowPaint_run adv t tables pen next row col hpen hpos]
+  have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
+    run_pen_move adv t _ (motion_move t.pos row col)
+  rw [← hmovePen]
+  let cell := cellAt next row col
+  let moved := Term.run adv t (motion t.pos row col)
+  let ready := Term.run adv moved (styleTransition moved.pen (styleAt tables cell.style))
+  have hok := cell_ok_at tables next row col hn hr hc
+  obtain ⟨text, htext, _, _, _, hw, _, _⟩ := cellOk_glyph tables cell hok htail
+  have hchars : glyphChars tables cell.glyph = text.toList :=
+    glyphChars_of_text tables cell.glyph text htext
+  obtain ⟨c, rest, hcons⟩ := glyphChars_cons tables cell hok htail
+  have hreadyS := rowPaint_ready adv t tables next row col hsize hr hc hpenOk hn hstyles htail
+  dsimp at hreadyS
+  have hlead : cellLead tables cell = c := cellLead_cons tables cell c rest hcons
+  have hstart :
+      Hemoterm.Grapheme.continuesCluster ready.pending c = false := by
+    have :=
+      ready_no_continue adv t row col (styleAt tables cell.style) (cellLead tables cell)
+        (pendingReady_hpend tables t next row col hreadyPend hc htail)
+    simpa [ready, moved, hlead] using this
+  have hlist : text.toList = c :: rest := by
+    rw [← hchars, hcons]
+  have hw' : Hemoterm.Grapheme.writesContinue (c :: rest) = true := by
+    rw [← hlist]
+    exact hw
+  have hrR : row < ready.grid.size.rows := by
+    rw [hreadyS.2.1, hsize]
+    exact hr
+  have hcR : col < ready.grid.size.cols := by
+    rw [hreadyS.2.1, hsize]
+    exact hc
+  have hstate :=
+    run_writes_cluster_state adv ready row col c rest hreadyS.1 hrR hcR hstart hw'
+  rw [hcons]
+  exact hstate.1
+
+theorem rowPaint_run_cluster_other_row (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen)
+    (next : Grid) (row col other : Nat)
+    (hpenOk : styleOk t.pen = true)
+    (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos)
+    (hn : Grid.wf tables next = true)
+    (hstyles : stylesOk tables = true)
+    (hsize : t.grid.size = next.size)
+    (hr : row < next.size.rows) (hc : col < next.size.cols)
+    (htail : (cellAt next row col).kind ≠ .tail)
+    (hother : other ≠ row)
+    (hreadyPend : pendingReady tables t next row col) :
+    (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
+        other [] =
+      t.grid.cells.getD other [] := by
+  rw [rowPaint_run adv t tables pen next row col hpen hpos]
+  have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
+    run_pen_move adv t _ (motion_move t.pos row col)
+  rw [← hmovePen]
+  let cell := cellAt next row col
+  let moved := Term.run adv t (motion t.pos row col)
+  let ready := Term.run adv moved (styleTransition moved.pen (styleAt tables cell.style))
+  have hok := cell_ok_at tables next row col hn hr hc
+  obtain ⟨text, htext, _, _, _, hw, _, _⟩ := cellOk_glyph tables cell hok htail
+  have hchars : glyphChars tables cell.glyph = text.toList :=
+    glyphChars_of_text tables cell.glyph text htext
+  obtain ⟨c, rest, hcons⟩ := glyphChars_cons tables cell hok htail
+  have hreadyS := rowPaint_ready adv t tables next row col hsize hr hc hpenOk hn hstyles htail
+  dsimp at hreadyS
+  have hlead : cellLead tables cell = c := cellLead_cons tables cell c rest hcons
+  have hstart :
+      Hemoterm.Grapheme.continuesCluster ready.pending c = false := by
+    have :=
+      ready_no_continue adv t row col (styleAt tables cell.style) (cellLead tables cell)
+        (pendingReady_hpend tables t next row col hreadyPend hc htail)
+    simpa [ready, moved, hlead] using this
+  have hlist : text.toList = c :: rest := by
+    rw [← hchars, hcons]
+  have hw' : Hemoterm.Grapheme.writesContinue (c :: rest) = true := by
+    rw [← hlist]
+    exact hw
+  have hrR : row < ready.grid.size.rows := by
+    rw [hreadyS.2.1, hsize]
+    exact hr
+  have hcR : col < ready.grid.size.cols := by
+    rw [hreadyS.2.1, hsize]
+    exact hc
+  have hgrid :=
+    run_writes_cluster_other_row adv ready row col c rest other hreadyS.1 hrR hcR hstart hw'
+      hother
+  rw [hcons, hgrid, hreadyS.2.1]
+
 def lastWalk (prev next : Grid) (row cols c last : Nat) : Nat :=
   if c ≥ cols then last
   else if cellAt prev row c == cellAt next row c then lastWalk prev next row cols (c + 1) last

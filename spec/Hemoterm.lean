@@ -1,4 +1,5 @@
 import Hemoterm.Width
+import Hemoterm.Grapheme
 import Hemoterm.Grid
 import Hemoterm.Style
 import Hemoterm.Op
@@ -7,10 +8,13 @@ import Hemoterm.Emit
 import Hemoterm.Proofs.Style
 import Hemoterm.Proofs.Rows
 import Hemoterm.Proofs.Paint
+import Hemoterm.Proofs.Cluster
 import Hemoterm.Proofs.Row
 import Hemoterm.Proofs.Inv
 import Hemoterm.Proofs.PaintCols
 import Hemoterm.Proofs.PaintSound
+import Hemoterm.Proofs.Erase
+import Hemoterm.Proofs.Diff
 import Hemoterm.Patch
 import Hemoterm.Commit
 import Hemoterm.Session

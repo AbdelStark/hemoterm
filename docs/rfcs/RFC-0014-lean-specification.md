@@ -68,14 +68,24 @@ def decode : List Char → Option (List Op)
 ```lean
 /-- T1. The emitted stream turns a terminal showing `prev` into one showing `next`, for every
 adversary, every scroll hint and every pair of well-formed grids of equal size. -/
-theorem diff_sound (adv : Adversary) (prev next : Grid) (cur cur' : Cursor) (hint : Option Scroll)
-    (caps : Caps) (hp : prev.WF) (hn : next.WF) (hs : prev.size = next.size) (t : Term)
-    (ht : t.Shows prev cur) :
-    ∃ ops, decode (emit prev next cur cur' hint caps) = some ops ∧
-      (t.run adv ops).Shows next cur'
+theorem diff_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
+    (cur cur' : Cursor) (hint : Option Scroll) (caps : Caps)
+    (hp : WF tables prev) (hn : WF tables next) (hs : prev.size = next.size)
+    (hcanon : stylesCanonical tables = true)
+    (hcanonC : clustersCanonical tables = true)
+    (hstyles : stylesOk tables = true)
+    (hcur : cur'.visible = true →
+      cur'.row < next.size.rows ∧ cur'.col < next.size.cols)
+    (t : Term) (ht : t.Shows prev cur = true) (htables : t.tables = tables) :
+    ∃ ops,
+      decode (emit tables prev next cur cur' hint caps false) = some ops ∧
+        (Term.run adv t ops).Shows next cur' = true
 
 /-- T1c. No screen clear in an incremental frame. -/
-theorem diff_no_clear : Op.clear ∉ emitOps prev next cur cur' hint caps
+theorem diff_no_clear (tables : Tables) (prev next : Grid) (cur cur' : Cursor)
+    (hint : Option Scroll) (caps : Caps)
+    (hs : prev.size = next.size) :
+    Op.clear ∉ emitOpsOf tables prev next cur cur' hint caps false
 
 /-- T2. -/
 theorem undo_roundtrip (p : Patch) (s s' : FileState) (h : p.apply s = some s') :
@@ -91,13 +101,15 @@ theorem fork_path    (l : Log) (to : Nat) (hw : l.WF) (i : Nat) (h : i < l.lengt
 
 `t.Shows g c` means: equal cells everywhere, default pen, full scroll region, and cursor `c` when it is visible. T1 covers wide boundaries, because `WF` grids contain them, and style resets, because cells include styles and the final pen is part of `Shows`.
 
+The executable emitter takes the intern tables and a `fresh` flag. T1 is the incremental case `fresh = false`. `Shows` compares interned glyph indices, so T1 also requires canonical style and cluster tables, well-formed styles, and `t.tables = tables`. A visible target cursor must lie inside the grid, because CUP clamps an out-of-range position.
+
 T1 is split into lemmas: cell painting under junk; cursor tracking; style transition; erase; scrolling; and `decode_encode : decode (ops.flatMap Op.encode) = some ops` for the operations the emitter produces.
 
 The stream is a list of Unicode scalars. UTF-8 encoding happens at output through the Lean library and is checked by byte comparison, not by proof.
 
 ### What exists already
 
-[`Feasibility.lean`](../spec/evidence/Feasibility.lean) proves reduced forms of all three: cell painting with arbitrary junk for one row, the splice round trip, and preservation of ancestor chains. It checks in under 2 seconds. Cursor tracking, scrolling and the codec are the work that remains for T1.
+[`Feasibility.lean`](../spec/evidence/Feasibility.lean) proves reduced forms of all three: cell painting with arbitrary junk for one row, the splice round trip, and preservation of ancestor chains. It checks in under 2 seconds. `Hemoterm.Proofs.Diff` proves T1 for the full emitter.
 
 ### Executable
 

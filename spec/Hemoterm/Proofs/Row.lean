@@ -1,4 +1,4 @@
-import Hemoterm.Proofs.Paint
+import Hemoterm.Proofs.Cluster
 
 namespace Hemoterm
 
@@ -482,20 +482,6 @@ theorem paintCell_rowOk (t : Term) (row col width glyph styleIx : Nat) (adv : Ad
   exact writeRow_ok adv t.tables (t.grid.cells.getD row []) t.step row col width glyph styleIx
     hok hw hfit
 
-theorem paintCell_pen (t : Term) (row col width glyph styleIx : Nat) (adv : Adversary) :
-    (paintCell t row col width glyph styleIx adv).pen = t.pen := by
-  unfold paintCell
-  split
-  · rfl
-  · split <;> rfl
-
-theorem applyWrite_pen (adv : Adversary) (t : Term) (c : Char) :
-    (applyWrite adv t c).pen = t.pen := by
-  unfold applyWrite
-  by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
-  · simp [hb]
-  · simp [hb, paintCell_pen]
-
 theorem run_write_pen (adv : Adversary) (t : Term) (c : Char) :
     (Term.run adv t [.write c]).pen = t.pen := by
   simp [run_write, applyWrite_pen]
@@ -590,7 +576,8 @@ theorem rowPaint_cell (adv : Adversary) (t : Term) (tables : Tables) (next : Gri
     (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (htail : (cellAt next row col).kind ≠ .tail)
-    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false) :
+    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false)
+    (hready : pendingReady tables t next row col) :
     let cell := cellAt next row col
     let ch := Char.ofNat cell.glyph
     let moved := Term.run adv t (motion t.pos row col)
@@ -660,19 +647,44 @@ theorem rowPaint_cell (adv : Adversary) (t : Term) (tables : Tables) (next : Gri
     exact hcT
   have hwideR : ¬ (putWidth (String.singleton ch) = 2 ∧ col + 1 ≥ ready.grid.size.cols) := by
     simpa [hreadyGrid] using hwide
+  have hcont :=
+    ready_no_continue adv t row col (styleAt tables cell.style) ch
+      (by
+        have hpend := pendingReady_hpend tables t next row col hready hc htail
+        have hlead := cellLead_of_widthOk tables (cellAt next row col) hpaint htail
+        simpa [hlead, ch] using hpend)
   have hcell := applyWrite_known_cell adv ready row col ch hreadyPos hrR hcR
     (by simpa [hreadyGrid] using hne)
     (by
       rw [hreadyGrid]
       exact hlen)
-    hsafe hwidth.2.2.1 hwideR
+    hsafe hwidth.2.2.1 hwideR hcont
   have hglyph : ch.toNat = cell.glyph := char_ofNat_glyph cell hwidth.2.1
   have hintern := intern_paint_style_grown tables t.tables next row col htables hcanon hn hr hc htail
   rw [hreadyTables, hreadyPen, hintern] at hcell
   rw [hglyph, hput] at hcell
   simpa [hreadyGrid] using hcell
 
-theorem rowPaint_ops_ready (tables : Tables) (pen : Pen) (next : Grid) (row col : Nat)
+theorem rowPaint_ops_ready (tables : Tables) (pen : Pen) (next : Grid) (row col : Nat) :
+    (rowPaint tables pen next row col).ops.drop pen.ops.length =
+      motion pen.pos row col ++
+        styleTransition pen.style (styleAt tables (cellAt next row col).style) ++
+        (glyphChars tables (cellAt next row col).glyph).map Op.write :=
+  rowPaint_newOps tables pen next row col
+
+theorem rowPaint_run (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
+    (row col : Nat)
+    (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos) :
+    Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length) =
+      Term.run adv
+        (Term.run adv
+          (Term.run adv t (motion t.pos row col))
+          (styleTransition t.pen (styleAt tables (cellAt next row col).style)))
+        ((glyphChars tables (cellAt next row col).glyph).map Op.write) := by
+  rw [rowPaint_ops_ready tables pen next row col, hpos, hpen]
+  simp [run_append]
+
+theorem rowPaint_ops_ready_scalar (tables : Tables) (pen : Pen) (next : Grid) (row col : Nat)
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (htail : (cellAt next row col).kind ≠ .tail) :
     (rowPaint tables pen next row col).ops.drop pen.ops.length =
@@ -680,10 +692,10 @@ theorem rowPaint_ops_ready (tables : Tables) (pen : Pen) (next : Grid) (row col 
         styleTransition pen.style (styleAt tables (cellAt next row col).style) ++
         [.write (Char.ofNat (cellAt next row col).glyph)] := by
   have hscalar := (cellWidthOk_scalar (cellAt next row col) hpaint htail).1
-  rw [rowPaint_newOps, glyphChars_scalar tables (cellAt next row col) hscalar]
+  rw [rowPaint_ops_ready, glyphChars_scalar tables (cellAt next row col) hscalar]
   simp
 
-theorem rowPaint_run (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
+theorem rowPaint_run_scalar (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
     (row col : Nat)
     (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos)
     (hpaint : cellWidthOk (cellAt next row col) = true)
@@ -694,8 +706,10 @@ theorem rowPaint_run (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) 
           (Term.run adv t (motion t.pos row col))
           (styleTransition t.pen (styleAt tables (cellAt next row col).style)))
         [.write (Char.ofNat (cellAt next row col).glyph)] := by
-  rw [rowPaint_ops_ready tables pen next row col hpaint htail, hpos, hpen]
-  simp [run_append]
+  have hscalar := (cellWidthOk_scalar (cellAt next row col) hpaint htail).1
+  rw [rowPaint_run adv t tables pen next row col hpen hpos,
+    glyphChars_scalar tables (cellAt next row col) hscalar]
+  simp
 
 theorem rowPaint_kind (cell : Cell) (hpaint : cellWidthOk cell = true) (htail : cell.kind ≠ .tail) :
     (if cellWidth cell = 2 then Kind.lead else Kind.narrow) = cell.kind := by
@@ -718,13 +732,14 @@ theorem rowPaint_cell_eq (adv : Adversary) (t : Term) (tables : Tables) (next : 
     (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (htail : (cellAt next row col).kind ≠ .tail)
-    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false) :
+    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false)
+    (hready : pendingReady tables t next row col) :
     let cell := cellAt next row col
     let moved := Term.run adv t (motion t.pos row col)
     let ready := Term.run adv moved (styleTransition moved.pen (styleAt tables cell.style))
     getCell ((applyWrite adv ready (Char.ofNat cell.glyph)).grid.cells.getD row []) col = cell := by
   have hcell := rowPaint_cell adv t tables next row col htables hcanon hstyles hpen hn hsize
-    hr hc hne hlen hpaint htail hsafe
+    hr hc hne hlen hpaint htail hsafe hready
   have hkind := rowPaint_kind (cellAt next row col) hpaint htail
   cases h : cellAt next row col with
   | mk glyph style kind =>
@@ -744,7 +759,8 @@ theorem rowPaint_tail_eq (adv : Adversary) (t : Term) (tables : Tables) (next : 
     (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (hlead : (cellAt next row col).kind = .lead)
-    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false) :
+    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false)
+    (hready : pendingReady tables t next row col) :
     let cell := cellAt next row col
     let moved := Term.run adv t (motion t.pos row col)
     let ready := Term.run adv moved (styleTransition moved.pen (styleAt tables cell.style))
@@ -801,12 +817,18 @@ theorem rowPaint_tail_eq (adv : Adversary) (t : Term) (tables : Tables) (next : 
   have hcR : col + 1 < ready.grid.size.cols := by
     rw [hreadyGrid]
     exact hc1
+  have hcont :=
+    ready_no_continue adv t row col (styleAt tables cell.style) ch
+      (by
+        have hpend := pendingReady_hpend tables t next row col hready hc htail
+        have hlead := cellLead_of_widthOk tables (cellAt next row col) hpaint htail
+        simpa [hlead, ch] using hpend)
   have htailW := applyWrite_known_tail adv ready row col ch hreadyPos hrR hcR
     (by simpa [hreadyGrid] using hne)
     (by
       rw [hreadyGrid]
       exact hlen)
-    hsafe hwidth.2.2.1 hput
+    hsafe hwidth.2.2.1 hput hcont
   have hintern := intern_paint_style_grown tables t.tables next row col htables hcanon hn hr hc htail
   have hnextTail := rowOk_lead (next.cells.getD row []) col
     (rowOk_of_wf tables next row hn hr)
@@ -863,6 +885,92 @@ theorem getCell_writeRow_keep (adv : Adversary) (tables : Tables) (row : Row)
     getCell (writeRow adv tables row step r c width glyph style).2 i = getCell row i := by
   rw [getCell_writeRow adv tables row step r c width glyph style i hi hw hfit]
   exact writeAfter_keep adv tables row step r c width glyph style i hic hit hiL hiR
+
+theorem leftCut_of_not_tail (row : Row) (col : Nat)
+    (h : (getCell row col).kind ≠ .tail) :
+    leftCut row col = false := by
+  cases hL : leftCut row col with
+  | false => rfl
+  | true =>
+    have := (leftCut_true row col).mp hL
+    exact (h this.2).elim
+
+theorem rightCut_of_not_lead (row : Row) (col width : Nat)
+    (h : (getCell row (col + width - 1)).kind ≠ .lead) :
+    rightCut row col width = false := by
+  cases hR : rightCut row col width with
+  | false => rfl
+  | true =>
+    have := (rightCut_true row col width).mp hR
+    exact (h this.2).elim
+
+def clusterKeep (row : Row) (col width i : Nat) : Prop :=
+  i ≠ col ∧
+    ¬ (width = 2 ∧ i = col + 1) ∧
+      ¬ (leftCut row col = true ∧ i + 1 = col) ∧
+        ¬ (rightCut row col width = true ∧ i = col + width)
+
+theorem paintText_rowOk (adv : Adversary) (t : Term) (row col : Nat) (text : String)
+    (hnorm : normalize text = text)
+    (hok : rowOk (t.grid.cells.getD row []) = true)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hfit : col + putWidth text ≤ t.grid.size.cols) :
+    rowOk ((paintText adv t row col text).grid.cells.getD row []) = true := by
+  have hwidth : putWidth text = 1 ∨ putWidth text = 2 := putWidth_one_or_two text
+  have hfitRow : col + putWidth text ≤ (t.grid.cells.getD row []).length := by
+    rw [hlen]
+    exact hfit
+  rw [paintText_writeRow adv t row col text hnorm hne hlen hfit]
+  exact writeRow_ok adv (internCluster (internStyle t.tables t.pen).1 text).1
+    (t.grid.cells.getD row []) t.step row col (putWidth text)
+    (internCluster (internStyle t.tables t.pen).1 text).2
+    (internStyle t.tables t.pen).2 hok hwidth hfitRow
+
+theorem paintText_right_narrow (adv : Adversary) (t : Term) (row col : Nat) (text : String)
+    (hnorm : normalize text = text)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hfit : col + putWidth text ≤ t.grid.size.cols)
+    (hcut : rightCut (t.grid.cells.getD row []) col (putWidth text) = true) :
+    (getCell ((paintText adv t row col text).grid.cells.getD row [])
+        (col + putWidth text)).kind = .narrow := by
+  have hwidth : putWidth text = 1 ∨ putWidth text = 2 := putWidth_one_or_two text
+  have hfitRow : col + putWidth text ≤ (t.grid.cells.getD row []).length := by
+    rw [hlen]
+    exact hfit
+  have hi : col + putWidth text < (t.grid.cells.getD row []).length :=
+    (rightCut_true _ _ _).mp hcut |>.1
+  rw [paintText_writeRow adv t row col text hnorm hne hlen hfit]
+  rw [getCell_writeRow adv (internCluster (internStyle t.tables t.pen).1 text).1
+    (t.grid.cells.getD row []) t.step row col (putWidth text)
+    (internCluster (internStyle t.tables t.pen).1 text).2
+    (internStyle t.tables t.pen).2 (col + putWidth text) hi hwidth hfitRow]
+  rw [writeAfter_right adv _ _ t.step row col (putWidth text) _ _ hwidth hcut]
+  exact junkCell_kind _ _ _ _ _
+
+theorem paintText_keep (adv : Adversary) (t : Term) (row col : Nat) (text : String) (i : Nat)
+    (hnorm : normalize text = text)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hfit : col + putWidth text ≤ t.grid.size.cols)
+    (hi : i < (t.grid.cells.getD row []).length)
+    (hic : i ≠ col)
+    (hit : ¬ (putWidth text = 2 ∧ i = col + 1))
+    (hiL : ¬ (leftCut (t.grid.cells.getD row []) col = true ∧ i + 1 = col))
+    (hiR : ¬ (rightCut (t.grid.cells.getD row []) col (putWidth text) = true ∧
+      i = col + putWidth text)) :
+    getCell ((paintText adv t row col text).grid.cells.getD row []) i =
+      getCell (t.grid.cells.getD row []) i := by
+  have hwidth : putWidth text = 1 ∨ putWidth text = 2 := putWidth_one_or_two text
+  have hfitRow : col + putWidth text ≤ (t.grid.cells.getD row []).length := by
+    rw [hlen]
+    exact hfit
+  rw [paintText_writeRow adv t row col text hnorm hne hlen hfit]
+  exact getCell_writeRow_keep adv (internCluster (internStyle t.tables t.pen).1 text).1
+    (t.grid.cells.getD row []) t.step row col (putWidth text)
+    (internCluster (internStyle t.tables t.pen).1 text).2
+    (internStyle t.tables t.pen).2 i hi hwidth hfitRow hic hit hiL hiR
 
 end Hemoterm
 

@@ -1,3 +1,4 @@
+import Hemoterm.Grapheme
 import Hemoterm.Grid
 import Hemoterm.Op
 import Hemoterm.Style
@@ -5,6 +6,7 @@ import Hemoterm.Width
 
 namespace Hemoterm
 
+open Hemoterm.Grapheme
 open Hemoterm.Grid
 open Hemoterm.Style
 open Hemoterm.Width
@@ -13,17 +15,17 @@ structure Cursor where
   row : Nat
   col : Nat
   visible : Bool
-  deriving DecidableEq, Repr, BEq
+  deriving DecidableEq, Repr, BEq, ReflBEq, LawfulBEq
 
 inductive Pos where
   | known (row col : Nat)
   | arbitrary (row : Nat)
-  deriving DecidableEq, Repr, BEq
+  deriving DecidableEq, Repr, BEq, ReflBEq, LawfulBEq
 
 structure Region where
   top : Nat
   bottom : Nat
-  deriving DecidableEq, Repr, BEq
+  deriving DecidableEq, Repr, BEq, ReflBEq, LawfulBEq
 
 structure Adversary where
   junk : Nat → Nat → Nat → Nat × Style
@@ -37,6 +39,9 @@ structure Term where
   region : Region
   visible : Bool
   step : Nat
+  pending : List Char
+  clusterRow : Nat
+  clusterCol : Nat
   deriving Repr
 
 def fullRegion (rows : Nat) : Region :=
@@ -50,7 +55,22 @@ def Term.blank (size : Size) : Term :=
     pos := .arbitrary 0
     region := fullRegion grid.size.rows
     visible := true
-    step := 0 }
+    step := 0
+    pending := []
+    clusterRow := 0
+    clusterCol := 0 }
+
+def clearPending (t : Term) : Term :=
+  { t with pending := [], clusterRow := 0, clusterCol := 0 }
+
+@[simp] theorem clearPending_grid (t : Term) : (clearPending t).grid = t.grid := rfl
+@[simp] theorem clearPending_tables (t : Term) : (clearPending t).tables = t.tables := rfl
+@[simp] theorem clearPending_pen (t : Term) : (clearPending t).pen = t.pen := rfl
+@[simp] theorem clearPending_pos (t : Term) : (clearPending t).pos = t.pos := rfl
+@[simp] theorem clearPending_region (t : Term) : (clearPending t).region = t.region := rfl
+@[simp] theorem clearPending_visible (t : Term) : (clearPending t).visible = t.visible := rfl
+@[simp] theorem clearPending_step (t : Term) : (clearPending t).step = t.step := rfl
+@[simp] theorem clearPending_pending (t : Term) : (clearPending t).pending = [] := rfl
 
 def Term.rowOf (t : Term) : Nat :=
   match t.pos with
@@ -117,21 +137,35 @@ def afterWrite (t : Term) (row col width : Nat) (stable : Bool) : Pos :=
     | .known _ _ => .known row next
     | .arbitrary _ => .arbitrary row
 
+def paintText (adv : Adversary) (t : Term) (row col : Nat) (raw : String) : Term :=
+  let text := normalize raw
+  let width := putWidth text
+  let cut := width = 2 && col + 1 ≥ t.grid.size.cols
+  let width := if cut then 1 else width
+  let (tables, styleIx) := internStyle t.tables t.pen
+  let (tables, glyph) :=
+    if cut then (tables, 32)
+    else internCluster tables text
+  let t := { t with tables }
+  let t := paintCell t row col width glyph styleIx adv
+  let stable :=
+    match text.toList with
+    | [ch] => stableScalar ch && !cut
+    | _ => false
+  { t with pos := afterWrite t row col width stable }
+
 def applyWrite (adv : Adversary) (t : Term) (c : Char) : Term :=
-  let row := t.rowOf
-  let col := t.colOf adv
-  if row ≥ t.grid.size.rows || col ≥ t.grid.size.cols then t
+  if continuesCluster t.pending c then
+    let pending := t.pending ++ [c]
+    let t := paintText adv t t.clusterRow t.clusterCol (String.ofList pending)
+    { t with pending }
   else
-    let text := normalize (String.singleton c)
-    let width := putWidth text
-    let width := if width = 2 && col + 1 ≥ t.grid.size.cols then 1 else width
-    let glyph :=
-      if width = 1 && putWidth text = 2 then 32
-      else (text.toList.headD (Char.ofNat 0xFFFD)).toNat
-    let (tables, styleIx) := internStyle t.tables t.pen
-    let t := { t with tables }
-    let t := paintCell t row col width glyph styleIx adv
-    { t with pos := afterWrite t row col width (stableScalar c && text == String.singleton c) }
+    let row := t.rowOf
+    let col := t.colOf adv
+    if row ≥ t.grid.size.rows || col ≥ t.grid.size.cols then t
+    else
+      let t := paintText adv t row col (String.singleton c)
+      { t with pending := [c], clusterRow := row, clusterCol := col }
 
 def eraseCols (adv : Adversary) (row styleIx : Nat) : Term → List Nat → Term
   | t, [] => t
@@ -179,28 +213,30 @@ def applySgr (pen : Style) : List Nat → Style
 
 def applyOp (adv : Adversary) (t : Term) : Op → Term
   | .write c => applyWrite adv t c
-  | .sgrReset => { t with pen := defaultStyle }
-  | .sgr params => { t with pen := applySgr t.pen params }
+  | .sgrReset => clearPending { t with pen := defaultStyle }
+  | .sgr params => clearPending { t with pen := applySgr t.pen params }
   | .cup row col =>
-    { t with pos := .known (clampIndex row t.grid.size.rows) (clampIndex col t.grid.size.cols) }
+    clearPending
+      { t with pos := .known (clampIndex row t.grid.size.rows) (clampIndex col t.grid.size.cols) }
   | .cuf n =>
     match t.pos with
-    | .known row col => { t with pos := .known row (clampIndex (col + n) t.grid.size.cols) }
-    | .arbitrary row => { t with pos := .arbitrary row }
-  | .eraseLine => eraseFrom adv t t.rowOf (t.colOf adv)
-  | .clear => { t with grid := clearGrid t.grid }
-  | .hideCursor => { t with visible := false }
-  | .showCursor => { t with visible := true }
-  | .beginSync => t
-  | .endSync => t
+    | .known row col =>
+      clearPending { t with pos := .known row (clampIndex (col + n) t.grid.size.cols) }
+    | .arbitrary row => clearPending { t with pos := .arbitrary row }
+  | .eraseLine => clearPending (eraseFrom adv t t.rowOf (t.colOf adv))
+  | .clear => clearPending { t with grid := clearGrid t.grid }
+  | .hideCursor => clearPending { t with visible := false }
+  | .showCursor => clearPending { t with visible := true }
+  | .beginSync => clearPending t
+  | .endSync => clearPending t
   | .setScrollRegion top bottom =>
     if top < bottom && bottom ≤ t.grid.size.rows then
-      { t with region := { top, bottom }, pos := .arbitrary 0 }
-    else t
+      clearPending { t with region := { top, bottom }, pos := .arbitrary 0 }
+    else clearPending t
   | .scrollUp n =>
-    { t with grid := scrollGrid t.grid t.region n, pos := .arbitrary t.rowOf }
+    clearPending { t with grid := scrollGrid t.grid t.region n, pos := .arbitrary t.rowOf }
   | .resetScrollRegion =>
-    { t with region := fullRegion t.grid.size.rows, pos := .arbitrary 0 }
+    clearPending { t with region := fullRegion t.grid.size.rows, pos := .arbitrary 0 }
 
 def Term.stepOp (adv : Adversary) (t : Term) (op : Op) : Term :=
   let t := applyOp adv t op
@@ -248,5 +284,23 @@ def emoji : Char :=
   let t := Term.run blankAdv sixTerm [.cup 0 0, .write 'a', .sgrReset]
   let g := (put (Grid.blank { rows := 1, cols := 6 }) emptyTables 0 0 6 ["a"] defaultStyle).1
   t.Shows g { row := 0, col := 1, visible := true }
+#guard
+  let cluster := "e\u0301"
+  let size : Size := { rows := 1, cols := 6 }
+  let (next, tables, _) := put (Grid.blank size) emptyTables 0 0 6 [cluster] defaultStyle
+  let t := Term.run blankAdv (Term.blank size) ([.cup 0 0] ++ cluster.toList.map Op.write)
+  t.grid.cells == next.cells && t.tables.clusters == tables.clusters
+#guard
+  let cluster := "❤️"
+  let size : Size := { rows := 1, cols := 6 }
+  let (next, tables, _) := put (Grid.blank size) emptyTables 0 0 6 [cluster] defaultStyle
+  let t := Term.run blankAdv (Term.blank size) ([.cup 0 0] ++ cluster.toList.map Op.write)
+  t.grid.cells == next.cells && t.tables.clusters == tables.clusters
+#guard
+  let cluster := "🇺🇸"
+  let size : Size := { rows := 1, cols := 6 }
+  let (next, tables, _) := put (Grid.blank size) emptyTables 0 0 6 [cluster] defaultStyle
+  let t := Term.run blankAdv (Term.blank size) ([.cup 0 0] ++ cluster.toList.map Op.write)
+  t.grid.cells == next.cells && t.tables.clusters == tables.clusters
 
 end Hemoterm

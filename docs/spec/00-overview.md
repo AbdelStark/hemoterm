@@ -71,7 +71,6 @@ It is for developers who work in a terminal and want to see and undo what an age
 ## Where this specification is likely wrong
 
 - RISK: Four sibling projects have no code. RFC-0008, RFC-0012, RFC-0011 and RFC-0013 rely on their specifications. Each integration sits in its own package and issue, and the rest of the project works without it. M4 cannot close without `hematome`, and M3's `bloodline` criterion cannot close without `bloodline`.
-- RISK: The full proof of T1 is larger than the reduced one. Scrolling and the byte codec may take most of M1. M2 can start with the executable model alone.
 - RISK: Real terminals may break the assumptions of the stable glyph set. The survey issue in M2 decides (OQ-2).
 - RISK: The TLS code of the compiler distribution is unaudited. Provider keys pass through it. A local proxy is the documented alternative.
 - RISK: The compiler is pre-alpha. The pin, one compatibility function in the refusal harness and the source gates limit the damage of an upgrade.

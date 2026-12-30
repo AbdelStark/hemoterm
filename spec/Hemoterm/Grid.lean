@@ -1,3 +1,4 @@
+import Hemoterm.Grapheme
 import Hemoterm.Width
 import Hemoterm.Style
 
@@ -21,7 +22,7 @@ structure Cell where
 structure Size where
   rows : Nat
   cols : Nat
-  deriving DecidableEq, Repr, BEq
+  deriving DecidableEq, Repr, BEq, ReflBEq, LawfulBEq
 
 structure Tables where
   styles : List Style
@@ -31,7 +32,7 @@ structure Tables where
 structure Grid where
   size : Size
   cells : List (List Cell)
-  deriving DecidableEq, Repr, BEq
+  deriving DecidableEq, Repr, BEq, ReflBEq, LawfulBEq
 
 abbrev Row := List Cell
 
@@ -128,6 +129,79 @@ def blank (size : Size) : Grid :=
   let size := clampSize size
   { size, cells := List.replicate size.rows (List.replicate size.cols blankCell) }
 
+def glyphChars (tables : Tables) (glyph : Nat) : List Char :=
+  if glyph ≥ clusterBit then
+    match tables.clusters[glyph - clusterBit]? with
+    | some text => text.toList
+    | none => [' ']
+  else
+    [Char.ofNat glyph]
+
+def cellLead (tables : Tables) (cell : Cell) : Char :=
+  (glyphChars tables cell.glyph).headD ' '
+
+def breaksFrom (tables : Tables) (prev next : Cell) : Bool :=
+  next.kind = .tail ||
+    !Hemoterm.Grapheme.continuesCluster (glyphChars tables prev.glyph) (cellLead tables next)
+
+def rowBreakWalk (tables : Tables) (row : Row) (prev : Option Cell) (i : Nat) : Bool :=
+  if i ≥ row.length then true
+  else
+    let cell := getCell row i
+    if cell.kind = .tail then rowBreakWalk tables row prev (i + 1)
+    else
+      match prev with
+      | none => rowBreakWalk tables row (some cell) (i + 1)
+      | some p => breaksFrom tables p cell && rowBreakWalk tables row (some cell) (i + 1)
+termination_by row.length - i
+
+def rowBreakOk (tables : Tables) (row : Row) : Bool :=
+  rowBreakWalk tables row none 0
+
+def gridBreakOk (tables : Tables) (grid : Grid) : Bool :=
+  grid.cells.all (rowBreakOk tables)
+
+def prevBreakCol (row : Row) (i : Nat) : Option Nat :=
+  if i = 0 then none
+  else
+    let j := i - 1
+    if (getCell row j).kind = .tail then
+      if j = 0 then none else some (j - 1)
+    else some j
+
+def blankWide (row : Row) (i : Nat) : Row :=
+  if i ≥ row.length then row
+  else writeGlyph row i 1 32 0
+
+def continuesIntoSpace (tables : Tables) (cell : Cell) : Bool :=
+  Hemoterm.Grapheme.continuesCluster (glyphChars tables cell.glyph) ' '
+
+def repairBreakFuel (tables : Tables) (row : Row) (fuel i : Nat) : Row :=
+  match fuel with
+  | 0 => row
+  | fuel + 1 =>
+    if i ≥ row.length then row
+    else if (getCell row i).kind = .tail then
+      repairBreakFuel tables row fuel (i + 1)
+    else
+      match prevBreakCol row i with
+      | none => repairBreakFuel tables row fuel (i + 1)
+      | some pCol =>
+        if breaksFrom tables (getCell row pCol) (getCell row i) then
+          repairBreakFuel tables row fuel (i + 1)
+        else if continuesIntoSpace tables (getCell row pCol) then
+          repairBreakFuel tables (blankWide row pCol) fuel 0
+        else
+          repairBreakFuel tables (blankWide row i) fuel 0
+
+def repairBreaks (tables : Tables) (row : Row) : Row :=
+  repairBreakFuel tables row ((row.length + 1) * (row.length + 1)) 0
+
+def repairAt (grid : Grid) (tables : Tables) (row : Nat) : Grid :=
+  match grid.cells.getD row [] with
+  | [] => grid
+  | cells => { grid with cells := setRow grid.cells row (repairBreaks tables cells) }
+
 def putCluster (grid : Grid) (tables : Tables) (row col limit : Nat) (cluster : String)
     (styleIx : Nat) : Grid × Tables × Nat :=
   if col ≥ limit then (grid, tables, col)
@@ -135,12 +209,12 @@ def putCluster (grid : Grid) (tables : Tables) (row col limit : Nat) (cluster : 
     let text := normalize cluster
     let width := putWidth text
     if width = 2 && col + 1 ≥ limit then
-      (writeAt grid row col 1 32 styleIx, tables, col + 1)
+      (repairAt (writeAt grid row col 1 32 styleIx) tables row, tables, col + 1)
     else if col + width > grid.size.cols then
       (grid, tables, col)
     else
       let (tables, glyph) := internCluster tables text
-      (writeAt grid row col width glyph styleIx, tables, col + width)
+      (repairAt (writeAt grid row col width glyph styleIx) tables row, tables, col + width)
 
 def putLoop (grid : Grid) (tables : Tables) (row col limit : Nat) (clusters : List String)
     (styleIx : Nat) : Grid × Tables × Nat :=
@@ -159,25 +233,39 @@ def put (grid : Grid) (tables : Tables) (row col limit : Nat) (clusters : List S
     let (tables, styleIx) := internStyle tables style
     putLoop grid tables row col (min limit grid.size.cols) clusters styleIx
 
-def fillLoop (grid : Grid) (row col limit styleIx : Nat) : Grid :=
+def fillLoop (grid : Grid) (tables : Tables) (row col limit styleIx : Nat) : Grid :=
   if col ≥ limit then grid
-  else fillLoop (writeAt grid row col 1 32 styleIx) row (col + 1) limit styleIx
+  else
+    let grid := repairAt (writeAt grid row col 1 32 styleIx) tables row
+    fillLoop grid tables row (col + 1) limit styleIx
 
 def fill (grid : Grid) (tables : Tables) (row col limit : Nat) (style : Style) : Grid × Tables :=
   if row ≥ grid.size.rows then (grid, tables)
   else
     let (tables, styleIx) := internStyle tables style
-    (fillLoop grid row col (min limit grid.size.cols) styleIx, tables)
+    (fillLoop grid tables row col (min limit grid.size.cols) styleIx, tables)
+
+def glyphText (tables : Tables) (glyph : Nat) : Option String :=
+  if glyph ≥ clusterBit then tables.clusters[glyph - clusterBit]?
+  else if glyph.isValidChar then some (String.singleton (Char.ofNat glyph))
+  else none
+
+def cellWidthOf (cell : Cell) : Nat :=
+  if cell.kind = .lead then 2 else 1
 
 def cellOk (tables : Tables) (cell : Cell) : Bool :=
   if cell.kind = .tail then cell.glyph = 0 && cell.style < tables.styles.length
   else if cell.style ≥ tables.styles.length then false
-  else if cell.glyph ≥ clusterBit then
-    match tables.clusters[cell.glyph - clusterBit]? with
-    | some text => text.toList.all (fun c => !unsafeScalar c) && clusterWidth text ≠ 0
-    | none => false
   else
-    !unsafeScalar (Char.ofNat cell.glyph)
+    match glyphText tables cell.glyph with
+    | none => false
+    | some text =>
+      text.toList.all (fun c => !unsafeScalar c) &&
+        clusterWidth text ≠ 0 &&
+        Hemoterm.Grapheme.singleCluster text.toList &&
+        Hemoterm.Grapheme.writesContinue text.toList &&
+        normalize text == text &&
+        putWidth text == cellWidthOf cell
 
 def cellPairOk (row : Row) (i : Nat) : Bool :=
   match (getCell row i).kind with
@@ -203,7 +291,8 @@ def Grid.wf (tables : Tables) (grid : Grid) : Bool :=
     decide (grid.size.rows ≤ 512) && decide (grid.size.cols ≤ 1024) &&
     grid.cells.length == grid.size.rows &&
     grid.cells.all (fun row =>
-      row.length == grid.size.cols && rowOk row && rowSafe tables row) &&
+      row.length == grid.size.cols && rowOk row && rowSafe tables row &&
+        rowBreakOk tables row) &&
     decide (tables.styles.length ≥ 1) && tables.styles[0]? == some defaultStyle
 
 def WF (tables : Tables) (grid : Grid) : Prop :=
@@ -255,10 +344,57 @@ theorem blank_row_ok (cols : Nat) : rowOk (List.replicate cols blankCell) = true
       rw [blank_kind cols (i + 1) hi1]
       decide
 
+theorem char_toNat_lt_clusterBit (c : Char) : c.toNat < clusterBit := by
+  have hv := c.valid
+  simp [UInt32.isValidChar, Nat.isValidChar] at hv
+  cases hv with
+  | inl h =>
+    unfold clusterBit
+    omega
+  | inr h =>
+    unfold clusterBit
+    omega
+
+theorem char_toNat_valid (c : Char) : c.toNat.isValidChar := by
+  have hv := c.valid
+  simp [UInt32.isValidChar, Nat.isValidChar] at hv ⊢
+  exact hv
+
+theorem glyphText_scalar (tables : Tables) (c : Char) :
+    glyphText tables c.toNat = some (String.singleton c) := by
+  have hlt : ¬ c.toNat ≥ clusterBit := Nat.not_le_of_lt (char_toNat_lt_clusterBit c)
+  have hv : c.toNat.isValidChar := char_toNat_valid c
+  simp [glyphText, hlt, hv, Char.ofNat_toNat]
+
+theorem glyphText_space (tables : Tables) :
+    glyphText tables 32 = some " " := by
+  have h : (32 : Nat) = ' '.toNat := by decide
+  rw [h, glyphText_scalar]
+  decide
+
+theorem clusterWidth_space : clusterWidth " " = 1 := by
+  decide
+
+theorem clusterWidth_replacement : clusterWidth replacement = 1 := by
+  decide
+
+theorem normalize_space : normalize " " = " " := by
+  unfold normalize
+  simp [clusterWidth_space]
+  decide
+
+theorem putWidth_space : putWidth " " = 1 := by
+  unfold putWidth
+  simp [clusterWidth_space]
+
 theorem blank_cell_ok (tables : Tables) (h : tables.styles.length ≥ 1) :
     cellOk tables blankCell = true := by
   have hs : ¬ (0 ≥ tables.styles.length) := by omega
-  simp [cellOk, blankCell, clusterBit, unsafeScalar, isBidi, hs]
+  unfold cellOk
+  simp [hs, blankCell, glyphText_space, clusterWidth_space,
+    Hemoterm.Grapheme.singleCluster_singleton, Hemoterm.Grapheme.writesContinue_singleton,
+    normalize_space, putWidth_space, cellWidthOf]
+  decide
 
 theorem blank_row_safe (tables : Tables) (cols : Nat) (h : tables.styles.length ≥ 1) :
     rowSafe tables (List.replicate cols blankCell) = true := by
@@ -266,6 +402,77 @@ theorem blank_row_safe (tables : Tables) (cols : Nat) (h : tables.styles.length 
   | zero => simp [rowSafe]
   | succ n ih =>
     simp [rowSafe, List.replicate, List.all_cons, blank_cell_ok tables h]
+
+theorem glyphChars_space (tables : Tables) : glyphChars tables 32 = [' '] := by
+  have hlt : ¬ (32 : Nat) ≥ clusterBit := by decide
+  simp [glyphChars, hlt]
+
+theorem gcb_space : Hemoterm.Grapheme.gcb ' ' = 0 :=
+  rfl
+
+theorem incb_space : Hemoterm.Grapheme.incb ' ' = 0 :=
+  rfl
+
+theorem continues_space_space :
+    Hemoterm.Grapheme.continuesCluster [' '] ' ' = false := by
+  simp [Hemoterm.Grapheme.continuesCluster, Hemoterm.Grapheme.noBreak,
+    Hemoterm.Grapheme.isControlClass, Hemoterm.Grapheme.gb9c, Hemoterm.Grapheme.gb11,
+    gcb_space, incb_space, inFlag]
+
+theorem cellLead_space (tables : Tables) : cellLead tables blankCell = ' ' := by
+  simp [cellLead, blankCell, glyphChars_space]
+
+theorem breaksFrom_space (tables : Tables) :
+    breaksFrom tables blankCell blankCell = true := by
+  unfold breaksFrom
+  simp [blankCell]
+  have hlead : cellLead tables { glyph := 32, style := 0, kind := .narrow } = ' ' :=
+    cellLead_space tables
+  rw [glyphChars_space, hlead, continues_space_space]
+
+theorem blank_row_breakWalk (tables : Tables) (cols i : Nat) (prev : Option Cell)
+    (hprev : prev = none ∨ prev = some blankCell) :
+    rowBreakWalk tables (List.replicate cols blankCell) prev i = true := by
+  suffices ∀ n i prev,
+      cols - i = n →
+        (prev = none ∨ prev = some blankCell) →
+          rowBreakWalk tables (List.replicate cols blankCell) prev i = true by
+    exact this (cols - i) i prev rfl hprev
+  intro n
+  induction n with
+  | zero =>
+    intro i prev hlen _
+    have hi : i ≥ cols := by omega
+    unfold rowBreakWalk
+    simp [List.length_replicate, hi]
+  | succ n ih =>
+    intro i prev hlen hprev
+    have hi : ¬ i ≥ cols := by omega
+    have hi' : i < cols := Nat.lt_of_not_ge hi
+    have hnext : cols - (i + 1) = n := by omega
+    unfold rowBreakWalk
+    have hge : ¬ i ≥ (List.replicate cols blankCell).length := by
+      simp [List.length_replicate, hi]
+    rw [ite_eq_right hge]
+    rw [getCell_replicate cols i hi']
+    have htail : ¬ blankCell.kind = Kind.tail := by
+      simp [blankCell]
+    rw [ite_eq_right htail]
+    cases prev with
+    | none =>
+      exact ih (i + 1) (some blankCell) hnext (Or.inr rfl)
+    | some p =>
+      have hp : p = blankCell := by
+        cases hprev with
+        | inl h => cases h
+        | inr h => cases h; rfl
+      subst hp
+      simp [breaksFrom_space]
+      exact ih (i + 1) (some blankCell) hnext (Or.inr rfl)
+
+theorem blank_row_break (tables : Tables) (cols : Nat) :
+    rowBreakOk tables (List.replicate cols blankCell) = true :=
+  blank_row_breakWalk tables cols 0 none (Or.inl rfl)
 
 theorem replicate_all {α : Type} (n : Nat) (a : α) (p : α → Bool) (h : p a = true) :
     (List.replicate n a).all p = true := by
@@ -281,12 +488,16 @@ theorem blank_wf (size : Size) : Grid.wf emptyTables (blank size) = true := by
   have hrow :
       (fun row =>
           row.length == (clampSize size).cols && rowOk row &&
-            rowSafe emptyTables row) (List.replicate (clampSize size).cols blankCell) = true := by
+            rowSafe emptyTables row && rowBreakOk emptyTables row)
+        (List.replicate (clampSize size).cols blankCell) = true := by
     simp [List.length_replicate, blank_row_ok (clampSize size).cols,
-      blank_row_safe emptyTables _ (by simp [emptyTables])]
+      blank_row_safe emptyTables _ (by simp [emptyTables]),
+      blank_row_break emptyTables (clampSize size).cols]
   have hall :=
     replicate_all (clampSize size).rows (List.replicate (clampSize size).cols blankCell)
-      (fun row => row.length == (clampSize size).cols && rowOk row && rowSafe emptyTables row) hrow
+      (fun row =>
+        row.length == (clampSize size).cols && rowOk row && rowSafe emptyTables row &&
+          rowBreakOk emptyTables row) hrow
   unfold Grid.wf blank
   rw [hall]
   simp [emptyTables, List.length_replicate, hrows, hcols, hrows', hcols']
@@ -380,6 +591,64 @@ theorem normalize_safe (cluster : String) :
 theorem normalize_width (cluster : String) :
     putWidth (normalize cluster) = 1 ∨ putWidth (normalize cluster) = 2 :=
   putWidth_one_or_two (normalize cluster)
+
+theorem normalize_replacement : normalize replacement = replacement := by
+  unfold normalize
+  have hany : replacement.toList.any unsafeScalar = false := by
+    decide
+  simp [hany, clusterWidth_replacement]
+
+theorem normalize_width_ne_zero (cluster : String) :
+    clusterWidth (normalize cluster) ≠ 0 := by
+  rw [normalize_eq]
+  split
+  · simp [clusterWidth_replacement]
+  · split
+    · simp [clusterWidth_replacement]
+    · split
+      · simp [clusterWidth_replacement]
+      · rename_i _ hWidth _
+        exact hWidth
+
+theorem normalize_normalize (cluster : String) :
+    normalize (normalize cluster) = normalize cluster := by
+  rw [normalize_eq cluster]
+  split
+  · exact normalize_replacement
+  · split
+    · exact normalize_replacement
+    · split
+      · exact normalize_replacement
+      · rename_i hAny hWidth hLen
+        rw [normalize_eq]
+        simp [hAny, hWidth, hLen]
+
+theorem writesContinue_of_hsingle (text : String)
+    (h : text.toList.length = 1 ∨ Hemoterm.Grapheme.singleCluster text.toList = true) :
+    Hemoterm.Grapheme.writesContinue text.toList = true := by
+  cases h with
+  | inl hlen =>
+    cases ht : text.toList with
+    | nil => simp [ht] at hlen
+    | cons c rest =>
+      cases rest with
+      | nil => exact Hemoterm.Grapheme.writesContinue_singleton c
+      | cons d ds => simp [ht] at hlen
+  | inr hs =>
+    exact Hemoterm.Grapheme.writesContinue_of_singleCluster text.toList hs
+
+theorem singleCluster_of_hsingle (text : String)
+    (h : text.toList.length = 1 ∨ Hemoterm.Grapheme.singleCluster text.toList = true) :
+    Hemoterm.Grapheme.singleCluster text.toList = true := by
+  cases h with
+  | inl hlen =>
+    cases ht : text.toList with
+    | nil => simp [ht] at hlen
+    | cons c rest =>
+      cases rest with
+      | nil => exact Hemoterm.Grapheme.singleCluster_singleton c
+      | cons d ds => simp [ht] at hlen
+  | inr hs => exact hs
 
 theorem internStyle_default (tables : Tables) (style : Style)
     (h : tables.styles[0]? = some defaultStyle) :
@@ -1019,40 +1288,11 @@ theorem cellOk_tail (tables : Tables) (style : Nat) (h : style < tables.styles.l
 theorem cellOk_space (tables : Tables) (style : Nat) (h : style < tables.styles.length) :
     cellOk tables { glyph := 32, style, kind := .narrow } = true := by
   have hs : ¬ style ≥ tables.styles.length := Nat.not_le_of_lt h
-  have hb : ¬ (32 ≥ clusterBit) := by decide
-  simp [cellOk, hs, hb, unsafeScalar, isBidi]
-
-theorem char_toNat_lt_clusterBit (c : Char) : c.toNat < clusterBit := by
-  have hv := c.valid
-  simp [UInt32.isValidChar, Nat.isValidChar] at hv
-  cases hv with
-  | inl h =>
-    unfold clusterBit
-    omega
-  | inr h =>
-    unfold clusterBit
-    omega
-
-theorem replacement_len : replacement.toList.length = 1 := by
+  unfold cellOk
+  simp [hs, glyphText_space, clusterWidth_space,
+    Hemoterm.Grapheme.singleCluster_singleton, Hemoterm.Grapheme.writesContinue_singleton,
+    normalize_space, putWidth_space, cellWidthOf]
   decide
-
-theorem normalize_cluster_width (cluster : String)
-    (h : (normalize cluster).toList.length ≠ 1) :
-    clusterWidth (normalize cluster) ≠ 0 := by
-  rw [normalize_eq] at h ⊢
-  by_cases hAny : cluster.toList.any unsafeScalar = true
-  · simp [hAny] at h
-    simp [replacement_len] at h
-  · simp [hAny] at h ⊢
-    by_cases hWidth : clusterWidth cluster = 0
-    · simp [hWidth] at h
-      simp [replacement_len] at h
-    · simp [hWidth] at h ⊢
-      by_cases hLen : 32 < cluster.utf8ByteSize ∨ 8 < cluster.toList.length
-      · simp [hLen] at h
-        simp [replacement_len] at h
-      · simp [hLen] at h ⊢
-        exact hWidth
 
 theorem internStyle_clusters (tables : Tables) (style : Style) :
     (internStyle tables style).1.clusters = tables.clusters := by
@@ -1087,37 +1327,102 @@ theorem getElem?_append_left {α : Type} (xs ys : List α) (i : Nat) (h : i < xs
     (xs ++ ys)[i]? = xs[i]? :=
   List.getElem?_append_left h
 
+theorem glyphText_grow (old new : Tables) (glyph : Nat)
+    (hc : ∃ extra, new.clusters = old.clusters ++ extra)
+    (h : (glyphText old glyph).isSome = true) :
+    glyphText new glyph = glyphText old glyph := by
+  obtain ⟨extra, hc⟩ := hc
+  unfold glyphText
+  by_cases hg : glyph ≥ clusterBit
+  · simp [hg]
+    cases hget : old.clusters[glyph - clusterBit]? with
+    | none => simp [glyphText, hg, hget] at h
+    | some text =>
+      have hi : glyph - clusterBit < old.clusters.length :=
+        (List.getElem?_eq_some_iff.mp hget).1
+      rw [hc, getElem?_append_left _ _ _ hi, hget]
+  · simp [hg]
+
+theorem glyphChars_lt (tables : Tables) (glyph : Nat) (h : ¬ glyph ≥ clusterBit) :
+    glyphChars tables glyph = [Char.ofNat glyph] := by
+  simp [glyphChars, h]
+
+theorem glyphChars_grow (old new : Tables) (glyph : Nat)
+    (hc : ∃ extra, new.clusters = old.clusters ++ extra)
+    (h : (glyphText old glyph).isSome = true) :
+    glyphChars new glyph = glyphChars old glyph := by
+  obtain ⟨extra, hc⟩ := hc
+  unfold glyphChars
+  by_cases hg : glyph ≥ clusterBit
+  · simp [hg]
+    cases hget : old.clusters[glyph - clusterBit]? with
+    | none =>
+      simp [glyphText, hg, hget] at h
+    | some text =>
+      have hi : glyph - clusterBit < old.clusters.length :=
+        (List.getElem?_eq_some_iff.mp hget).1
+      rw [hc, getElem?_append_left _ _ _ hi, hget]
+  · simp [hg]
+
+theorem glyphChars_grow_cell (old new : Tables) (cell : Cell)
+    (hc : ∃ extra, new.clusters = old.clusters ++ extra)
+    (h : cellOk old cell = true) :
+    glyphChars new cell.glyph = glyphChars old cell.glyph := by
+  by_cases ht : cell.kind = .tail
+  · have hg : cell.glyph = 0 := by
+      unfold cellOk at h
+      simp [ht] at h
+      exact h.1
+    have hlt : ¬ cell.glyph ≥ clusterBit := by
+      simp [hg, clusterBit]
+    rw [glyphChars_lt new cell.glyph hlt, glyphChars_lt old cell.glyph hlt]
+  · have hsome : (glyphText old cell.glyph).isSome = true := by
+      unfold cellOk at h
+      simp [ht] at h
+      cases hg : glyphText old cell.glyph with
+      | none => simp [hg] at h
+      | some text => simp
+    exact glyphChars_grow old new cell.glyph hc hsome
+
+theorem cellLead_grow (old new : Tables) (cell : Cell)
+    (hc : ∃ extra, new.clusters = old.clusters ++ extra)
+    (h : cellOk old cell = true) :
+    cellLead new cell = cellLead old cell := by
+  simp [cellLead, glyphChars_grow_cell old new cell hc h]
+
+theorem breaksFrom_grow (old new : Tables) (prev next : Cell)
+    (hc : ∃ extra, new.clusters = old.clusters ++ extra)
+    (hp : cellOk old prev = true) (hn : cellOk old next = true) :
+    breaksFrom new prev next = breaksFrom old prev next := by
+  simp [breaksFrom, glyphChars_grow_cell old new prev hc hp, cellLead_grow old new next hc hn]
+
 theorem cellOk_grow (old new : Tables) (cell : Cell)
     (hs : ∃ extra, new.styles = old.styles ++ extra)
     (hc : ∃ extra, new.clusters = old.clusters ++ extra)
     (h : cellOk old cell = true) :
     cellOk new cell = true := by
-  obtain ⟨_, hs⟩ := hs
-  obtain ⟨_, hc⟩ := hc
-  unfold cellOk at h ⊢
+  obtain ⟨extraS, hs⟩ := hs
+  have hlen : old.styles.length ≤ new.styles.length := by simp [hs]
   by_cases ht : cell.kind = .tail
-  · simp [ht] at h ⊢
-    have hlen : old.styles.length ≤ new.styles.length := by simp [hs]
+  · unfold cellOk at h ⊢
+    simp [ht] at h ⊢
     omega
-  · simp [ht] at h ⊢
-    have hstyle : cell.style < new.styles.length := by
-      have : cell.style < old.styles.length := h.1
-      have hlen : old.styles.length ≤ new.styles.length := by simp [hs]
-      omega
-    refine ⟨hstyle, ?_⟩
-    by_cases hg : clusterBit ≤ cell.glyph
-    · simp [hg] at h ⊢
-      cases hget : old.clusters[cell.glyph - clusterBit]? with
-      | none => simp [hget] at h
-      | some text =>
-        have hi : cell.glyph - clusterBit < old.clusters.length :=
-          (List.getElem?_eq_some_iff.mp hget).1
-        have hnew : new.clusters[cell.glyph - clusterBit]? = some text := by
-          rw [hc, getElem?_append_left _ _ _ hi, hget]
-        simp [hnew]
-        simpa [hget] using h.2
-    · simp [hg] at h ⊢
-      exact h.2
+  · have hlt : cell.style < old.styles.length := by
+      cases Nat.lt_or_ge cell.style old.styles.length with
+      | inl hlt => exact hlt
+      | inr hge =>
+        unfold cellOk at h
+        simp [ht, hge] at h
+    have hltNew : cell.style < new.styles.length := Nat.lt_of_lt_of_le hlt hlen
+    unfold cellOk at h ⊢
+    simp [ht, Nat.not_le_of_lt hlt] at h
+    simp [ht, Nat.not_le_of_lt hltNew]
+    have hsome : (glyphText old cell.glyph).isSome = true := by
+      cases hg : glyphText old cell.glyph with
+      | none => simp [hg] at h
+      | some text => simp
+    rw [glyphText_grow old new cell.glyph hc hsome]
+    exact h
 
 theorem rowSafe_grow (old new : Tables) (row : Row)
     (hs : ∃ extra, new.styles = old.styles ++ extra)
@@ -1128,42 +1433,90 @@ theorem rowSafe_grow (old new : Tables) (row : Row)
   intro i hi
   exact cellOk_grow old new _ hs hc (rowSafe_get old row i h hi)
 
+theorem rowBreakWalk_grow (old new : Tables) (row : Row) (prev : Option Cell) (i : Nat)
+    (hc : ∃ extra, new.clusters = old.clusters ++ extra)
+    (hsafe : rowSafe old row = true)
+    (hprev : ∀ p, prev = some p → cellOk old p = true) :
+    rowBreakWalk new row prev i = rowBreakWalk old row prev i := by
+  suffices ∀ n i prev,
+      row.length - i = n →
+        (∀ p, prev = some p → cellOk old p = true) →
+          rowBreakWalk new row prev i = rowBreakWalk old row prev i by
+    exact this (row.length - i) i prev rfl hprev
+  intro n
+  induction n with
+  | zero =>
+    intro i prev hlen _
+    have hi : i ≥ row.length := by omega
+    unfold rowBreakWalk
+    simp [hi]
+  | succ n ih =>
+    intro i prev hlen hprev
+    unfold rowBreakWalk
+    by_cases hi : i ≥ row.length
+    · simp [hi]
+    · simp [hi]
+      have hi' : i < row.length := Nat.lt_of_not_ge hi
+      have hcell := rowSafe_get old row i hsafe hi'
+      have hnext : row.length - (i + 1) = n := by omega
+      by_cases ht : (getCell row i).kind = .tail
+      · simp [ht]
+        exact ih (i + 1) prev hnext hprev
+      · simp [ht]
+        cases prev with
+        | none =>
+          exact ih (i + 1) (some (getCell row i)) hnext
+            (fun p hp => by cases hp; exact hcell)
+        | some p =>
+          have hp := hprev p rfl
+          simp
+          rw [breaksFrom_grow old new p (getCell row i) hc hp hcell]
+          cases breaksFrom old p (getCell row i) with
+          | false => simp
+          | true =>
+            simp
+            exact ih (i + 1) (some (getCell row i)) hnext
+              (fun q hq => by cases hq; exact hcell)
+
+theorem rowBreakOk_grow (old new : Tables) (row : Row)
+    (hc : ∃ extra, new.clusters = old.clusters ++ extra)
+    (hsafe : rowSafe old row = true)
+    (h : rowBreakOk old row = true) :
+    rowBreakOk new row = true := by
+  unfold rowBreakOk at h ⊢
+  rw [rowBreakWalk_grow old new row none 0 hc hsafe (fun _ hp => by cases hp)]
+  exact h
+
 theorem internCluster_cellOk (tables : Tables) (text : String) (styleIx : Nat) (kind : Kind)
     (hsafe : text.toList.all (fun c => !unsafeScalar c) = true)
     (hstyle : styleIx < tables.styles.length)
     (hkind : kind ≠ .tail)
-    (hmulti : text.toList.length ≠ 1 → clusterWidth text ≠ 0) :
+    (hwidth : clusterWidth text ≠ 0)
+    (hsingle : text.toList.length = 1 ∨ Hemoterm.Grapheme.singleCluster text.toList = true)
+    (hcont : Hemoterm.Grapheme.writesContinue text.toList = true)
+    (hnorm : normalize text = text)
+    (hkindw : putWidth text = cellWidthOf { glyph := 0, style := styleIx, kind }) :
     cellOk (internCluster tables text).1
       { glyph := (internCluster tables text).2, style := styleIx, kind } = true := by
-  have hstyles : (internCluster tables text).1.styles = tables.styles := internCluster_styles tables text
-  have hstyle' : styleIx < (internCluster tables text).1.styles.length := by simpa [hstyles] using hstyle
+  have hsingle' := singleCluster_of_hsingle text hsingle
   unfold internCluster
   cases ht : text.toList with
   | nil =>
-    simp
-    split
-    · rename_i i hi
-      have hi' : i < tables.clusters.length := (List.findIdx?_eq_some_iff_getElem.mp hi).1
-      have hget : tables.clusters[i]? = some text := by
-        have := (List.findIdx?_eq_some_iff_getElem.mp hi).2.1
-        simp [List.getElem?_eq_getElem hi']
-        exact beq_iff_eq.mp this
-      unfold cellOk
-      simp [hkind, hstyle, hget, hsafe]
-      exact hmulti (by simp [ht])
-    · unfold cellOk
-      simp [hkind, hstyle, hsafe]
-      exact hmulti (by simp [ht])
+    simp [Hemoterm.Grapheme.singleCluster, ht] at hsingle'
   | cons c rest =>
     cases rest with
     | nil =>
       simp
-      have hlt : ¬ clusterBit ≤ c.toNat := Nat.not_le_of_lt (char_toNat_lt_clusterBit c)
+      have htext : text = String.singleton c := by
+        apply String.ext
+        simpa using ht
+      have hstyle'' : ¬ styleIx ≥ tables.styles.length := Nat.not_le_of_lt hstyle
+      rw [htext] at hsafe hwidth hcont hnorm hkindw
       unfold cellOk
-      simp [hkind, hstyle, hlt]
-      have hc : c ∈ text.toList := by simp [ht]
-      have := (List.all_eq_true.mp hsafe) c hc
-      simpa [Char.ofNat_toNat] using this
+      simp [hkind, hstyle'', glyphText_scalar, hwidth, hnorm, hkindw, cellWidthOf,
+        Hemoterm.Grapheme.singleCluster_singleton, Hemoterm.Grapheme.writesContinue_singleton]
+      have hcMem : c ∈ (String.singleton c).toList := by simp
+      simpa using (List.all_eq_true.mp hsafe) c hcMem
     | cons d rest' =>
       simp
       split
@@ -1173,12 +1526,20 @@ theorem internCluster_cellOk (tables : Tables) (text : String) (styleIx : Nat) (
           have := (List.findIdx?_eq_some_iff_getElem.mp hi).2.1
           simp [List.getElem?_eq_getElem hi']
           exact beq_iff_eq.mp this
+        have hge : clusterBit + i ≥ clusterBit := Nat.le_add_right _ _
+        have hglyph : glyphText tables (clusterBit + i) = some text := by
+          simp [glyphText, hge, hget]
+        have hstyle'' : ¬ styleIx ≥ tables.styles.length := Nat.not_le_of_lt hstyle
         unfold cellOk
-        simp [hkind, hstyle, hget, hsafe]
-        exact hmulti (by simp [ht])
-      · unfold cellOk
-        simp [hkind, hstyle, hsafe]
-        exact hmulti (by simp [ht])
+        simp [hkind, hstyle'', hglyph, hsafe, hwidth, hsingle', hcont, hnorm, hkindw, cellWidthOf]
+      · have hge : clusterBit + tables.clusters.length ≥ clusterBit := Nat.le_add_right _ _
+        have hglyph :
+            glyphText { tables with clusters := tables.clusters ++ [text] }
+              (clusterBit + tables.clusters.length) = some text := by
+          simp [glyphText, hge]
+        have hstyle'' : ¬ styleIx ≥ tables.styles.length := Nat.not_le_of_lt hstyle
+        unfold cellOk
+        simp [hkind, hstyle'', hglyph, hsafe, hwidth, hsingle', hcont, hnorm, hkindw, cellWidthOf]
 
 theorem rowSafe_writeGlyph (tables : Tables) (row : Row) (col width glyph style : Nat)
     (hsafe : rowSafe tables row = true)
@@ -1243,20 +1604,24 @@ theorem getD_setRow_ne (rows : List Row) (i j : Nat) (row : Row) (h : i ≠ j) :
 theorem wf_unpack (tables : Tables) (grid : Grid) (h : Grid.wf tables grid = true) :
     grid.size.rows ≥ 1 ∧ grid.size.cols ≥ 1 ∧ grid.size.rows ≤ 512 ∧ grid.size.cols ≤ 1024 ∧
       grid.cells.length = grid.size.rows ∧
-      (∀ row ∈ grid.cells, row.length = grid.size.cols ∧ rowOk row = true ∧ rowSafe tables row = true) ∧
+      (∀ row ∈ grid.cells,
+        row.length = grid.size.cols ∧ rowOk row = true ∧ rowSafe tables row = true ∧
+          rowBreakOk tables row = true) ∧
       tables.styles.length ≥ 1 ∧ tables.styles[0]? = some defaultStyle := by
   unfold Grid.wf at h
   simp [Bool.and_eq_true, List.all_eq_true] at h
   refine ⟨h.1.1.1.1.1.1.1, h.1.1.1.1.1.1.2, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, ?_, h.1.2, h.2⟩
   intro row hmem
   have hr := h.1.1.2 row hmem
-  exact ⟨hr.1.1, hr.1.2, hr.2⟩
+  exact ⟨hr.1.1.1, hr.1.1.2, hr.1.2, hr.2⟩
 
 theorem wf_pack (tables : Tables) (grid : Grid)
     (hrows : grid.size.rows ≥ 1) (hcols : grid.size.cols ≥ 1)
     (hrows' : grid.size.rows ≤ 512) (hcols' : grid.size.cols ≤ 1024)
     (hlen : grid.cells.length = grid.size.rows)
-    (hrowsOk : ∀ row ∈ grid.cells, row.length = grid.size.cols ∧ rowOk row = true ∧ rowSafe tables row = true)
+    (hrowsOk : ∀ row ∈ grid.cells,
+      row.length = grid.size.cols ∧ rowOk row = true ∧ rowSafe tables row = true ∧
+        rowBreakOk tables row = true)
     (hstyles : tables.styles.length ≥ 1)
     (h0 : tables.styles[0]? = some defaultStyle) :
     Grid.wf tables grid = true := by
@@ -1265,7 +1630,7 @@ theorem wf_pack (tables : Tables) (grid : Grid)
   constructor
   · intro row hmem
     have hr := hrowsOk row hmem
-    exact ⟨⟨hr.1, hr.2.1⟩, hr.2.2⟩
+    exact ⟨⟨⟨hr.1, hr.2.1⟩, hr.2.2.1⟩, hr.2.2.2⟩
   · simp [h0]
 
 theorem Grid.wf_grow (old new : Tables) (grid : Grid)
@@ -1278,7 +1643,8 @@ theorem Grid.wf_grow (old new : Tables) (grid : Grid)
   apply wf_pack new grid hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2.1
   · intro row hmem
     have hr := hp.2.2.2.2.2.1 row hmem
-    exact ⟨hr.1, hr.2.1, rowSafe_grow old new row hs hc hr.2.2⟩
+    exact ⟨hr.1, hr.2.1, rowSafe_grow old new row hs hc hr.2.2.1,
+      rowBreakOk_grow old new row hc hr.2.2.1 hr.2.2.2⟩
   · obtain ⟨extra, hs'⟩ := hs
     have : old.styles.length ≥ 1 := hp.2.2.2.2.2.2.1
     simp [hs']
@@ -1334,13 +1700,39 @@ theorem getElem_setRow_ne (rows : List Row) (i j : Nat) (row : Row)
         simp [setRow]
         exact ih i j (Nat.succ_lt_succ_iff.mp hj) (fun eq => h (congrArg Nat.succ eq))
 
+theorem cells_getD_length_wf (tables : Tables) (grid : Grid) (row : Nat)
+    (hwf : Grid.wf tables grid = true) (hr : row < grid.size.rows) :
+    (grid.cells.getD row []).length = grid.size.cols := by
+  have hp := wf_unpack tables grid hwf
+  have hlen : grid.cells.length = grid.size.rows := hp.2.2.2.2.1
+  have hrow : row < grid.cells.length := by omega
+  have hmem : grid.cells[row] ∈ grid.cells := List.getElem_mem hrow
+  have hrowOk := hp.2.2.2.2.2.1 _ hmem
+  simp [List.getD, hrow]
+  exact hrowOk.1
+
+theorem writeAt_getD (grid : Grid) (row col width glyph style : Nat)
+    (hrow : row < grid.cells.length) :
+    (writeAt grid row col width glyph style).cells.getD row [] =
+      match grid.cells.getD row [] with
+      | [] => []
+      | cells => writeGlyph cells col width glyph style := by
+  unfold writeAt
+  cases hcells : grid.cells.getD row [] with
+  | nil =>
+    simpa [List.getD] using hcells
+  | cons head rest =>
+    simp
+    exact getD_setRow_eq grid.cells row _ hrow
+
 theorem writeAt_wf (tables : Tables) (grid : Grid) (row col width glyph style : Nat)
     (h : Grid.wf tables grid = true)
     (hrow : row < grid.size.rows)
     (hw : width = 1 ∨ width = 2)
     (hcol : col + width ≤ grid.size.cols)
     (hcell : cellOk tables { glyph, style, kind := if width = 2 then .lead else .narrow } = true)
-    (hstyle : style < tables.styles.length) :
+    (hstyle : style < tables.styles.length)
+    (hbreak : rowBreakOk tables (writeGlyph (grid.cells.getD row []) col width glyph style) = true) :
     Grid.wf tables (writeAt grid row col width glyph style) = true := by
   have hp := wf_unpack tables grid h
   have hlen : grid.cells.length = grid.size.rows := hp.2.2.2.2.1
@@ -1361,9 +1753,12 @@ theorem writeAt_wf (tables : Tables) (grid : Grid) (row col width glyph style : 
   | cons head rest =>
     have hcells : grid.cells[row] = head :: rest := by rw [← hget, hg]
     have hok : rowOk (head :: rest) = true := by simpa [hcells] using hr.2.1
-    have hsafe : rowSafe tables (head :: rest) = true := by simpa [hcells] using hr.2.2
+    have hsafe : rowSafe tables (head :: rest) = true := by simpa [hcells] using hr.2.2.1
     have hlenRow : (head :: rest).length = grid.size.cols := by simpa [hcells] using hr.1
     have hcol' : col + width ≤ (head :: rest).length := by omega
+    have hbreak' : rowBreakOk tables (writeGlyph (head :: rest) col width glyph style) = true := by
+      rw [← hg]
+      exact hbreak
     apply wf_pack tables { grid with cells := setRow grid.cells row (writeGlyph (head :: rest) col width glyph style) }
     · exact hp.1
     · exact hp.2.1
@@ -1379,7 +1774,7 @@ theorem writeAt_wf (tables : Tables) (grid : Grid) (row col width glyph style : 
           rw [← hri]
           exact getElem_setRow_eq grid.cells i _ hrow'
         subst this
-        refine ⟨?_, writeGlyph_ok _ _ _ _ _ hok hw hcol', ?_⟩
+        refine ⟨?_, writeGlyph_ok _ _ _ _ _ hok hw hcol', ?_, hbreak'⟩
         · simp [writeGlyph_length, hlenRow]
         · exact rowSafe_writeGlyph tables (head :: rest) col width glyph style hsafe hp.2.2.2.2.2.2.1 hw hcol' hcell hstyle
       · have : r = grid.cells[i] := by
@@ -1395,10 +1790,1238 @@ theorem writeAt_tables (grid : Grid) (row col width glyph style : Nat) :
   unfold writeAt
   split <;> rfl
 
+theorem blankWide_length (row : Row) (i : Nat) :
+    (blankWide row i).length = row.length := by
+  unfold blankWide
+  split
+  · rfl
+  · exact writeGlyph_length row i 1 32 0
+
+theorem blankWide_ok (row : Row) (i : Nat) (hok : rowOk row = true) :
+    rowOk (blankWide row i) = true := by
+  unfold blankWide
+  split
+  · exact hok
+  · rename_i hi
+    have hcol : i + 1 ≤ row.length := Nat.succ_le_of_lt (Nat.lt_of_not_ge hi)
+    exact writeGlyph_ok row i 1 32 0 hok (Or.inl rfl) hcol
+
+theorem blankWide_safe (tables : Tables) (row : Row) (i : Nat)
+    (hsafe : rowSafe tables row = true) (hstyles : tables.styles.length ≥ 1) :
+    rowSafe tables (blankWide row i) = true := by
+  unfold blankWide
+  split
+  · exact hsafe
+  · rename_i hi
+    have hcol : i + 1 ≤ row.length := Nat.succ_le_of_lt (Nat.lt_of_not_ge hi)
+    have hstyle : 0 < tables.styles.length := hstyles
+    exact rowSafe_writeGlyph tables row i 1 32 0 hsafe hstyles (Or.inl rfl) hcol
+      (blank_cell_ok tables hstyles) hstyle
+
+theorem repairBreakFuel_length (tables : Tables) (row : Row) (fuel i : Nat) :
+    (repairBreakFuel tables row fuel i).length = row.length := by
+  induction fuel generalizing row i with
+  | zero => rfl
+  | succ fuel ih =>
+    unfold repairBreakFuel
+    split
+    · rfl
+    · split
+      · exact ih row (i + 1)
+      · split
+        · exact ih row (i + 1)
+        · split
+          · exact ih row (i + 1)
+          · split
+            · rw [ih, blankWide_length]
+            · rw [ih, blankWide_length]
+
+theorem repairBreakFuel_ok (tables : Tables) (row : Row) (fuel i : Nat)
+    (hok : rowOk row = true) :
+    rowOk (repairBreakFuel tables row fuel i) = true := by
+  induction fuel generalizing row i with
+  | zero => exact hok
+  | succ fuel ih =>
+    unfold repairBreakFuel
+    split
+    · exact hok
+    · split
+      · exact ih row (i + 1) hok
+      · split
+        · exact ih row (i + 1) hok
+        · split
+          · exact ih row (i + 1) hok
+          · split
+            · exact ih (blankWide row _) 0 (blankWide_ok row _ hok)
+            · exact ih (blankWide row i) 0 (blankWide_ok row i hok)
+
+theorem repairBreakFuel_safe (tables : Tables) (row : Row) (fuel i : Nat)
+    (hsafe : rowSafe tables row = true) (hstyles : tables.styles.length ≥ 1) :
+    rowSafe tables (repairBreakFuel tables row fuel i) = true := by
+  induction fuel generalizing row i with
+  | zero => exact hsafe
+  | succ fuel ih =>
+    unfold repairBreakFuel
+    split
+    · exact hsafe
+    · split
+      · exact ih row (i + 1) hsafe
+      · split
+        · exact ih row (i + 1) hsafe
+        · split
+          · exact ih row (i + 1) hsafe
+          · split
+            · exact ih (blankWide row _) 0 (blankWide_safe tables row _ hsafe hstyles)
+            · exact ih (blankWide row i) 0 (blankWide_safe tables row i hsafe hstyles)
+
+theorem repairBreaks_length (tables : Tables) (row : Row) :
+    (repairBreaks tables row).length = row.length :=
+  repairBreakFuel_length tables row ((row.length + 1) * (row.length + 1)) 0
+
+theorem repairBreaks_ok (tables : Tables) (row : Row) (hok : rowOk row = true) :
+    rowOk (repairBreaks tables row) = true :=
+  repairBreakFuel_ok tables row ((row.length + 1) * (row.length + 1)) 0 hok
+
+theorem repairBreaks_safe (tables : Tables) (row : Row)
+    (hsafe : rowSafe tables row = true) (hstyles : tables.styles.length ≥ 1) :
+    rowSafe tables (repairBreaks tables row) = true :=
+  repairBreakFuel_safe tables row ((row.length + 1) * (row.length + 1)) 0 hsafe hstyles
+
+theorem cellLead_blank (tables : Tables) : cellLead tables blankCell = ' ' :=
+  cellLead_space tables
+
+theorem breaksFrom_blank (tables : Tables) (prev : Cell)
+    (h : continuesIntoSpace tables prev = false) :
+    breaksFrom tables prev blankCell = true := by
+  unfold breaksFrom continuesIntoSpace at *
+  simp [blankCell]
+  have hcell : ({ glyph := 32, style := 0, kind := Kind.narrow } : Cell) = blankCell := rfl
+  rw [hcell, cellLead_blank, h]
+
+theorem getCell_blankWide_self (row : Row) (i : Nat) (hi : i < row.length) :
+    getCell (blankWide row i) i = blankCell := by
+  unfold blankWide
+  have hge : ¬ i ≥ row.length := Nat.not_le_of_lt hi
+  simp [hge]
+  have hcol : i + 1 ≤ row.length := Nat.succ_le_of_lt hi
+  rw [getCell_writeGlyph row i 1 32 0 i hi (Or.inl rfl) hcol]
+  simp [blankCell]
+
+theorem rowOk_cell (row : Row) (h : rowOk row = true) (i : Nat) (hi : i < row.length) :
+    cellPairOk row i = true := by
+  unfold rowOk at h
+  exact (List.all_eq_true.mp h) i (List.mem_range.mpr hi)
+
+theorem tail_has_lead (row : Row) (hok : rowOk row = true) (i : Nat) (hi : i < row.length)
+    (hk : (getCell row i).kind = .tail) : i > 0 ∧ (getCell row (i - 1)).kind = .lead := by
+  have hp := rowOk_cell row hok i hi
+  unfold cellPairOk at hp
+  simp [hk] at hp
+  exact hp
+
+theorem prevBreakCol_zero (row : Row) : prevBreakCol row 0 = none := by
+  simp [prevBreakCol]
+
+theorem prevBreakCol_succ (row : Row) (i : Nat) (ht : (getCell row i).kind ≠ .tail) :
+    prevBreakCol row (i + 1) = some i := by
+  simp [prevBreakCol, ht]
+
+theorem prevBreakCol_not_tail (row : Row) (i : Nat) (hok : rowOk row = true)
+    (hi : i < row.length) (ht : (getCell row i).kind ≠ .tail) :
+    prevBreakCol row i =
+      if i = 0 then none
+      else if (getCell row (i - 1)).kind = .tail then some (i - 2)
+      else some (i - 1) := by
+  by_cases h0 : i = 0
+  · subst h0
+    simp [prevBreakCol]
+  · have hpos : i > 0 := Nat.pos_of_ne_zero h0
+    simp [prevBreakCol, h0]
+    by_cases htail : (getCell row (i - 1)).kind = .tail
+    · have hprev : i - 1 < row.length := Nat.lt_of_le_of_lt (Nat.sub_le i 1) hi
+      have hlead := tail_has_lead row hok (i - 1) hprev htail
+      have hj : i - 1 ≠ 0 := Nat.ne_of_gt hlead.1
+      simp [htail, hj]
+      omega
+    · simp [htail]
+
+def rowBreakPrefix (tables : Tables) (row : Row) (prev : Option Cell) (i stop : Nat) : Bool :=
+  if i ≥ stop || i ≥ row.length then true
+  else
+    let cell := getCell row i
+    if cell.kind = .tail then rowBreakPrefix tables row prev (i + 1) stop
+    else
+      match prev with
+      | none => rowBreakPrefix tables row (some cell) (i + 1) stop
+      | some p => breaksFrom tables p cell && rowBreakPrefix tables row (some cell) (i + 1) stop
+termination_by stop - i
+decreasing_by
+  all_goals
+    simp_all
+    omega
+
+theorem rowBreakPrefix_ge (tables : Tables) (row : Row) (prev : Option Cell) (i stop : Nat)
+    (h : i ≥ stop ∨ i ≥ row.length) :
+    rowBreakPrefix tables row prev i stop = true := by
+  rw [rowBreakPrefix.eq_def]
+  simp [h]
+
+theorem rowBreakWalk_eq_prefix (tables : Tables) (row : Row) (prev : Option Cell) (i : Nat) :
+    rowBreakWalk tables row prev i = rowBreakPrefix tables row prev i row.length := by
+  suffices ∀ n i prev,
+      row.length - i = n →
+        rowBreakWalk tables row prev i = rowBreakPrefix tables row prev i row.length by
+    exact this (row.length - i) i prev rfl
+  intro n
+  induction n with
+  | zero =>
+    intro i prev hlen
+    have hi : i ≥ row.length := by omega
+    rw [rowBreakWalk.eq_def, rowBreakPrefix.eq_def]
+    simp [hi]
+  | succ n ih =>
+    intro i prev hlen
+    have hi : ¬ i ≥ row.length := by omega
+    rw [rowBreakWalk.eq_def, rowBreakPrefix.eq_def]
+    simp [hi]
+    have hnext : row.length - (i + 1) = n := by omega
+    by_cases ht : (getCell row i).kind = .tail
+    · simp [ht]
+      exact ih (i + 1) prev hnext
+    · simp [ht]
+      cases prev with
+      | none =>
+        exact ih (i + 1) (some (getCell row i)) hnext
+      | some p =>
+        cases hb : breaksFrom tables p (getCell row i) with
+        | false => simp [hb]
+        | true =>
+          simp [hb]
+          exact ih (i + 1) (some (getCell row i)) hnext
+
+theorem rowBreakOk_eq_prefix (tables : Tables) (row : Row) :
+    rowBreakOk tables row = rowBreakPrefix tables row none 0 row.length := by
+  unfold rowBreakOk
+  exact rowBreakWalk_eq_prefix tables row none 0
+
+theorem noBreak_space (pending : List Char) (hne : pending ≠ []) :
+    Hemoterm.Grapheme.noBreak pending ' ' =
+      decide (Hemoterm.Grapheme.gcb (pending.getLast hne) = 7) := by
+  unfold Hemoterm.Grapheme.noBreak
+  have hlast : pending.getLast? = some (pending.getLast hne) :=
+    List.getLast?_eq_some_getLast hne
+  rw [hlast]
+  simp [gcb_space, incb_space, Hemoterm.Grapheme.isControlClass,
+    Hemoterm.Grapheme.gb9c, Hemoterm.Grapheme.gb11, inFlag]
+  by_cases h7 : Hemoterm.Grapheme.gcb (pending.getLast hne) = 7
+  · simp [h7]
+  · simp [h7]
+
+theorem continues_space_iff (pending : List Char) :
+    Hemoterm.Grapheme.continuesCluster pending ' ' = true ↔
+      pending ≠ [] ∧
+        ∃ hne : pending ≠ [], Hemoterm.Grapheme.gcb (pending.getLast hne) = 7 := by
+  unfold Hemoterm.Grapheme.continuesCluster
+  cases pending with
+  | nil => simp
+  | cons c rest =>
+    have hne : c :: rest ≠ [] := by simp
+    simp [hne, noBreak_space (c :: rest) hne]
+
+theorem continuesIntoSpace_iff (tables : Tables) (cell : Cell) :
+    continuesIntoSpace tables cell = true ↔
+      glyphChars tables cell.glyph ≠ [] ∧
+        ∃ hne : glyphChars tables cell.glyph ≠ [],
+          Hemoterm.Grapheme.gcb ((glyphChars tables cell.glyph).getLast hne) = 7 := by
+  unfold continuesIntoSpace
+  exact continues_space_iff (glyphChars tables cell.glyph)
+
+theorem continuesIntoSpace_blank (tables : Tables) :
+    continuesIntoSpace tables blankCell = false := by
+  unfold continuesIntoSpace
+  simp [blankCell, glyphChars_space, continues_space_space]
+
+theorem prepend_continues (pending : List Char) (next : Char) (hne : pending ≠ [])
+    (h7 : Hemoterm.Grapheme.gcb (pending.getLast hne) = 7)
+    (hnext : Hemoterm.Grapheme.isControlClass (Hemoterm.Grapheme.gcb next) = false) :
+    Hemoterm.Grapheme.continuesCluster pending next = true := by
+  unfold Hemoterm.Grapheme.continuesCluster Hemoterm.Grapheme.noBreak
+  have hlast : pending.getLast? = some (pending.getLast hne) :=
+    List.getLast?_eq_some_getLast hne
+  have hneB : pending.isEmpty = false := by
+    cases pending with
+    | nil => cases hne rfl
+    | cons _ _ => rfl
+  have hctrl :
+      (¬ Hemoterm.Grapheme.gcb next = 1 ∧ ¬ Hemoterm.Grapheme.gcb next = 2) ∧
+        ¬ Hemoterm.Grapheme.gcb next = 3 := by
+    simpa [Hemoterm.Grapheme.isControlClass] using hnext
+  simp [hneB, hlast, h7, hctrl, Hemoterm.Grapheme.isControlClass]
+
+theorem breaksFrom_false (tables : Tables) (prev next : Cell)
+    (h : breaksFrom tables prev next = false) :
+    next.kind ≠ .tail ∧
+      Hemoterm.Grapheme.continuesCluster (glyphChars tables prev.glyph)
+        (cellLead tables next) = true := by
+  unfold breaksFrom at h
+  simp at h
+  exact h
+
+theorem breaksFrom_blank_false (tables : Tables) (prev : Cell)
+    (h : continuesIntoSpace tables prev = true) :
+    breaksFrom tables prev blankCell = false := by
+  unfold breaksFrom continuesIntoSpace at *
+  simp [blankCell]
+  have hcell : ({ glyph := 32, style := 0, kind := Kind.narrow } : Cell) = blankCell := rfl
+  rw [hcell, cellLead_blank, h]
+
+theorem prevBreakCol_lt (row : Row) (i p : Nat)
+    (h : prevBreakCol row i = some p) : p < i := by
+  unfold prevBreakCol at h
+  split at h
+  · cases h
+  · rename_i hi0
+    dsimp at h
+    split at h
+    · split at h
+      · cases h
+      · cases h
+        omega
+    · cases h
+      omega
+
+theorem prevBreakCol_kind (row : Row) (i p : Nat) (hok : rowOk row = true)
+    (hi : i < row.length) (ht : (getCell row i).kind ≠ .tail)
+    (h : prevBreakCol row i = some p) :
+    (getCell row p).kind ≠ .tail := by
+  have hpLt := prevBreakCol_lt row i p h
+  rw [prevBreakCol_not_tail row i hok hi ht] at h
+  split at h
+  · cases h
+  · split at h
+    · have hp : p = i - 2 := Option.some.inj h.symm
+      have hprev : i - 1 < row.length := by omega
+      have htail : (getCell row (i - 1)).kind = .tail := by simp_all
+      have hlead := tail_has_lead row hok (i - 1) hprev htail
+      rw [hp]
+      have hleadCol : i - 2 = (i - 1) - 1 := by omega
+      rw [hleadCol]
+      exact fun hk => by
+        have := hlead.2
+        simp [hk] at this
+    · have hp : p = i - 1 := Option.some.inj h.symm
+      rw [hp]
+      simp_all
+
+theorem prevBreakCol_between (row : Row) (i p j : Nat) (hok : rowOk row = true)
+    (hi : i < row.length) (ht : (getCell row i).kind ≠ .tail)
+    (h : prevBreakCol row i = some p) (hj : p < j) (hji : j < i) :
+    (getCell row j).kind = .tail := by
+  have hpLt := prevBreakCol_lt row i p h
+  rw [prevBreakCol_not_tail row i hok hi ht] at h
+  split at h
+  · cases h
+  · split at h
+    · have hp : p = i - 2 := Option.some.inj h.symm
+      have : j = i - 1 := by omega
+      rw [this]
+      simp_all
+    · have hp : p = i - 1 := Option.some.inj h.symm
+      omega
+
+theorem leftCut_not_tail (row : Row) (i : Nat) (ht : (getCell row i).kind ≠ .tail) :
+    leftCut row i = false := by
+  simp [leftCut, ht]
+
+theorem getCell_blankWide_before (row : Row) (i j : Nat)
+    (hi : i < row.length) (hj : j < i) (ht : (getCell row i).kind ≠ .tail) :
+    getCell (blankWide row i) j = getCell row j := by
+  unfold blankWide
+  have hge : ¬ i ≥ row.length := Nat.not_le_of_lt hi
+  simp [hge]
+  have hjLen : j < row.length := Nat.lt_trans hj hi
+  have hcol : i + 1 ≤ row.length := Nat.succ_le_of_lt hi
+  rw [getCell_after row i 1 32 0 j hjLen (Or.inl rfl) hcol]
+  apply after_keep
+  · omega
+  · intro h
+    omega
+  · intro h
+    have := leftCut_not_tail row i ht
+    simp [this] at h
+  · intro h
+    omega
+
+theorem getCell_blankWide_far (row : Row) (i j : Nat)
+    (hi : i < row.length) (hj : j < row.length) (hji : i + 1 < j) :
+    getCell (blankWide row i) j = getCell row j := by
+  unfold blankWide
+  have hge : ¬ i ≥ row.length := Nat.not_le_of_lt hi
+  simp [hge]
+  have hcol : i + 1 ≤ row.length := Nat.succ_le_of_lt hi
+  rw [getCell_after row i 1 32 0 j hj (Or.inl rfl) hcol]
+  apply after_keep
+  · omega
+  · intro h
+    omega
+  · intro h
+    omega
+  · intro h
+    have hcut := (rightCut_true row i 1).mp h.1
+    omega
+
+theorem getCell_blankWide_next_lead (row : Row) (i : Nat) (hok : rowOk row = true)
+    (hi : i < row.length) (hk : (getCell row i).kind = .lead) :
+    getCell (blankWide row i) (i + 1) = blankCell := by
+  have hpair := rowOk_lead row i hok hi hk
+  unfold blankWide
+  have hge : ¬ i ≥ row.length := Nat.not_le_of_lt hi
+  simp [hge]
+  have hcol : i + 1 ≤ row.length := Nat.succ_le_of_lt hi
+  have hnext : i + 1 < row.length := hpair.1
+  rw [getCell_after row i 1 32 0 (i + 1) hnext (Or.inl rfl) hcol]
+  have hcut : rightCut row i 1 = true := by
+    apply (rightCut_true row i 1).mpr
+    exact ⟨hnext, hk⟩
+  simp [afterCell, hcut]
+
+theorem getCell_blankWide_next_narrow (row : Row) (i : Nat)
+    (hi : i < row.length) (hnext : i + 1 < row.length)
+    (hk : (getCell row i).kind = .narrow) :
+    getCell (blankWide row i) (i + 1) = getCell row (i + 1) := by
+  unfold blankWide
+  have hge : ¬ i ≥ row.length := Nat.not_le_of_lt hi
+  simp [hge]
+  have hcol : i + 1 ≤ row.length := Nat.succ_le_of_lt hi
+  rw [getCell_after row i 1 32 0 (i + 1) hnext (Or.inl rfl) hcol]
+  apply after_keep
+  · omega
+  · intro h
+    omega
+  · intro h
+    have ht : (getCell row i).kind ≠ .tail := by simp [hk]
+    have := leftCut_not_tail row i ht
+    simp [this] at h
+  · intro h
+    have hcut := (rightCut_true row i 1).mp h.1
+    have : (getCell row i).kind = .lead := by
+      simpa using hcut.2
+    simp [hk] at this
+
+theorem rowBreakPrefix_zero (tables : Tables) (row : Row) (prev : Option Cell) :
+    rowBreakPrefix tables row prev 0 0 = true :=
+  rowBreakPrefix_ge tables row prev 0 0 (Or.inl (Nat.le_refl 0))
+
+theorem rowBreakPrefix_tail (tables : Tables) (row : Row) (prev : Option Cell) (i stop : Nat)
+    (hi : i < stop) (hlen : i < row.length) (ht : (getCell row i).kind = .tail) :
+    rowBreakPrefix tables row prev i stop =
+      rowBreakPrefix tables row prev (i + 1) stop := by
+  rw [rowBreakPrefix.eq_def]
+  have : ¬ (i ≥ stop || i ≥ row.length) := by
+    simp [Nat.not_le_of_lt hi, Nat.not_le_of_lt hlen]
+  simp [this, ht]
+
+theorem rowBreakPrefix_none (tables : Tables) (row : Row) (i stop : Nat)
+    (hi : i < stop) (hlen : i < row.length) (ht : (getCell row i).kind ≠ .tail) :
+    rowBreakPrefix tables row none i stop =
+      rowBreakPrefix tables row (some (getCell row i)) (i + 1) stop := by
+  rw [rowBreakPrefix.eq_def]
+  have : ¬ (i ≥ stop || i ≥ row.length) := by
+    simp [Nat.not_le_of_lt hi, Nat.not_le_of_lt hlen]
+  simp [this, ht]
+
+theorem rowBreakPrefix_break (tables : Tables) (row : Row) (prev cell : Cell) (i stop : Nat)
+    (hi : i < stop) (hlen : i < row.length) (ht : (getCell row i).kind ≠ .tail)
+    (hcell : getCell row i = cell)
+    (hb : breaksFrom tables prev cell = true) :
+    rowBreakPrefix tables row (some prev) i stop =
+      rowBreakPrefix tables row (some cell) (i + 1) stop := by
+  rw [rowBreakPrefix.eq_def]
+  have hstop : ¬ (i ≥ stop || i ≥ row.length) := by
+    simp [Nat.not_le_of_lt hi, Nat.not_le_of_lt hlen]
+  have ht' : cell.kind ≠ .tail := by
+    rw [← hcell]
+    exact ht
+  simp [hstop, hcell, ht', hb]
+
+theorem rowBreakPrefix_fail (tables : Tables) (row : Row) (prev cell : Cell) (i stop : Nat)
+    (hi : i < stop) (hlen : i < row.length) (ht : (getCell row i).kind ≠ .tail)
+    (hcell : getCell row i = cell)
+    (hb : breaksFrom tables prev cell = false) :
+    rowBreakPrefix tables row (some prev) i stop = false := by
+  rw [rowBreakPrefix.eq_def]
+  have hstop : ¬ (i ≥ stop || i ≥ row.length) := by
+    simp [Nat.not_le_of_lt hi, Nat.not_le_of_lt hlen]
+  have ht' : cell.kind ≠ .tail := by
+    rw [← hcell]
+    exact ht
+  simp [hstop, hcell, ht', hb]
+
+theorem rowBreakPrefix_congr (tables : Tables) (row row' : Row) (prev : Option Cell)
+    (i stop : Nat) (hlen : row.length = row'.length)
+    (hcells : ∀ j, i ≤ j → j < stop → getCell row j = getCell row' j) :
+    rowBreakPrefix tables row prev i stop = rowBreakPrefix tables row' prev i stop := by
+  suffices ∀ n i prev,
+      stop - i = n →
+        (∀ j, i ≤ j → j < stop → getCell row j = getCell row' j) →
+          rowBreakPrefix tables row prev i stop =
+            rowBreakPrefix tables row' prev i stop by
+    exact this (stop - i) i prev rfl hcells
+  intro n
+  induction n with
+  | zero =>
+    intro i prev hdiff _
+    have hi : i ≥ stop := by omega
+    rw [rowBreakPrefix_ge tables row prev i stop (Or.inl hi),
+      rowBreakPrefix_ge tables row' prev i stop (Or.inl hi)]
+  | succ n ih =>
+    intro i prev hdiff hcells
+    have hi : i < stop := by omega
+    by_cases hlenI : i ≥ row.length
+    · have hlenI' : i ≥ row'.length := by omega
+      rw [rowBreakPrefix_ge tables row prev i stop (Or.inr hlenI),
+        rowBreakPrefix_ge tables row' prev i stop (Or.inr hlenI')]
+    · have hlenI' : ¬ i ≥ row'.length := by omega
+      have hcell : getCell row i = getCell row' i := hcells i (Nat.le_refl i) hi
+      have hnext : stop - (i + 1) = n := by omega
+      have hcells' : ∀ j, i + 1 ≤ j → j < stop → getCell row j = getCell row' j :=
+        fun j hj hj' => hcells j (Nat.le_trans (Nat.le_succ i) hj) hj'
+      by_cases ht : (getCell row i).kind = .tail
+      · have ht' : (getCell row' i).kind = .tail := by rw [← hcell]; exact ht
+        rw [rowBreakPrefix_tail tables row prev i stop hi (Nat.lt_of_not_ge hlenI) ht,
+          rowBreakPrefix_tail tables row' prev i stop hi (Nat.lt_of_not_ge hlenI') ht']
+        exact ih (i + 1) prev hnext hcells'
+      · have ht' : (getCell row' i).kind ≠ .tail := by rw [← hcell]; exact ht
+        cases prev with
+        | none =>
+          rw [rowBreakPrefix_none tables row i stop hi (Nat.lt_of_not_ge hlenI) ht,
+            rowBreakPrefix_none tables row' i stop hi (Nat.lt_of_not_ge hlenI') ht', hcell]
+          exact ih (i + 1) (some (getCell row' i)) hnext hcells'
+        | some p =>
+          cases hb : breaksFrom tables p (getCell row i) with
+          | false =>
+            have hb' : breaksFrom tables p (getCell row' i) = false := by
+              rw [← hcell]; exact hb
+            rw [rowBreakPrefix_fail tables row p (getCell row i) i stop hi
+                (Nat.lt_of_not_ge hlenI) ht rfl hb,
+              rowBreakPrefix_fail tables row' p (getCell row' i) i stop hi
+                (Nat.lt_of_not_ge hlenI') ht' rfl hb']
+          | true =>
+            have hb' : breaksFrom tables p (getCell row' i) = true := by
+              rw [← hcell]; exact hb
+            rw [rowBreakPrefix_break tables row p (getCell row i) i stop hi
+                (Nat.lt_of_not_ge hlenI) ht rfl hb,
+              rowBreakPrefix_break tables row' p (getCell row' i) i stop hi
+                (Nat.lt_of_not_ge hlenI') ht' rfl hb', hcell]
+            exact ih (i + 1) (some (getCell row' i)) hnext hcells'
+
+theorem rowBreakPrefix_keep_before (tables : Tables) (row row' : Row) (i : Nat)
+    (hlen : row.length = row'.length)
+    (hcells : ∀ j, j < i → getCell row j = getCell row' j) :
+    rowBreakPrefix tables row none 0 i = rowBreakPrefix tables row' none 0 i :=
+  rowBreakPrefix_congr tables row row' none 0 i hlen
+    (fun j _ hj => hcells j hj)
+
+def prevBreakCell (row : Row) (i : Nat) : Option Cell :=
+  match prevBreakCol row i with
+  | none => none
+  | some p => some (getCell row p)
+
+theorem prevBreakCell_zero (row : Row) : prevBreakCell row 0 = none := by
+  simp [prevBreakCell, prevBreakCol_zero]
+
+theorem prevBreakCell_succ_tail (row : Row) (i : Nat) (hok : rowOk row = true)
+    (hi : i < row.length) (ht : (getCell row i).kind = .tail) :
+    prevBreakCell row (i + 1) = prevBreakCell row i := by
+  have hlead := tail_has_lead row hok i hi ht
+  have hi0 : i ≠ 0 := Nat.ne_of_gt hlead.1
+  have hprev : prevBreakCol row (i + 1) = some (i - 1) := by
+    simp [prevBreakCol, ht, hi0]
+  have hcur : prevBreakCol row i = some (i - 1) := by
+    unfold prevBreakCol
+    simp [hi0, hlead.2]
+  simp [prevBreakCell, hprev, hcur]
+
+theorem prevBreakCell_succ_cell (row : Row) (i : Nat)
+    (ht : (getCell row i).kind ≠ .tail) :
+    prevBreakCell row (i + 1) = some (getCell row i) := by
+  simp [prevBreakCell, prevBreakCol_succ row i ht]
+
+theorem rowBreakPrefix_stop_ge (tables : Tables) (row : Row) (prev : Option Cell)
+    (start i : Nat) (hi : i ≥ row.length) :
+    rowBreakPrefix tables row prev start i =
+      rowBreakPrefix tables row prev start row.length := by
+  suffices ∀ n start prev,
+      i - start = n →
+        rowBreakPrefix tables row prev start i =
+          rowBreakPrefix tables row prev start row.length by
+    exact this (i - start) start prev rfl
+  intro n
+  induction n with
+  | zero =>
+    intro start prev hdiff
+    have hs : start ≥ i := by omega
+    have hs' : start ≥ row.length := Nat.le_trans hi hs
+    rw [rowBreakPrefix_ge tables row prev start i (Or.inl hs),
+      rowBreakPrefix_ge tables row prev start row.length (Or.inr hs')]
+  | succ n ih =>
+    intro start prev hdiff
+    by_cases hs : start ≥ i
+    · have hs' : start ≥ row.length := Nat.le_trans hi hs
+      rw [rowBreakPrefix_ge tables row prev start i (Or.inl hs),
+        rowBreakPrefix_ge tables row prev start row.length (Or.inr hs')]
+    · by_cases hsLen : start ≥ row.length
+      · rw [rowBreakPrefix_ge tables row prev start i (Or.inr hsLen),
+          rowBreakPrefix_ge tables row prev start row.length (Or.inr hsLen)]
+      · have hnext : i - (start + 1) = n := by omega
+        have hstart : start < i := Nat.lt_of_not_ge hs
+        have hlen : start < row.length := Nat.lt_of_not_ge hsLen
+        by_cases ht : (getCell row start).kind = .tail
+        · rw [rowBreakPrefix_tail tables row prev start i hstart hlen ht,
+            rowBreakPrefix_tail tables row prev start row.length hlen hlen ht]
+          exact ih (start + 1) prev hnext
+        · cases prev with
+          | none =>
+            rw [rowBreakPrefix_none tables row start i hstart hlen ht,
+              rowBreakPrefix_none tables row start row.length hlen hlen ht]
+            exact ih (start + 1) (some (getCell row start)) hnext
+          | some p =>
+            cases hb : breaksFrom tables p (getCell row start) with
+            | false =>
+              rw [rowBreakPrefix_fail tables row p (getCell row start) start i hstart hlen ht
+                  rfl hb,
+                rowBreakPrefix_fail tables row p (getCell row start) start row.length hlen hlen
+                  ht rfl hb]
+            | true =>
+              rw [rowBreakPrefix_break tables row p (getCell row start) start i hstart hlen ht
+                  rfl hb,
+                rowBreakPrefix_break tables row p (getCell row start) start row.length hlen hlen
+                  ht rfl hb]
+              exact ih (start + 1) (some (getCell row start)) hnext
+
+theorem rowBreakOk_of_prefix_end (tables : Tables) (row : Row) (i : Nat)
+    (hi : i ≥ row.length)
+    (hpref : rowBreakPrefix tables row none 0 i = true) :
+    rowBreakOk tables row = true := by
+  rw [rowBreakOk_eq_prefix, ← rowBreakPrefix_stop_ge tables row none 0 i hi]
+  exact hpref
+
+theorem rowBreakPrefix_true_of_succ (tables : Tables) (row : Row) (i : Nat)
+    (h : rowBreakPrefix tables row none 0 (i + 1) = true) :
+    rowBreakPrefix tables row none 0 i = true := by
+  suffices ∀ n start prev,
+      i - start = n →
+        rowBreakPrefix tables row prev start (i + 1) = true →
+          rowBreakPrefix tables row prev start i = true by
+    exact this i 0 none (by omega) h
+  intro n
+  induction n with
+  | zero =>
+    intro start prev hdiff _
+    have hs : start ≥ i := by omega
+    exact rowBreakPrefix_ge tables row prev start i (Or.inl hs)
+  | succ n ih =>
+    intro start prev hdiff htrue
+    by_cases hs : start ≥ i + 1
+    · have : start ≥ i := by omega
+      exact rowBreakPrefix_ge tables row prev start i (Or.inl this)
+    · by_cases hsLen : start ≥ row.length
+      · exact rowBreakPrefix_ge tables row prev start i (Or.inr hsLen)
+      · have hstart : start < i + 1 := Nat.lt_of_not_ge hs
+        have hlen : start < row.length := Nat.lt_of_not_ge hsLen
+        have hnext : i - (start + 1) = n := by omega
+        by_cases ht : (getCell row start).kind = .tail
+        · rw [rowBreakPrefix_tail tables row prev start (i + 1) hstart hlen ht] at htrue
+          by_cases hsi : start ≥ i
+          · exact rowBreakPrefix_ge tables row prev start i (Or.inl hsi)
+          · rw [rowBreakPrefix_tail tables row prev start i (Nat.lt_of_not_ge hsi) hlen ht]
+            exact ih (start + 1) prev hnext htrue
+        · cases prev with
+          | none =>
+            rw [rowBreakPrefix_none tables row start (i + 1) hstart hlen ht] at htrue
+            by_cases hsi : start ≥ i
+            · exact rowBreakPrefix_ge tables row none start i (Or.inl hsi)
+            · rw [rowBreakPrefix_none tables row start i (Nat.lt_of_not_ge hsi) hlen ht]
+              exact ih (start + 1) (some (getCell row start)) hnext htrue
+          | some p =>
+            cases hb : breaksFrom tables p (getCell row start) with
+            | false =>
+              rw [rowBreakPrefix_fail tables row p (getCell row start) start (i + 1) hstart
+                  hlen ht rfl hb] at htrue
+              cases htrue
+            | true =>
+              rw [rowBreakPrefix_break tables row p (getCell row start) start (i + 1) hstart
+                  hlen ht rfl hb] at htrue
+              by_cases hsi : start ≥ i
+              · exact rowBreakPrefix_ge tables row (some p) start i (Or.inl hsi)
+              · rw [rowBreakPrefix_break tables row p (getCell row start) start i
+                    (Nat.lt_of_not_ge hsi) hlen ht rfl hb]
+                exact ih (start + 1) (some (getCell row start)) hnext htrue
+
+theorem rowBreakPrefix_agree (tables : Tables) (row : Row) (i stop : Nat)
+    (hok : rowOk row = true) (hi : i ≤ row.length) (hstop : i ≤ stop)
+    (hpref : rowBreakPrefix tables row none 0 i = true) :
+    rowBreakPrefix tables row none 0 stop =
+      rowBreakPrefix tables row (prevBreakCell row i) i stop := by
+  induction i generalizing stop with
+  | zero =>
+    simp [prevBreakCell_zero]
+  | succ i ih =>
+    have hi' : i ≤ row.length := Nat.le_of_succ_le hi
+    have hpref' : rowBreakPrefix tables row none 0 i = true :=
+      rowBreakPrefix_true_of_succ tables row i hpref
+    have hstop' : i ≤ stop := Nat.le_trans (Nat.le_succ i) hstop
+    have hih := ih stop hi' hstop' hpref'
+    by_cases hlen : i ≥ row.length
+    · have hiLen : i = row.length := by omega
+      subst hiLen
+      have hstopLen : stop ≥ row.length := by omega
+      rw [rowBreakPrefix_ge tables row (prevBreakCell row (row.length + 1)) (row.length + 1)
+          stop (Or.inr (by omega))]
+      rw [rowBreakPrefix_stop_ge tables row none 0 stop hstopLen, ← rowBreakOk_eq_prefix]
+      exact rowBreakOk_of_prefix_end tables row (row.length + 1) (by omega) hpref
+    · have hlt : i < row.length := Nat.lt_of_not_ge hlen
+      have hiStop : i < stop := by omega
+      by_cases ht : (getCell row i).kind = .tail
+      · have hcell := prevBreakCell_succ_tail row i hok hlt ht
+        rw [hcell, hih]
+        rw [rowBreakPrefix_tail tables row (prevBreakCell row i) i stop hiStop hlt ht]
+      · have hcell := prevBreakCell_succ_cell row i ht
+        rw [hcell, hih]
+        cases hp : prevBreakCell row i with
+        | none =>
+          rw [rowBreakPrefix_none tables row i stop hiStop hlt ht]
+        | some p =>
+          have hstep : rowBreakPrefix tables row (some p) i (i + 1) = true := by
+            have := hpref
+            rw [ih (i + 1) hi' (Nat.le_succ i) hpref'] at this
+            rw [hp] at this
+            exact this
+          cases hb : breaksFrom tables p (getCell row i) with
+          | false =>
+            rw [rowBreakPrefix_fail tables row p (getCell row i) i (i + 1) (Nat.lt_succ_self i)
+                hlt ht rfl hb] at hstep
+            cases hstep
+          | true =>
+            rw [rowBreakPrefix_break tables row p (getCell row i) i stop hiStop hlt ht rfl hb]
+
+theorem rowBreakPrefix_extend_tail_pref (tables : Tables) (row : Row) (i : Nat)
+    (hok : rowOk row = true) (hi : i < row.length)
+    (ht : (getCell row i).kind = .tail)
+    (hpref : rowBreakPrefix tables row none 0 i = true) :
+    rowBreakPrefix tables row none 0 (i + 1) = true := by
+  have hagree :=
+    rowBreakPrefix_agree tables row i (i + 1) hok (Nat.le_of_lt hi) (Nat.le_succ i) hpref
+  rw [hagree, rowBreakPrefix_tail tables row (prevBreakCell row i) i (i + 1)
+    (Nat.lt_succ_self i) hi ht]
+  exact rowBreakPrefix_ge _ _ _ _ _ (Or.inl (Nat.le_refl _))
+
+theorem rowBreakPrefix_extend_none (tables : Tables) (row : Row) (i : Nat)
+    (hok : rowOk row = true) (hi : i < row.length)
+    (ht : (getCell row i).kind ≠ .tail) (hcol : prevBreakCol row i = none)
+    (hpref : rowBreakPrefix tables row none 0 i = true) :
+    rowBreakPrefix tables row none 0 (i + 1) = true := by
+  have hagree :=
+    rowBreakPrefix_agree tables row i (i + 1) hok (Nat.le_of_lt hi) (Nat.le_succ i) hpref
+  have hcell : prevBreakCell row i = none := by simp [prevBreakCell, hcol]
+  rw [hagree, hcell, rowBreakPrefix_none tables row i (i + 1) (Nat.lt_succ_self i) hi ht]
+  exact rowBreakPrefix_ge _ _ _ _ _ (Or.inl (Nat.le_refl _))
+
+theorem rowBreakPrefix_extend_break (tables : Tables) (row : Row) (i p : Nat)
+    (hok : rowOk row = true) (hi : i < row.length)
+    (ht : (getCell row i).kind ≠ .tail) (hcol : prevBreakCol row i = some p)
+    (hb : breaksFrom tables (getCell row p) (getCell row i) = true)
+    (hpref : rowBreakPrefix tables row none 0 i = true) :
+    rowBreakPrefix tables row none 0 (i + 1) = true := by
+  have hagree :=
+    rowBreakPrefix_agree tables row i (i + 1) hok (Nat.le_of_lt hi) (Nat.le_succ i) hpref
+  have hcell : prevBreakCell row i = some (getCell row p) := by
+    simp [prevBreakCell, hcol]
+  rw [hagree, hcell,
+    rowBreakPrefix_break tables row (getCell row p) (getCell row i) i (i + 1)
+      (Nat.lt_succ_self i) hi ht rfl hb]
+  exact rowBreakPrefix_ge _ _ _ _ _ (Or.inl (Nat.le_refl _))
+
+def dirtyCount : Row → Nat
+  | [] => 0
+  | cell :: rest => (if cell = blankCell then 0 else 1) + dirtyCount rest
+
+theorem dirtyCount_le_length (row : Row) : dirtyCount row ≤ row.length := by
+  induction row with
+  | nil => simp [dirtyCount]
+  | cons cell rest ih =>
+    simp [dirtyCount]
+    split <;> omega
+
+theorem dirtyCount_setCell_le (row : Row) (i : Nat) (hi : i < row.length) :
+    dirtyCount (setCell row i blankCell) ≤ dirtyCount row := by
+  induction row generalizing i with
+  | nil => cases hi
+  | cons cell rest ih =>
+    cases i with
+    | zero =>
+      simp [setCell, dirtyCount]
+    | succ i =>
+      simp [setCell, dirtyCount]
+      have hi' : i < rest.length := Nat.succ_lt_succ_iff.mp hi
+      have := ih i hi'
+      omega
+
+theorem dirtyCount_setCell_lt (row : Row) (i : Nat) (hi : i < row.length)
+    (hne : getCell row i ≠ blankCell) :
+    dirtyCount (setCell row i blankCell) < dirtyCount row := by
+  induction row generalizing i with
+  | nil => cases hi
+  | cons cell rest ih =>
+    cases i with
+    | zero =>
+      simp [getCell, List.getD] at hne
+      simp [setCell, dirtyCount, hne]
+    | succ i =>
+      simp [getCell, List.getD] at hne
+      simp [setCell, dirtyCount]
+      have hi' : i < rest.length := Nat.succ_lt_succ_iff.mp hi
+      have := ih i hi' hne
+      omega
+
+theorem repairCuts_dirty_le (row : Row) (col width : Nat)
+    (hcol : col < row.length) :
+    dirtyCount (repairCuts row col width) ≤ dirtyCount row := by
+  unfold repairCuts
+  split
+  · rename_i hL
+    have hpos : col > 0 := ((leftCut_true row col).mp hL).1
+    have hlt : col - 1 < row.length := by omega
+    have hle := dirtyCount_setCell_le row (col - 1) hlt
+    split
+    · rename_i hR
+      have hcut := (rightCut_true row col width).mp hR
+      have hltR : col + width < (setCell row (col - 1) blankCell).length := by
+        simpa [setCell_length] using hcut.1
+      exact Nat.le_trans (dirtyCount_setCell_le _ (col + width) hltR) hle
+    · exact hle
+  · split
+    · rename_i hR
+      have hcut := (rightCut_true row col width).mp hR
+      exact dirtyCount_setCell_le row (col + width) hcut.1
+    · exact Nat.le_refl _
+
+theorem getCell_repairCuts_self (row : Row) (col width : Nat)
+    (hw : width = 1 ∨ width = 2) :
+    getCell (repairCuts row col width) col = getCell row col := by
+  have hneR : col + width ≠ col := by
+    cases hw with
+    | inl h1 => omega
+    | inr h2 => omega
+  unfold repairCuts
+  cases hLcut : leftCut row col <;> cases hRcut : rightCut row col width
+  · simp
+  · simp
+    exact getCell_setCell_ne row (col + width) col blankCell hneR
+  · simp
+    have hpos : col > 0 := ((leftCut_true row col).mp hLcut).1
+    have hne : col - 1 ≠ col := by omega
+    exact getCell_setCell_ne row (col - 1) col blankCell hne
+  · simp
+    have hpos : col > 0 := ((leftCut_true row col).mp hLcut).1
+    have hne : col - 1 ≠ col := by omega
+    rw [getCell_setCell_ne _ (col + width) col blankCell hneR]
+    exact getCell_setCell_ne row (col - 1) col blankCell hne
+
+theorem blankWide_dirty_lt (row : Row) (i : Nat) (hi : i < row.length)
+    (hne : getCell row i ≠ blankCell) :
+    dirtyCount (blankWide row i) < dirtyCount row := by
+  unfold blankWide
+  have hge : ¬ i ≥ row.length := Nat.not_le_of_lt hi
+  simp [hge]
+  have hcuts := repairCuts_dirty_le row i 1 hi
+  have hself := getCell_repairCuts_self row i 1 (Or.inl rfl)
+  have hne' : getCell (repairCuts row i 1) i ≠ blankCell := by
+    rw [hself]
+    exact hne
+  have hlen : i < (repairCuts row i 1).length := by
+    simpa [repairCuts_length] using hi
+  have hlt := dirtyCount_setCell_lt (repairCuts row i 1) i hlen hne'
+  have hwrite : writeGlyph row i 1 32 0 = setCell (repairCuts row i 1) i blankCell := by
+    unfold writeGlyph
+    simp [blankCell]
+  rw [hwrite]
+  exact Nat.lt_of_lt_of_le hlt hcuts
+
+def repairNeed (row : Row) (i : Nat) : Nat :=
+  dirtyCount row * (row.length + 1) + (row.length - i) + 1
+
+theorem repairNeed_pos (row : Row) (i : Nat) : repairNeed row i ≥ 1 := by
+  unfold repairNeed
+  omega
+
+theorem repairNeed_advance (row : Row) (i : Nat) (hi : i < row.length) :
+    repairNeed row (i + 1) + 1 ≤ repairNeed row i := by
+  unfold repairNeed
+  omega
+
+theorem repairNeed_restart (row row' : Row) (i : Nat)
+    (hlen : row'.length = row.length)
+    (hd : dirtyCount row' < dirtyCount row) :
+    repairNeed row' 0 + 1 ≤ repairNeed row i := by
+  unfold repairNeed
+  have hle : dirtyCount row' + 1 ≤ dirtyCount row := Nat.succ_le_of_lt hd
+  have hmul :
+      (dirtyCount row' + 1) * (row.length + 1) ≤ dirtyCount row * (row.length + 1) :=
+    Nat.mul_le_mul_right _ hle
+  have hsplit :
+      (dirtyCount row' + 1) * (row.length + 1) =
+        dirtyCount row' * (row.length + 1) + (row.length + 1) := by
+    rw [Nat.add_mul, Nat.one_mul]
+  rw [hlen]
+  omega
+
+theorem repairNeed_start (row : Row) :
+    (row.length + 1) * (row.length + 1) ≥ repairNeed row 0 := by
+  unfold repairNeed
+  have hd := dirtyCount_le_length row
+  have hmul : dirtyCount row * (row.length + 1) ≤ row.length * (row.length + 1) :=
+    Nat.mul_le_mul_right _ hd
+  have : row.length * (row.length + 1) + (row.length + 1) =
+      (row.length + 1) * (row.length + 1) := by
+    rw [Nat.succ_mul]
+  omega
+
+theorem continues_of_not_breaks_blank (tables : Tables) (prev : Cell)
+    (h : breaksFrom tables prev blankCell = false) :
+    continuesIntoSpace tables prev = true := by
+  unfold breaksFrom continuesIntoSpace at *
+  simp [blankCell] at h
+  have hcell : ({ glyph := 32, style := 0, kind := Kind.narrow } : Cell) = blankCell := rfl
+  rw [hcell, cellLead_blank] at h
+  simpa using h
+
+theorem repairBreakFuel_break (tables : Tables) (row : Row) (fuel i : Nat)
+    (hok : rowOk row = true)
+    (hpref : rowBreakPrefix tables row none 0 i = true)
+    (hfuel : fuel ≥ repairNeed row i) :
+    rowBreakOk tables (repairBreakFuel tables row fuel i) = true := by
+  induction fuel generalizing row i with
+  | zero =>
+    have := repairNeed_pos row i
+    omega
+  | succ fuel ih =>
+    unfold repairBreakFuel
+    by_cases hi : i ≥ row.length
+    · simp [hi]
+      exact rowBreakOk_of_prefix_end tables row i hi hpref
+    · have hlt : i < row.length := Nat.lt_of_not_ge hi
+      simp [hi]
+      by_cases ht : (getCell row i).kind = .tail
+      · simp [ht]
+        have hpref' := rowBreakPrefix_extend_tail_pref tables row i hok hlt ht hpref
+        have hfuel' : fuel ≥ repairNeed row (i + 1) := by
+          have := repairNeed_advance row i hlt
+          omega
+        exact ih row (i + 1) hok hpref' hfuel'
+      · simp [ht]
+        cases hcol : prevBreakCol row i with
+        | none =>
+          have hpref' := rowBreakPrefix_extend_none tables row i hok hlt ht hcol hpref
+          have hfuel' : fuel ≥ repairNeed row (i + 1) := by
+            have := repairNeed_advance row i hlt
+            omega
+          exact ih row (i + 1) hok hpref' hfuel'
+        | some pCol =>
+          by_cases hb : breaksFrom tables (getCell row pCol) (getCell row i) = true
+          · simp [hb]
+            have hpref' :=
+              rowBreakPrefix_extend_break tables row i pCol hok hlt ht hcol hb hpref
+            have hfuel' : fuel ≥ repairNeed row (i + 1) := by
+              have := repairNeed_advance row i hlt
+              omega
+            exact ih row (i + 1) hok hpref' hfuel'
+          · have hb' : breaksFrom tables (getCell row pCol) (getCell row i) = false := by
+              cases h : breaksFrom tables (getCell row pCol) (getCell row i) <;> simp_all
+            simp [hb']
+            have hpLt := prevBreakCol_lt row i pCol hcol
+            have hpLen : pCol < row.length := Nat.lt_trans hpLt hlt
+            by_cases hs : continuesIntoSpace tables (getCell row pCol) = true
+            · simp [hs]
+              have hne : getCell row pCol ≠ blankCell := by
+                intro heq
+                have : continuesIntoSpace tables blankCell = false :=
+                  continuesIntoSpace_blank tables
+                rw [heq, this] at hs
+                cases hs
+              have hok' := blankWide_ok row pCol hok
+              have hpref0 : rowBreakPrefix tables (blankWide row pCol) none 0 0 = true :=
+                rowBreakPrefix_zero tables _ none
+              have hfuel' : fuel ≥ repairNeed (blankWide row pCol) 0 := by
+                have hd := blankWide_dirty_lt row pCol hpLen hne
+                have hlen := blankWide_length row pCol
+                have := repairNeed_restart row (blankWide row pCol) i hlen hd
+                omega
+              exact ih (blankWide row pCol) 0 hok' hpref0 hfuel'
+            · have hs' : continuesIntoSpace tables (getCell row pCol) = false := by
+                cases h : continuesIntoSpace tables (getCell row pCol) <;> simp_all
+              simp [hs']
+              have hne : getCell row i ≠ blankCell := by
+                intro heq
+                have hnb : breaksFrom tables (getCell row pCol) blankCell = false := by
+                  rw [← heq]
+                  exact hb'
+                have := continues_of_not_breaks_blank tables (getCell row pCol) hnb
+                rw [this] at hs'
+                cases hs'
+              have hok' := blankWide_ok row i hok
+              have hpref0 : rowBreakPrefix tables (blankWide row i) none 0 0 = true :=
+                rowBreakPrefix_zero tables _ none
+              have hfuel' : fuel ≥ repairNeed (blankWide row i) 0 := by
+                have hd := blankWide_dirty_lt row i hlt hne
+                have hlen := blankWide_length row i
+                have := repairNeed_restart row (blankWide row i) i hlen hd
+                omega
+              exact ih (blankWide row i) 0 hok' hpref0 hfuel'
+
+theorem repairBreaks_break (tables : Tables) (row : Row) (hok : rowOk row = true) :
+    rowBreakOk tables (repairBreaks tables row) = true := by
+  unfold repairBreaks
+  apply repairBreakFuel_break tables row _ 0 hok
+  · exact rowBreakPrefix_zero tables row none
+  · exact repairNeed_start row
+
+theorem repairAt_size (grid : Grid) (tables : Tables) (row : Nat) :
+    (repairAt grid tables row).size = grid.size := by
+  unfold repairAt
+  split <;> rfl
+
+theorem repairAt_getD (grid : Grid) (tables : Tables) (row : Nat)
+    (hrow : row < grid.cells.length) :
+    (repairAt grid tables row).cells.getD row [] =
+      match grid.cells.getD row [] with
+      | [] => []
+      | cells => repairBreaks tables cells := by
+  unfold repairAt
+  cases hcells : grid.cells.getD row [] with
+  | nil =>
+    simpa [List.getD] using hcells
+  | cons head rest =>
+    simp
+    exact getD_setRow_eq grid.cells row _ hrow
+
+theorem writeAt_ready (tables : Tables) (grid : Grid) (row col width glyph style : Nat)
+    (h : Grid.wf tables grid = true)
+    (hrow : row < grid.size.rows)
+    (hw : width = 1 ∨ width = 2)
+    (hcol : col + width ≤ grid.size.cols)
+    (hcell : cellOk tables { glyph, style, kind := if width = 2 then .lead else .narrow } = true)
+    (hstyle : style < tables.styles.length) :
+    (writeAt grid row col width glyph style).size = grid.size ∧
+      (writeAt grid row col width glyph style).cells.length = grid.size.rows ∧
+      (∀ r ∈ (writeAt grid row col width glyph style).cells,
+        r.length = grid.size.cols ∧ rowOk r = true ∧ rowSafe tables r = true) ∧
+      (∀ i, i ≠ row → i < grid.cells.length →
+        rowBreakOk tables ((writeAt grid row col width glyph style).cells.getD i []) = true) ∧
+      (writeAt grid row col width glyph style).cells.getD row [] =
+        (match grid.cells.getD row [] with
+          | [] => []
+          | cells => writeGlyph cells col width glyph style) ∧
+      tables.styles.length ≥ 1 ∧ tables.styles[0]? = some defaultStyle ∧
+      grid.size.rows ≥ 1 ∧ grid.size.cols ≥ 1 ∧ grid.size.rows ≤ 512 ∧ grid.size.cols ≤ 1024 := by
+  have hp := wf_unpack tables grid h
+  have hlen : grid.cells.length = grid.size.rows := hp.2.2.2.2.1
+  have hrow' : row < grid.cells.length := by omega
+  have hmem : grid.cells[row] ∈ grid.cells := List.getElem_mem hrow'
+  have hr := hp.2.2.2.2.2.1 _ hmem
+  have hget : grid.cells.getD row [] = grid.cells[row] := by simp [List.getD, hrow']
+  have hne : grid.cells[row] ≠ [] := by
+    intro hempty
+    have : grid.cells[row].length = 0 := by simp [hempty]
+    have : grid.size.cols ≥ 1 := hp.2.1
+    omega
+  cases hg : grid.cells.getD row [] with
+  | nil =>
+    have : grid.cells[row] = [] := by rw [← hget, hg]
+    exact (hne this).elim
+  | cons head rest =>
+    have hcells : grid.cells[row] = head :: rest := by rw [← hget, hg]
+    have hok : rowOk (head :: rest) = true := by simpa [hcells] using hr.2.1
+    have hsafe : rowSafe tables (head :: rest) = true := by simpa [hcells] using hr.2.2.1
+    have hlenRow : (head :: rest).length = grid.size.cols := by simpa [hcells] using hr.1
+    have hcol' : col + width ≤ (head :: rest).length := by omega
+    have hwrite : writeAt grid row col width glyph style =
+        { grid with cells := setRow grid.cells row (writeGlyph (head :: rest) col width glyph style) } := by
+      unfold writeAt
+      rw [hg]
+    refine ⟨writeAt_tables grid row col width glyph style, ?_, ?_, ?_, ?_,
+      hp.2.2.2.2.2.2.1, hp.2.2.2.2.2.2.2, hp.1, hp.2.1, hp.2.2.1, hp.2.2.2.1⟩
+    · simp [hwrite, setRow_length, hlen]
+    · intro r hmem'
+      rw [hwrite] at hmem'
+      obtain ⟨i, hi, hri⟩ := List.mem_iff_getElem.mp hmem'
+      have hi' : i < grid.cells.length := by simpa [setRow_length] using hi
+      by_cases hirow : i = row
+      · have : r = writeGlyph (head :: rest) col width glyph style := by
+          rw [← hri]
+          cases hirow
+          exact getElem_setRow_eq grid.cells row _ hrow'
+        subst this
+        refine ⟨?_, writeGlyph_ok _ _ _ _ _ hok hw hcol', ?_⟩
+        · simp [writeGlyph_length, hlenRow]
+        · exact rowSafe_writeGlyph tables (head :: rest) col width glyph style hsafe
+            hp.2.2.2.2.2.2.1 hw hcol' hcell hstyle
+      · have : r = grid.cells[i] := by
+          rw [← hri]
+          exact getElem_setRow_ne grid.cells row i _ hi' (Ne.symm hirow)
+        subst this
+        have hr' := hp.2.2.2.2.2.1 _ (List.getElem_mem hi')
+        exact ⟨hr'.1, hr'.2.1, hr'.2.2.1⟩
+    · intro i hi hlt
+      have hsame :
+          (writeAt grid row col width glyph style).cells.getD i [] = grid.cells.getD i [] := by
+        rw [hwrite]
+        exact getD_setRow_ne grid.cells row i _ (Ne.symm hi)
+      rw [hsame]
+      have hmemi : grid.cells[i] ∈ grid.cells := List.getElem_mem hlt
+      have := (hp.2.2.2.2.2.1 _ hmemi).2.2.2
+      simpa [List.getD, hlt] using this
+    · have hgetD := writeAt_getD grid row col width glyph style hrow'
+      rw [hg] at hgetD
+      exact hgetD
+
+theorem repairAt_wf (tables : Tables) (grid : Grid) (row : Nat)
+    (hrows : grid.size.rows ≥ 1) (hcols : grid.size.cols ≥ 1)
+    (hrows' : grid.size.rows ≤ 512) (hcols' : grid.size.cols ≤ 1024)
+    (hlen : grid.cells.length = grid.size.rows)
+    (hready : ∀ r ∈ grid.cells, r.length = grid.size.cols ∧ rowOk r = true ∧ rowSafe tables r = true)
+    (hother : ∀ i, i ≠ row → i < grid.cells.length → rowBreakOk tables (grid.cells.getD i []) = true)
+    (hrow : row < grid.cells.length)
+    (hne : grid.cells.getD row [] ≠ [])
+    (hbreak : rowBreakOk tables (repairBreaks tables (grid.cells.getD row [])) = true)
+    (hstyles : tables.styles.length ≥ 1)
+    (h0 : tables.styles[0]? = some defaultStyle) :
+    Grid.wf tables (repairAt grid tables row) = true := by
+  have hmem : grid.cells[row] ∈ grid.cells := List.getElem_mem hrow
+  have hr := hready _ hmem
+  have hget : grid.cells.getD row [] = grid.cells[row] := by simp [List.getD, hrow]
+  cases hg : grid.cells.getD row [] with
+  | nil => exact (hne hg).elim
+  | cons head rest =>
+    have hcells : grid.cells[row] = head :: rest := by rw [← hget, hg]
+    have hok : rowOk (head :: rest) = true := by simpa [hcells] using hr.2.1
+    have hsafe : rowSafe tables (head :: rest) = true := by simpa [hcells] using hr.2.2
+    have hlenRow : (head :: rest).length = grid.size.cols := by simpa [hcells] using hr.1
+    have hrepair : repairAt grid tables row =
+        { grid with cells := setRow grid.cells row (repairBreaks tables (head :: rest)) } := by
+      unfold repairAt
+      rw [hg]
+    apply wf_pack tables (repairAt grid tables row)
+    · simpa [repairAt_size] using hrows
+    · simpa [repairAt_size] using hcols
+    · simpa [repairAt_size] using hrows'
+    · simpa [repairAt_size] using hcols'
+    · simp [hrepair, setRow_length, hlen]
+    · intro r hmem'
+      rw [hrepair] at hmem'
+      obtain ⟨i, hi, hri⟩ := List.mem_iff_getElem.mp hmem'
+      have hi' : i < grid.cells.length := by simpa [setRow_length] using hi
+      by_cases hirow : i = row
+      · have : r = repairBreaks tables (head :: rest) := by
+          rw [← hri]
+          cases hirow
+          exact getElem_setRow_eq grid.cells row _ hrow
+        subst this
+        refine ⟨?_, repairBreaks_ok tables _ hok, repairBreaks_safe tables _ hsafe hstyles, ?_⟩
+        · simp [repairBreaks_length, hlenRow, repairAt_size]
+        · rw [hg] at hbreak
+          exact hbreak
+      · have : r = grid.cells[i] := by
+          rw [← hri]
+          exact getElem_setRow_ne grid.cells row i _ hi' (Ne.symm hirow)
+        subst this
+        have hr' := hready _ (List.getElem_mem hi')
+        refine ⟨?_, hr'.2.1, hr'.2.2, ?_⟩
+        · simpa [repairAt_size] using hr'.1
+        · have := hother i hirow hi'
+          simpa [List.getD, hi'] using this
+    · exact hstyles
+    · exact h0
+
+theorem write_repair_wf (tables : Tables) (grid : Grid) (row col width glyph style : Nat)
+    (h : Grid.wf tables grid = true)
+    (hrow : row < grid.size.rows)
+    (hw : width = 1 ∨ width = 2)
+    (hcol : col + width ≤ grid.size.cols)
+    (hcell : cellOk tables { glyph, style, kind := if width = 2 then .lead else .narrow } = true)
+    (hstyle : style < tables.styles.length) :
+    Grid.wf tables (repairAt (writeAt grid row col width glyph style) tables row) = true := by
+  have hready := writeAt_ready tables grid row col width glyph style h hrow hw hcol hcell hstyle
+  have hp := wf_unpack tables grid h
+  have hrowCells : row < grid.cells.length := by
+    have : grid.cells.length = grid.size.rows := hp.2.2.2.2.1
+    omega
+  have hne : grid.cells.getD row [] ≠ [] := by
+    have hlen := cells_getD_length_wf tables grid row h hrow
+    intro hempty
+    have hcols : grid.size.cols ≥ 1 := hp.2.1
+    rw [hempty] at hlen
+    simp at hlen
+    omega
+  have hwritten : (writeAt grid row col width glyph style).cells.getD row [] =
+      writeGlyph (grid.cells.getD row []) col width glyph style := by
+    have hget := hready.2.2.2.2.1
+    cases hcells : grid.cells.getD row [] with
+    | nil => exact (hne hcells).elim
+    | cons head rest =>
+      rw [hcells] at hget
+      exact hget
+  have hrowW : row < (writeAt grid row col width glyph style).cells.length := by
+    simpa [hready.2.1, hp.2.2.2.2.1] using hrowCells
+  have hneW : (writeAt grid row col width glyph style).cells.getD row [] ≠ [] := by
+    rw [hwritten]
+    intro hempty
+    have hlenW : (writeGlyph (grid.cells.getD row []) col width glyph style).length = 0 := by
+      rw [hempty]
+      rfl
+    have hlen := cells_getD_length_wf tables grid row h hrow
+    have hcols : grid.size.cols ≥ 1 := hp.2.1
+    rw [writeGlyph_length] at hlenW
+    omega
+  apply repairAt_wf tables (writeAt grid row col width glyph style) row
+  · simpa [hready.1] using hp.1
+  · simpa [hready.1] using hp.2.1
+  · simpa [hready.1] using hp.2.2.1
+  · simpa [hready.1] using hp.2.2.2.1
+  · simpa [hready.1] using hready.2.1
+  · intro r hr
+    have := hready.2.2.1 r hr
+    simpa [hready.1] using this
+  · intro i hi hlt
+    have hlt' : i < grid.cells.length := by
+      simpa [hready.2.1, hp.2.2.2.2.1] using hlt
+    exact hready.2.2.2.1 i hi hlt'
+  · exact hrowW
+  · exact hneW
+  · have hokW : rowOk (writeGlyph (grid.cells.getD row []) col width glyph style) = true := by
+      have hmem : grid.cells[row] ∈ grid.cells := List.getElem_mem hrowCells
+      have hr := hp.2.2.2.2.2.1 _ hmem
+      have hget : grid.cells.getD row [] = grid.cells[row] := by simp [List.getD, hrowCells]
+      have hlenRow : (grid.cells.getD row []).length = grid.size.cols := by
+        rw [hget]
+        exact hr.1
+      have hok : rowOk (grid.cells.getD row []) = true := by
+        rw [hget]
+        exact hr.2.1
+      have hcol' : col + width ≤ (grid.cells.getD row []).length := by omega
+      exact writeGlyph_ok _ _ _ _ _ hok hw hcol'
+    rw [hwritten]
+    exact repairBreaks_break tables _ hokW
+  · exact hready.2.2.2.2.2.1
+  · exact hready.2.2.2.2.2.2.1
+
 theorem putCluster_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (cluster : String)
     (styleIx : Nat) (h : Grid.wf tables grid = true)
     (hrow : row < grid.size.rows) (hstyle : styleIx < tables.styles.length)
-    (hlimit : limit ≤ grid.size.cols) :
+    (hlimit : limit ≤ grid.size.cols)
+    (hsingle :
+      (normalize cluster).toList.length = 1 ∨
+        Hemoterm.Grapheme.singleCluster (normalize cluster).toList = true) :
     Grid.wf (putCluster grid tables row col limit cluster styleIx).2.1
       (putCluster grid tables row col limit cluster styleIx).1 = true := by
   unfold putCluster
@@ -1410,9 +3033,8 @@ theorem putCluster_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (clu
       have hcol' : col + 1 ≤ grid.size.cols := by
         have : ¬ col ≥ limit := hcol
         omega
-      apply writeAt_wf tables grid row col 1 32 styleIx h hrow (Or.inl rfl) hcol'
-      · exact cellOk_space tables styleIx hstyle
-      · exact hstyle
+      exact write_repair_wf tables grid row col 1 32 styleIx h hrow (Or.inl rfl) hcol'
+        (cellOk_space tables styleIx hstyle) hstyle
     · rename_i hcol hwide
       split
       · exact h
@@ -1434,9 +3056,16 @@ theorem putCluster_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (clu
           · cases hw with
             | inl h1 => simp [h1]
             | inr h2 => simp [h2]
-          · exact normalize_cluster_width cluster
+          · exact normalize_width_ne_zero cluster
+          · exact hsingle
+          · exact writesContinue_of_hsingle text hsingle
+          · exact normalize_normalize cluster
+          · simp [cellWidthOf]
+            cases hw with
+            | inl h1 => simp [width, h1]
+            | inr h2 => simp [width, h2]
         simp
-        exact writeAt_wf (internCluster tables text).1 grid row col width
+        exact write_repair_wf (internCluster tables text).1 grid row col width
           (internCluster tables text).2 styleIx hwf' hrow hw hcolw hcell hstyle'
 
 theorem putCluster_styles (grid : Grid) (tables : Tables) (row col limit : Nat) (cluster : String)
@@ -1461,16 +3090,20 @@ theorem putCluster_size (grid : Grid) (tables : Tables) (row col limit : Nat) (c
   · rfl
   · dsimp
     split
-    · exact writeAt_tables grid row col 1 32 styleIx
+    · exact (repairAt_size _ _ _).trans (writeAt_tables grid row col 1 32 styleIx)
     · split
       · rfl
       · cases h : internCluster tables (normalize cluster)
-        exact writeAt_tables grid row col (putWidth (normalize cluster)) _ styleIx
+        exact (repairAt_size _ _ _).trans
+          (writeAt_tables grid row col (putWidth (normalize cluster)) _ styleIx)
 
 theorem putLoop_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (clusters : List String)
     (styleIx : Nat) (h : Grid.wf tables grid = true)
     (hrow : row < grid.size.rows) (hstyle : styleIx < tables.styles.length)
-    (hlimit : limit ≤ grid.size.cols) :
+    (hlimit : limit ≤ grid.size.cols)
+    (hsingle : ∀ cluster ∈ clusters,
+      (normalize cluster).toList.length = 1 ∨
+        Hemoterm.Grapheme.singleCluster (normalize cluster).toList = true) :
     Grid.wf (putLoop grid tables row col limit clusters styleIx).2.1
       (putLoop grid tables row col limit clusters styleIx).1 = true := by
   induction clusters generalizing grid tables col with
@@ -1484,6 +3117,7 @@ theorem putLoop_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (cluste
       exact h
     · simp [hcol]
       have h1 := putCluster_wf grid tables row col limit cluster styleIx h hrow hstyle hlimit
+        (hsingle cluster (by simp))
       have hstyle' :
           styleIx < (putCluster grid tables row col limit cluster styleIx).2.1.styles.length := by
         simpa [putCluster_styles] using hstyle
@@ -1492,9 +3126,13 @@ theorem putLoop_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (cluste
       have hlimit' : limit ≤ (putCluster grid tables row col limit cluster styleIx).1.size.cols := by
         simpa [putCluster_size] using hlimit
       exact ih _ _ _ h1 hrow' hstyle' hlimit'
+        (fun c hc => hsingle c (List.mem_cons_of_mem _ hc))
 
 theorem put_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (clusters : List String)
-    (style : Style) (h : Grid.wf tables grid = true) :
+    (style : Style) (h : Grid.wf tables grid = true)
+    (hsingle : ∀ cluster ∈ clusters,
+      (normalize cluster).toList.length = 1 ∨
+        Hemoterm.Grapheme.singleCluster (normalize cluster).toList = true) :
     Grid.wf (put grid tables row col limit clusters style).2.1
       (put grid tables row col limit clusters style).1 = true := by
   unfold put
@@ -1508,13 +3146,13 @@ theorem put_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (clusters :
     have hrow' : row < grid.size.rows := Nat.lt_of_not_ge hrow
     have hlimit : min limit grid.size.cols ≤ grid.size.cols := Nat.min_le_right _ _
     exact putLoop_wf grid (internStyle tables style).1 row col (min limit grid.size.cols)
-      clusters (internStyle tables style).2 hwf hrow' hstyle hlimit
+      clusters (internStyle tables style).2 hwf hrow' hstyle hlimit hsingle
 
 theorem fillLoop_wf (grid : Grid) (tables : Tables) (row col limit styleIx : Nat)
     (h : Grid.wf tables grid = true)
     (hrow : row < grid.size.rows) (hstyle : styleIx < tables.styles.length)
     (hlimit : limit ≤ grid.size.cols) :
-    Grid.wf tables (fillLoop grid row col limit styleIx) = true := by
+    Grid.wf tables (fillLoop grid tables row col limit styleIx) = true := by
   induction hn : limit - col generalizing grid col with
   | zero =>
     have : col ≥ limit := by omega
@@ -1526,17 +3164,17 @@ theorem fillLoop_wf (grid : Grid) (tables : Tables) (row col limit styleIx : Nat
     · simp [hcol]
       exact h
     · simp [hcol]
-      have hcol' : col + 1 ≤ grid.size.cols := by
-        have : col < limit := Nat.lt_of_not_ge hcol
-        omega
-      have hwf := writeAt_wf tables grid row col 1 32 styleIx h hrow (Or.inl rfl) hcol'
+      have hcolLt : col < limit := Nat.lt_of_not_ge hcol
+      have hcol' : col + 1 ≤ grid.size.cols := by omega
+      have hwf := write_repair_wf tables grid row col 1 32 styleIx h hrow (Or.inl rfl) hcol'
         (cellOk_space tables styleIx hstyle) hstyle
-      have hrow' : row < (writeAt grid row col 1 32 styleIx).size.rows := by
-        simpa [writeAt_tables] using hrow
-      have hlimit' : limit ≤ (writeAt grid row col 1 32 styleIx).size.cols := by
-        simpa [writeAt_tables] using hlimit
+      have hrow' : row < (repairAt (writeAt grid row col 1 32 styleIx) tables row).size.rows := by
+        simpa [repairAt_size, writeAt_tables] using hrow
+      have hlimit' : limit ≤ (repairAt (writeAt grid row col 1 32 styleIx) tables row).size.cols := by
+        simpa [repairAt_size, writeAt_tables] using hlimit
       have hdiff : limit - (col + 1) = n := by omega
-      exact ih (writeAt grid row col 1 32 styleIx) (col + 1) hwf hrow' hlimit' hdiff
+      exact ih (repairAt (writeAt grid row col 1 32 styleIx) tables row) (col + 1) hwf hrow' hlimit'
+        hdiff
 
 theorem fill_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (style : Style)
     (h : Grid.wf tables grid = true) :
@@ -1576,6 +3214,42 @@ def six : Grid :=
   blank { rows := 1, cols := 6 }
 
 #guard Grid.wf emptyTables six
+#guard
+  let row :=
+    { glyph := 97, style := 0, kind := .narrow } ::
+      { glyph := 0x0903, style := 0, kind := .narrow } :: List.replicate 4 blankCell
+  !Grid.wf emptyTables { size := { rows := 1, cols := 6 }, cells := [row] }
+#guard
+  let row :=
+    { glyph := 0x0600, style := 0, kind := .narrow } ::
+      { glyph := 97, style := 0, kind := .narrow } :: List.replicate 4 blankCell
+  !Grid.wf emptyTables { size := { rows := 1, cols := 6 }, cells := [row] }
+#guard
+  let row := { glyph := 0x0600, style := 0, kind := .narrow } :: List.replicate 5 blankCell
+  !Grid.wf emptyTables { size := { rows := 1, cols := 6 }, cells := [row] }
+#guard
+  let row := { glyph := 0x0903, style := 0, kind := .narrow } :: List.replicate 5 blankCell
+  Grid.wf emptyTables { size := { rows := 1, cols := 6 }, cells := [row] }
+#guard
+  let tables := { emptyTables with clusters := ["ab"] }
+  let row := { glyph := clusterBit, style := 0, kind := .narrow } :: List.replicate 5 blankCell
+  !Grid.wf tables { size := { rows := 1, cols := 6 }, cells := [row] }
+#guard
+  let row := { glyph := 0x4E2D, style := 0, kind := .narrow } :: List.replicate 5 blankCell
+  !Grid.wf emptyTables { size := { rows := 1, cols := 6 }, cells := [row] }
+#guard
+  let (g, tables, _) := put six emptyTables 0 0 6 ["e\u0301"] demoStyle
+  Grid.wf tables g
+#guard
+  let (g, tables, _) :=
+    put six emptyTables 0 0 6 [String.singleton (Char.ofNat 0x0600)] demoStyle
+  Grid.wf tables g && cellAt g 0 0 = blankCell
+#guard
+  let (g, tables, _) := put six emptyTables 0 0 6 ["a"] demoStyle
+  let (g, tables, _) :=
+    put g tables 0 1 6 [String.singleton (Char.ofNat 0x0903)] demoStyle
+  Grid.wf tables g && cellAt g 0 0 = { glyph := 97, style := 1, kind := .narrow } &&
+    cellAt g 0 1 = blankCell
 
 #guard
   let g := putText six 0 "中"

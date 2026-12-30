@@ -170,17 +170,26 @@ def fill (grid : Grid) (tables : Tables) (row col limit : Nat) (style : Style) :
     let (tables, styleIx) := internStyle tables style
     (fillLoop grid row col (min limit grid.size.cols) styleIx, tables)
 
+def glyphText (tables : Tables) (glyph : Nat) : Option String :=
+  if glyph ≥ clusterBit then tables.clusters[glyph - clusterBit]?
+  else if glyph.isValidChar then some (String.singleton (Char.ofNat glyph))
+  else none
+
+def cellWidthOf (cell : Cell) : Nat :=
+  if cell.kind = .lead then 2 else 1
+
 def cellOk (tables : Tables) (cell : Cell) : Bool :=
   if cell.kind = .tail then cell.glyph = 0 && cell.style < tables.styles.length
   else if cell.style ≥ tables.styles.length then false
-  else if cell.glyph ≥ clusterBit then
-    match tables.clusters[cell.glyph - clusterBit]? with
-    | some text =>
-      text.toList.all (fun c => !unsafeScalar c) && clusterWidth text ≠ 0 &&
-        Hemoterm.Grapheme.singleCluster text.toList
-    | none => false
   else
-    !unsafeScalar (Char.ofNat cell.glyph)
+    match glyphText tables cell.glyph with
+    | none => false
+    | some text =>
+      text.toList.all (fun c => !unsafeScalar c) &&
+        clusterWidth text ≠ 0 &&
+        Hemoterm.Grapheme.singleCluster text.toList &&
+        Hemoterm.Grapheme.writesContinue text.toList &&
+        putWidth (normalize text) == cellWidthOf cell
 
 def cellPairOk (row : Row) (i : Nat) : Bool :=
   match (getCell row i).kind with
@@ -258,10 +267,57 @@ theorem blank_row_ok (cols : Nat) : rowOk (List.replicate cols blankCell) = true
       rw [blank_kind cols (i + 1) hi1]
       decide
 
+theorem char_toNat_lt_clusterBit (c : Char) : c.toNat < clusterBit := by
+  have hv := c.valid
+  simp [UInt32.isValidChar, Nat.isValidChar] at hv
+  cases hv with
+  | inl h =>
+    unfold clusterBit
+    omega
+  | inr h =>
+    unfold clusterBit
+    omega
+
+theorem char_toNat_valid (c : Char) : c.toNat.isValidChar := by
+  have hv := c.valid
+  simp [UInt32.isValidChar, Nat.isValidChar] at hv ⊢
+  exact hv
+
+theorem glyphText_scalar (tables : Tables) (c : Char) :
+    glyphText tables c.toNat = some (String.singleton c) := by
+  have hlt : ¬ c.toNat ≥ clusterBit := Nat.not_le_of_lt (char_toNat_lt_clusterBit c)
+  have hv : c.toNat.isValidChar := char_toNat_valid c
+  simp [glyphText, hlt, hv, Char.ofNat_toNat]
+
+theorem glyphText_space (tables : Tables) :
+    glyphText tables 32 = some " " := by
+  have h : (32 : Nat) = ' '.toNat := by decide
+  rw [h, glyphText_scalar]
+  decide
+
+theorem clusterWidth_space : clusterWidth " " = 1 := by
+  decide
+
+theorem clusterWidth_replacement : clusterWidth replacement = 1 := by
+  decide
+
+theorem normalize_space : normalize " " = " " := by
+  unfold normalize
+  simp [clusterWidth_space]
+  decide
+
+theorem putWidth_space : putWidth " " = 1 := by
+  unfold putWidth
+  simp [clusterWidth_space]
+
 theorem blank_cell_ok (tables : Tables) (h : tables.styles.length ≥ 1) :
     cellOk tables blankCell = true := by
   have hs : ¬ (0 ≥ tables.styles.length) := by omega
-  simp [cellOk, blankCell, clusterBit, unsafeScalar, isBidi, hs]
+  unfold cellOk
+  simp [hs, blankCell, glyphText_space, clusterWidth_space,
+    Hemoterm.Grapheme.singleCluster_singleton, Hemoterm.Grapheme.writesContinue_singleton,
+    normalize_space, putWidth_space, cellWidthOf]
+  decide
 
 theorem blank_row_safe (tables : Tables) (cols : Nat) (h : tables.styles.length ≥ 1) :
     rowSafe tables (List.replicate cols blankCell) = true := by
@@ -383,6 +439,64 @@ theorem normalize_safe (cluster : String) :
 theorem normalize_width (cluster : String) :
     putWidth (normalize cluster) = 1 ∨ putWidth (normalize cluster) = 2 :=
   putWidth_one_or_two (normalize cluster)
+
+theorem normalize_replacement : normalize replacement = replacement := by
+  unfold normalize
+  have hany : replacement.toList.any unsafeScalar = false := by
+    decide
+  simp [hany, clusterWidth_replacement]
+
+theorem normalize_width_ne_zero (cluster : String) :
+    clusterWidth (normalize cluster) ≠ 0 := by
+  rw [normalize_eq]
+  split
+  · simp [clusterWidth_replacement]
+  · split
+    · simp [clusterWidth_replacement]
+    · split
+      · simp [clusterWidth_replacement]
+      · rename_i _ hWidth _
+        exact hWidth
+
+theorem normalize_normalize (cluster : String) :
+    normalize (normalize cluster) = normalize cluster := by
+  rw [normalize_eq cluster]
+  split
+  · exact normalize_replacement
+  · split
+    · exact normalize_replacement
+    · split
+      · exact normalize_replacement
+      · rename_i hAny hWidth hLen
+        rw [normalize_eq]
+        simp [hAny, hWidth, hLen]
+
+theorem writesContinue_of_hsingle (text : String)
+    (h : text.toList.length = 1 ∨ Hemoterm.Grapheme.singleCluster text.toList = true) :
+    Hemoterm.Grapheme.writesContinue text.toList = true := by
+  cases h with
+  | inl hlen =>
+    cases ht : text.toList with
+    | nil => simp [ht] at hlen
+    | cons c rest =>
+      cases rest with
+      | nil => exact Hemoterm.Grapheme.writesContinue_singleton c
+      | cons d ds => simp [ht] at hlen
+  | inr hs =>
+    exact Hemoterm.Grapheme.writesContinue_of_singleCluster text.toList hs
+
+theorem singleCluster_of_hsingle (text : String)
+    (h : text.toList.length = 1 ∨ Hemoterm.Grapheme.singleCluster text.toList = true) :
+    Hemoterm.Grapheme.singleCluster text.toList = true := by
+  cases h with
+  | inl hlen =>
+    cases ht : text.toList with
+    | nil => simp [ht] at hlen
+    | cons c rest =>
+      cases rest with
+      | nil => exact Hemoterm.Grapheme.singleCluster_singleton c
+      | cons d ds => simp [ht] at hlen
+  | inr hs => exact hs
 
 theorem internStyle_default (tables : Tables) (style : Style)
     (h : tables.styles[0]? = some defaultStyle) :
@@ -1022,40 +1136,11 @@ theorem cellOk_tail (tables : Tables) (style : Nat) (h : style < tables.styles.l
 theorem cellOk_space (tables : Tables) (style : Nat) (h : style < tables.styles.length) :
     cellOk tables { glyph := 32, style, kind := .narrow } = true := by
   have hs : ¬ style ≥ tables.styles.length := Nat.not_le_of_lt h
-  have hb : ¬ (32 ≥ clusterBit) := by decide
-  simp [cellOk, hs, hb, unsafeScalar, isBidi]
-
-theorem char_toNat_lt_clusterBit (c : Char) : c.toNat < clusterBit := by
-  have hv := c.valid
-  simp [UInt32.isValidChar, Nat.isValidChar] at hv
-  cases hv with
-  | inl h =>
-    unfold clusterBit
-    omega
-  | inr h =>
-    unfold clusterBit
-    omega
-
-theorem replacement_len : replacement.toList.length = 1 := by
+  unfold cellOk
+  simp [hs, glyphText_space, clusterWidth_space,
+    Hemoterm.Grapheme.singleCluster_singleton, Hemoterm.Grapheme.writesContinue_singleton,
+    normalize_space, putWidth_space, cellWidthOf]
   decide
-
-theorem normalize_cluster_width (cluster : String)
-    (h : (normalize cluster).toList.length ≠ 1) :
-    clusterWidth (normalize cluster) ≠ 0 := by
-  rw [normalize_eq] at h ⊢
-  by_cases hAny : cluster.toList.any unsafeScalar = true
-  · simp [hAny] at h
-    simp [replacement_len] at h
-  · simp [hAny] at h ⊢
-    by_cases hWidth : clusterWidth cluster = 0
-    · simp [hWidth] at h
-      simp [replacement_len] at h
-    · simp [hWidth] at h ⊢
-      by_cases hLen : 32 < cluster.utf8ByteSize ∨ 8 < cluster.toList.length
-      · simp [hLen] at h
-        simp [replacement_len] at h
-      · simp [hLen] at h ⊢
-        exact hWidth
 
 theorem internStyle_clusters (tables : Tables) (style : Style) :
     (internStyle tables style).1.clusters = tables.clusters := by
@@ -1090,37 +1175,49 @@ theorem getElem?_append_left {α : Type} (xs ys : List α) (i : Nat) (h : i < xs
     (xs ++ ys)[i]? = xs[i]? :=
   List.getElem?_append_left h
 
+theorem glyphText_grow (old new : Tables) (glyph : Nat)
+    (hc : ∃ extra, new.clusters = old.clusters ++ extra)
+    (h : (glyphText old glyph).isSome = true) :
+    glyphText new glyph = glyphText old glyph := by
+  obtain ⟨extra, hc⟩ := hc
+  unfold glyphText
+  by_cases hg : glyph ≥ clusterBit
+  · simp [hg]
+    cases hget : old.clusters[glyph - clusterBit]? with
+    | none => simp [glyphText, hg, hget] at h
+    | some text =>
+      have hi : glyph - clusterBit < old.clusters.length :=
+        (List.getElem?_eq_some_iff.mp hget).1
+      rw [hc, getElem?_append_left _ _ _ hi, hget]
+  · simp [hg]
+
 theorem cellOk_grow (old new : Tables) (cell : Cell)
     (hs : ∃ extra, new.styles = old.styles ++ extra)
     (hc : ∃ extra, new.clusters = old.clusters ++ extra)
     (h : cellOk old cell = true) :
     cellOk new cell = true := by
-  obtain ⟨_, hs⟩ := hs
-  obtain ⟨_, hc⟩ := hc
-  unfold cellOk at h ⊢
+  obtain ⟨extraS, hs⟩ := hs
+  have hlen : old.styles.length ≤ new.styles.length := by simp [hs]
   by_cases ht : cell.kind = .tail
-  · simp [ht] at h ⊢
-    have hlen : old.styles.length ≤ new.styles.length := by simp [hs]
+  · unfold cellOk at h ⊢
+    simp [ht] at h ⊢
     omega
-  · simp [ht] at h ⊢
-    have hstyle : cell.style < new.styles.length := by
-      have : cell.style < old.styles.length := h.1
-      have hlen : old.styles.length ≤ new.styles.length := by simp [hs]
-      omega
-    refine ⟨hstyle, ?_⟩
-    by_cases hg : clusterBit ≤ cell.glyph
-    · simp [hg] at h ⊢
-      cases hget : old.clusters[cell.glyph - clusterBit]? with
-      | none => simp [hget] at h
-      | some text =>
-        have hi : cell.glyph - clusterBit < old.clusters.length :=
-          (List.getElem?_eq_some_iff.mp hget).1
-        have hnew : new.clusters[cell.glyph - clusterBit]? = some text := by
-          rw [hc, getElem?_append_left _ _ _ hi, hget]
-        simp [hnew]
-        simpa [hget] using h.2
-    · simp [hg] at h ⊢
-      exact h.2
+  · have hlt : cell.style < old.styles.length := by
+      cases Nat.lt_or_ge cell.style old.styles.length with
+      | inl hlt => exact hlt
+      | inr hge =>
+        unfold cellOk at h
+        simp [ht, hge] at h
+    have hltNew : cell.style < new.styles.length := Nat.lt_of_lt_of_le hlt hlen
+    unfold cellOk at h ⊢
+    simp [ht, Nat.not_le_of_lt hlt] at h
+    simp [ht, Nat.not_le_of_lt hltNew]
+    have hsome : (glyphText old cell.glyph).isSome = true := by
+      cases hg : glyphText old cell.glyph with
+      | none => simp [hg] at h
+      | some text => simp
+    rw [glyphText_grow old new cell.glyph hc hsome]
+    exact h
 
 theorem rowSafe_grow (old new : Tables) (row : Row)
     (hs : ∃ extra, new.styles = old.styles ++ extra)
@@ -1135,45 +1232,31 @@ theorem internCluster_cellOk (tables : Tables) (text : String) (styleIx : Nat) (
     (hsafe : text.toList.all (fun c => !unsafeScalar c) = true)
     (hstyle : styleIx < tables.styles.length)
     (hkind : kind ≠ .tail)
-    (hmulti : text.toList.length ≠ 1 → clusterWidth text ≠ 0)
-    (hsingle : text.toList.length = 1 ∨ Hemoterm.Grapheme.singleCluster text.toList = true) :
+    (hwidth : clusterWidth text ≠ 0)
+    (hsingle : text.toList.length = 1 ∨ Hemoterm.Grapheme.singleCluster text.toList = true)
+    (hcont : Hemoterm.Grapheme.writesContinue text.toList = true)
+    (hkindw : putWidth (normalize text) = cellWidthOf { glyph := 0, style := styleIx, kind }) :
     cellOk (internCluster tables text).1
       { glyph := (internCluster tables text).2, style := styleIx, kind } = true := by
-  have hstyles : (internCluster tables text).1.styles = tables.styles := internCluster_styles tables text
-  have hstyle' : styleIx < (internCluster tables text).1.styles.length := by simpa [hstyles] using hstyle
+  have hsingle' := singleCluster_of_hsingle text hsingle
   unfold internCluster
   cases ht : text.toList with
   | nil =>
-    simp
-    split
-    · rename_i i hi
-      have hi' : i < tables.clusters.length := (List.findIdx?_eq_some_iff_getElem.mp hi).1
-      have hget : tables.clusters[i]? = some text := by
-        have := (List.findIdx?_eq_some_iff_getElem.mp hi).2.1
-        simp [List.getElem?_eq_getElem hi']
-        exact beq_iff_eq.mp this
-      unfold cellOk
-      simp [hkind, hstyle, hget, hsafe]
-      refine ⟨hmulti (by simp [ht]), ?_⟩
-      cases hsingle with
-      | inl hlen => simp [ht] at hlen
-      | inr hs => exact hs
-    · unfold cellOk
-      simp [hkind, hstyle, hsafe]
-      refine ⟨hmulti (by simp [ht]), ?_⟩
-      cases hsingle with
-      | inl hlen => simp [ht] at hlen
-      | inr hs => exact hs
+    simp [Hemoterm.Grapheme.singleCluster, ht] at hsingle'
   | cons c rest =>
     cases rest with
     | nil =>
       simp
-      have hlt : ¬ clusterBit ≤ c.toNat := Nat.not_le_of_lt (char_toNat_lt_clusterBit c)
+      have htext : text = String.singleton c := by
+        apply String.ext
+        simpa using ht
+      have hstyle'' : ¬ styleIx ≥ tables.styles.length := Nat.not_le_of_lt hstyle
+      rw [htext] at hsafe hwidth hcont hkindw
       unfold cellOk
-      simp [hkind, hstyle, hlt]
-      have hc : c ∈ text.toList := by simp [ht]
-      have := (List.all_eq_true.mp hsafe) c hc
-      simpa [Char.ofNat_toNat] using this
+      simp [hkind, hstyle'', glyphText_scalar, hwidth, hkindw, cellWidthOf,
+        Hemoterm.Grapheme.singleCluster_singleton, Hemoterm.Grapheme.writesContinue_singleton]
+      have hcMem : c ∈ (String.singleton c).toList := by simp
+      simpa using (List.all_eq_true.mp hsafe) c hcMem
     | cons d rest' =>
       simp
       split
@@ -1183,18 +1266,20 @@ theorem internCluster_cellOk (tables : Tables) (text : String) (styleIx : Nat) (
           have := (List.findIdx?_eq_some_iff_getElem.mp hi).2.1
           simp [List.getElem?_eq_getElem hi']
           exact beq_iff_eq.mp this
+        have hge : clusterBit + i ≥ clusterBit := Nat.le_add_right _ _
+        have hglyph : glyphText tables (clusterBit + i) = some text := by
+          simp [glyphText, hge, hget]
+        have hstyle'' : ¬ styleIx ≥ tables.styles.length := Nat.not_le_of_lt hstyle
         unfold cellOk
-        simp [hkind, hstyle, hget, hsafe]
-        refine ⟨hmulti (by simp [ht]), ?_⟩
-        cases hsingle with
-        | inl hlen => simp [ht] at hlen
-        | inr hs => exact hs
-      · unfold cellOk
-        simp [hkind, hstyle, hsafe]
-        refine ⟨hmulti (by simp [ht]), ?_⟩
-        cases hsingle with
-        | inl hlen => simp [ht] at hlen
-        | inr hs => exact hs
+        simp [hkind, hstyle'', hglyph, hsafe, hwidth, hsingle', hcont, hkindw, cellWidthOf]
+      · have hge : clusterBit + tables.clusters.length ≥ clusterBit := Nat.le_add_right _ _
+        have hglyph :
+            glyphText { tables with clusters := tables.clusters ++ [text] }
+              (clusterBit + tables.clusters.length) = some text := by
+          simp [glyphText, hge]
+        have hstyle'' : ¬ styleIx ≥ tables.styles.length := Nat.not_le_of_lt hstyle
+        unfold cellOk
+        simp [hkind, hstyle'', hglyph, hsafe, hwidth, hsingle', hcont, hkindw, cellWidthOf]
 
 theorem rowSafe_writeGlyph (tables : Tables) (row : Row) (col width glyph style : Nat)
     (hsafe : rowSafe tables row = true)
@@ -1453,8 +1538,15 @@ theorem putCluster_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (clu
           · cases hw with
             | inl h1 => simp [h1]
             | inr h2 => simp [h2]
-          · exact normalize_cluster_width cluster
+          · exact normalize_width_ne_zero cluster
           · exact hsingle
+          · exact writesContinue_of_hsingle text hsingle
+          · have hidem : normalize text = text := normalize_normalize cluster
+            rw [hidem]
+            simp [cellWidthOf]
+            cases hw with
+            | inl h1 => simp [width, h1]
+            | inr h2 => simp [width, h2]
         simp
         exact writeAt_wf (internCluster tables text).1 grid row col width
           (internCluster tables text).2 styleIx hwf' hrow hw hcolw hcell hstyle'
@@ -1608,6 +1700,9 @@ def six : Grid :=
   let tables := { emptyTables with clusters := ["ab"] }
   let row := { glyph := clusterBit, style := 0, kind := .narrow } :: List.replicate 5 blankCell
   !Grid.wf tables { size := { rows := 1, cols := 6 }, cells := [row] }
+#guard
+  let row := { glyph := 0x4E2D, style := 0, kind := .narrow } :: List.replicate 5 blankCell
+  !Grid.wf emptyTables { size := { rows := 1, cols := 6 }, cells := [row] }
 #guard
   let (g, tables, _) := put six emptyTables 0 0 6 ["e\u0301"] demoStyle
   Grid.wf tables g

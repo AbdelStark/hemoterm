@@ -50,9 +50,11 @@ def inFlag (ranges : Array FlagRange) (cp : Nat) : Bool :=
   ranges.any fun r => r.start ≤ cp && cp ≤ r.stop
 
 def scalarWidthNat (cp : Nat) : Nat :=
-  match widthRanges.find? (fun r => r.start ≤ cp && cp ≤ r.stop) with
-  | some r => r.width
-  | none => 1
+  if cp = 0x20 || cp = 0xFFFD then 1
+  else
+    match widthRanges.find? (fun r => r.start ≤ cp && cp ≤ r.stop) with
+    | some r => r.width
+    | none => 1
 
 def scalarWidth (c : Char) : Nat :=
   scalarWidthNat c.toNat
@@ -102,6 +104,8 @@ def rangesSorted : Bool :=
 
 #guard rangesSorted
 #guard scalarWidth 'a' == 1
+#guard scalarWidth ' ' == 1
+#guard scalarWidth (Char.ofNat 0xFFFD) == 1
 #guard scalarWidth '中' == 2
 #guard scalarWidth '́' == 0
 #guard scalarWidth (Char.ofNat 0x00AD) == 1

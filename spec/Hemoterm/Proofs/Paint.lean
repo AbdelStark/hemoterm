@@ -517,9 +517,19 @@ theorem cellOk_scalar_safe (tables : Tables) (cell : Cell)
   have hstyle : ¬ cell.style ≥ tables.styles.length := by
     intro hs
     simp [ht, hs] at h
-  have hcluster : ¬ cell.glyph ≥ clusterBit := Nat.not_le_of_lt hg
-  simp [ht, hstyle, hcluster] at h
-  exact h
+  simp [ht, hstyle] at h
+  cases hgText : glyphText tables cell.glyph with
+  | none => simp [hgText] at h
+  | some text =>
+    have hcluster : ¬ cell.glyph ≥ clusterBit := Nat.not_le_of_lt hg
+    have hvalid : cell.glyph.isValidChar := by
+      simp [glyphText, hcluster] at hgText
+      exact hgText.1
+    have htext : text = String.singleton (Char.ofNat cell.glyph) := by
+      simp [glyphText, hcluster, hvalid] at hgText
+      exact hgText.symm
+    simp [hgText, htext, Bool.and_eq_true] at h
+    exact h.1.1.1.1
 
 theorem cellAt_row (grid : Grid) (row col : Nat) :
     cellAt grid row col = getCell (grid.cells.getD row []) col :=

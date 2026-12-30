@@ -104,12 +104,77 @@ def firstCluster : List Char → List Char
 def singleCluster (chars : List Char) : Bool :=
   !chars.isEmpty && firstCluster chars == chars
 
+def writesContinue (chars : List Char) : Bool :=
+  match chars with
+  | [] => false
+  | c :: rest => writesContinueWalk [c] rest
+where
+  writesContinueWalk (pending : List Char) : List Char → Bool
+    | [] => true
+    | d :: ds => continuesCluster pending d && writesContinueWalk (pending ++ [d]) ds
+
+theorem firstCluster_singleton (c : Char) : firstCluster [c] = [c] :=
+  rfl
+
+theorem singleCluster_singleton (c : Char) : singleCluster [c] = true := by
+  simp [singleCluster, firstCluster_singleton]
+
+theorem writesContinue_singleton (c : Char) : writesContinue [c] = true :=
+  rfl
+
+theorem continues_eq_noBreak (pending : List Char) (next : Char) (h : pending ≠ []) :
+    continuesCluster pending next = noBreak pending next := by
+  cases pending with
+  | nil => cases h rfl
+  | cons c rest => simp [continuesCluster]
+
+theorem writesContinue_of_walk (pending rest : List Char)
+    (h : firstCluster.walk pending rest = pending ++ rest)
+    (hne : pending ≠ []) :
+    writesContinue.writesContinueWalk pending rest = true := by
+  induction rest generalizing pending with
+  | nil => simp [writesContinue.writesContinueWalk]
+  | cons d ds ih =>
+    have hnb : noBreak pending d = true := by
+      unfold firstCluster.walk at h
+      split at h
+      · assumption
+      · rename_i hfalse
+        have : pending = pending ++ d :: ds := h
+        simp at this
+    have hwalk : firstCluster.walk (pending ++ [d]) ds = (pending ++ [d]) ++ ds := by
+      unfold firstCluster.walk at h
+      simp [hnb] at h
+      simpa [List.append_assoc] using h
+    have hne' : pending ++ [d] ≠ [] := by simp
+    simp [writesContinue.writesContinueWalk, continues_eq_noBreak pending d hne, hnb]
+    exact ih (pending ++ [d]) hwalk hne'
+
+theorem writesContinue_of_singleCluster (chars : List Char)
+    (h : singleCluster chars = true) :
+    writesContinue chars = true := by
+  unfold singleCluster at h
+  simp [Bool.and_eq_true, beq_iff_eq] at h
+  cases chars with
+  | nil => simp at h
+  | cons c rest =>
+    have hfirst : firstCluster (c :: rest) = c :: rest := h.2
+    have hwalk : firstCluster.walk [c] rest = [c] ++ rest := by
+      simpa [firstCluster] using hfirst
+    simp [writesContinue]
+    exact writesContinue_of_walk [c] rest hwalk (by simp)
+
 #guard firstCluster "é".toList == "é".toList
 #guard firstCluster "ab".toList == ['a']
 #guard singleCluster "é".toList
 #guard singleCluster ['a']
 #guard !singleCluster "ab".toList
 #guard !singleCluster []
+#guard writesContinue "é".toList
+#guard writesContinue ['a']
+#guard writesContinue "❤️".toList
+#guard writesContinue "🇺🇸".toList
+#guard !writesContinue "ab".toList
 #guard firstCluster "\r\n".toList == "\r\n".toList
 #guard firstCluster "🇺🇸x".toList == "🇺🇸".toList
 #guard firstCluster "🇺🇸🇺".toList == "🇺🇸".toList

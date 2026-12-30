@@ -24,6 +24,7 @@ def cellWidthOk (cell : Cell) : Bool :=
     let text := String.singleton (Char.ofNat cell.glyph)
     cell.glyph < clusterBit &&
       cell.glyph.isValidChar &&
+      clusterWidth text ≠ 0 &&
       putWidth (normalize text) == cellWidth cell
 
 def rowPaintOk (row : Row) : Bool :=
@@ -391,5 +392,333 @@ theorem applyWrite_known_pos (adv : Adversary) (t : Term) (row col : Nat) (c : C
     paintCell_pos _ _ _ _ _ _ _
   unfold afterWrite
   rw [hsize, hpos, hp]
+
+theorem cellWidthOk_scalar (cell : Cell) (h : cellWidthOk cell = true) (ht : cell.kind ≠ .tail) :
+    cell.glyph < clusterBit ∧ cell.glyph.isValidChar ∧
+      clusterWidth (String.singleton (Char.ofNat cell.glyph)) ≠ 0 ∧
+      putWidth (normalize (String.singleton (Char.ofNat cell.glyph))) = cellWidth cell := by
+  unfold cellWidthOk at h
+  simp [ht] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+theorem cellOk_scalar_safe (tables : Tables) (cell : Cell)
+    (h : cellOk tables cell = true) (ht : cell.kind ≠ .tail) (hg : cell.glyph < clusterBit) :
+    unsafeScalar (Char.ofNat cell.glyph) = false := by
+  unfold cellOk at h
+  have hstyle : ¬ cell.style ≥ tables.styles.length := by
+    intro hs
+    simp [ht, hs] at h
+  have hcluster : ¬ cell.glyph ≥ clusterBit := Nat.not_le_of_lt hg
+  simp [ht, hstyle, hcluster] at h
+  exact h
+
+theorem cellAt_row (grid : Grid) (row col : Nat) :
+    cellAt grid row col = getCell (grid.cells.getD row []) col :=
+  rfl
+
+theorem moveTo_ops (pen : Pen) (row col : Nat) :
+    (moveTo pen row col).ops = pen.ops ++ motion pen.pos row col :=
+  rfl
+
+theorem setPen_ops (pen : Pen) (dst : Style) :
+    (setPen pen dst).ops = pen.ops ++ styleTransition pen.style dst :=
+  rfl
+
+theorem rowPaint_ops (tables : Tables) (pen : Pen) (next : Grid) (row col : Nat) :
+    (rowPaint tables pen next row col).ops =
+      pen.ops ++ motion pen.pos row col ++
+        styleTransition pen.style (styleAt tables (cellAt next row col).style) ++
+        ((glyphChars tables (cellAt next row col).glyph).map Op.write) := by
+  simp [rowPaint, moveTo, setPen, emitOps, List.append_assoc]
+
+theorem cursorTrust_eq_afterWrite (tables : Tables) (t : Term) (row col : Nat) (cell : Cell)
+    (hwidth : cellWidth cell = putWidth (String.singleton (Char.ofNat cell.glyph)))
+    (hstable : stableCell tables cell = stableScalar (Char.ofNat cell.glyph))
+    (hp : t.pos = .known row col) :
+    cursorTrust tables t.grid.size.cols row col cell =
+      afterWrite t row col (putWidth (String.singleton (Char.ofNat cell.glyph)))
+        (stableScalar (Char.ofNat cell.glyph)) := by
+  unfold cursorTrust afterWrite
+  simp [hwidth, hstable, hp]
+
+theorem applyWrite_known_tail (adv : Adversary) (t : Term) (row col : Nat) (c : Char)
+    (hp : t.pos = .known row col)
+    (hr : row < t.grid.size.rows) (hc : col + 1 < t.grid.size.cols)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hs : unsafeScalar c = false)
+    (hw0 : clusterWidth (String.singleton c) ≠ 0)
+    (hwidth : putWidth (String.singleton c) = 2) :
+    getCell ((applyWrite adv t c).grid.cells.getD row []) (col + 1) =
+      { glyph := 0, style := (internStyle t.tables t.pen).2, kind := .tail } := by
+  have hnorm := normalize_scalar c hs hw0
+  have hrow : t.rowOf = row := rowOf_known t row col hp
+  have hcol : t.colOf adv = col := colOf_known adv t row col hp
+  have hbounds : ¬ (row ≥ t.grid.size.rows ∨ col ≥ t.grid.size.cols) := by
+    omega
+  have hcut : ¬ (putWidth (String.singleton c) = 2 ∧ col + 1 ≥ t.grid.size.cols) := by
+    intro h
+    omega
+  have hfitcol : ¬ t.grid.size.cols ≤ col + 1 := by omega
+  unfold applyWrite
+  simp [hrow, hcol, hbounds, hnorm, hwidth, hfitcol]
+  have hne' :
+      ({ t with tables := (internStyle t.tables t.pen).1 } : Term).grid.cells.getD row [] ≠ [] := hne
+  have hfit' :
+      col + 2 ≤
+        (({ t with tables := (internStyle t.tables t.pen).1 } : Term).grid.cells.getD row []).length := by
+    change col + 2 ≤ (t.grid.cells.getD row []).length
+    rw [hlen]
+    omega
+  change getCell
+      ((paintCell { t with tables := (internStyle t.tables t.pen).1 } row col 2 c.toNat
+          (internStyle t.tables t.pen).2 adv).grid.cells.getD row [])
+      (col + 1) =
+    { glyph := 0, style := (internStyle t.tables t.pen).2, kind := .tail }
+  rw [paintCell_row _ row col 2 c.toNat (internStyle t.tables t.pen).2 adv hne' hfit']
+  have hc' : col + 1 < (t.grid.cells.getD row []).length := by
+    rw [hlen]
+    exact hc
+  exact getCell_writeRow_tail adv (internStyle t.tables t.pen).1 (t.grid.cells.getD row [])
+    t.step row col c.toNat (internStyle t.tables t.pen).2 hc'
+
+theorem stableCell_scalar (tables : Tables) (cell : Cell) (hg : cell.glyph < clusterBit) :
+    stableCell tables cell = stableScalar (Char.ofNat cell.glyph) := by
+  have : ¬ cell.glyph ≥ clusterBit := Nat.not_le_of_lt hg
+  simp [stableCell, this, glyphChars_scalar tables cell hg]
+
+theorem paintCell_step (t : Term) (row col width glyph styleIx : Nat) (adv : Adversary) :
+    (paintCell t row col width glyph styleIx adv).step = t.step := by
+  unfold paintCell
+  cases t.grid.cells.getD row [] with
+  | nil => rfl
+  | cons head rest =>
+    by_cases hfit : col + width > (head :: rest).length
+    · have hlt : rest.length + 1 < col + width := by omega
+      simp [hlt]
+    · have hlt : ¬ rest.length + 1 < col + width := by omega
+      simp [hlt]
+
+theorem applyWrite_step (adv : Adversary) (t : Term) (c : Char) :
+    (applyWrite adv t c).step = t.step := by
+  unfold applyWrite
+  by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
+  · simp [hb]
+  · simp [hb]
+    exact paintCell_step _ _ _ _ _ _ _
+
+theorem run_write (adv : Adversary) (t : Term) (c : Char) :
+    Term.run adv t [.write c] = { applyWrite adv t c with step := t.step + 1 } := by
+  simp [Term.run, Term.stepOp, applyOp, applyWrite_step]
+
+theorem run_motion_known (adv : Adversary) (t : Term) (row col : Nat)
+    (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols) :
+    (Term.run adv t (motion t.pos row col)).pos = .known row col :=
+  motion_sound adv t row col hr hc
+
+def motionOp (op : Op) : Bool :=
+  match op with
+  | .cup _ _ => true
+  | .cuf _ => true
+  | .sgr _ => true
+  | .sgrReset => true
+  | _ => false
+
+theorem stepOp_grid_motion (adv : Adversary) (t : Term) (op : Op) (h : motionOp op = true) :
+    (t.stepOp adv op).grid = t.grid := by
+  cases op with
+  | cup r c => simp [Term.stepOp, applyOp]
+  | cuf n =>
+    simp [Term.stepOp, applyOp]
+    cases t.pos <;> rfl
+  | sgr ps => simp [Term.stepOp, applyOp]
+  | sgrReset => simp [Term.stepOp, applyOp]
+  | write c => simp [motionOp] at h
+  | eraseLine => simp [motionOp] at h
+  | clear => simp [motionOp] at h
+  | hideCursor => simp [motionOp] at h
+  | showCursor => simp [motionOp] at h
+  | beginSync => simp [motionOp] at h
+  | endSync => simp [motionOp] at h
+  | setScrollRegion a b => simp [motionOp] at h
+  | scrollUp n => simp [motionOp] at h
+  | resetScrollRegion => simp [motionOp] at h
+
+theorem run_grid_motion (adv : Adversary) (t : Term) (ops : List Op)
+    (h : ops.all motionOp = true) :
+    (Term.run adv t ops).grid = t.grid := by
+  induction ops generalizing t with
+  | nil => rfl
+  | cons op rest ih =>
+    have hop := (List.all_eq_true.mp h) op (by simp)
+    have hrest : rest.all motionOp = true := by
+      apply List.all_eq_true.mpr
+      intro x hx
+      exact (List.all_eq_true.mp h) x (List.mem_cons_of_mem _ hx)
+    have hgrid : (t.stepOp adv op).grid = t.grid := stepOp_grid_motion adv t op hop
+    simp [Term.run, ih _ hrest, hgrid]
+
+theorem motion_ops (pos : Pos) (row col : Nat) : (motion pos row col).all motionOp = true := by
+  cases pos with
+  | arbitrary r => simp [motion, motionOp]
+  | known r c =>
+    simp [motion]
+    split <;> simp [motionOp]
+
+theorem styleTransition_ops (src dst : Style) : (styleTransition src dst).all motionOp = true := by
+  simp [styleTransition]
+  split <;> simp [motionOp]
+
+theorem run_motion_grid (adv : Adversary) (t : Term) (row col : Nat) :
+    (Term.run adv t (motion t.pos row col)).grid = t.grid :=
+  run_grid_motion adv t _ (motion_ops t.pos row col)
+
+theorem run_style_grid (adv : Adversary) (t : Term) (dst : Style) :
+    (Term.run adv t (styleTransition t.pen dst)).grid = t.grid :=
+  run_grid_motion adv t _ (styleTransition_ops t.pen dst)
+
+theorem stepOp_tables_motion (adv : Adversary) (t : Term) (op : Op) (h : motionOp op = true) :
+    (t.stepOp adv op).tables = t.tables := by
+  cases op with
+  | cup r c => simp [Term.stepOp, applyOp]
+  | cuf n =>
+    simp [Term.stepOp, applyOp]
+    cases t.pos <;> rfl
+  | sgr ps => simp [Term.stepOp, applyOp]
+  | sgrReset => simp [Term.stepOp, applyOp]
+  | write c => simp [motionOp] at h
+  | eraseLine => simp [motionOp] at h
+  | clear => simp [motionOp] at h
+  | hideCursor => simp [motionOp] at h
+  | showCursor => simp [motionOp] at h
+  | beginSync => simp [motionOp] at h
+  | endSync => simp [motionOp] at h
+  | setScrollRegion a b => simp [motionOp] at h
+  | scrollUp n => simp [motionOp] at h
+  | resetScrollRegion => simp [motionOp] at h
+
+theorem run_tables_motion (adv : Adversary) (t : Term) (ops : List Op)
+    (h : ops.all motionOp = true) :
+    (Term.run adv t ops).tables = t.tables := by
+  induction ops generalizing t with
+  | nil => rfl
+  | cons op rest ih =>
+    have hop := (List.all_eq_true.mp h) op (by simp)
+    have hrest : rest.all motionOp = true := by
+      apply List.all_eq_true.mpr
+      intro x hx
+      exact (List.all_eq_true.mp h) x (List.mem_cons_of_mem _ hx)
+    have ht : (t.stepOp adv op).tables = t.tables := stepOp_tables_motion adv t op hop
+    simp [Term.run, ih _ hrest, ht]
+
+theorem stepOp_pen_move (adv : Adversary) (t : Term) (op : Op)
+    (h : (match op with | .cup _ _ => true | .cuf _ => true | _ => false) = true) :
+    (t.stepOp adv op).pen = t.pen := by
+  cases op <;> simp at h <;> simp [Term.stepOp, applyOp]
+  cases t.pos <;> rfl
+
+theorem run_pen_move (adv : Adversary) (t : Term) (ops : List Op)
+    (h : ops.all (fun op => match op with | .cup _ _ => true | .cuf _ => true | _ => false) = true) :
+    (Term.run adv t ops).pen = t.pen := by
+  induction ops generalizing t with
+  | nil => rfl
+  | cons op rest ih =>
+    have hop := (List.all_eq_true.mp h) op (by simp)
+    have hrest :
+        rest.all (fun op => match op with | .cup _ _ => true | .cuf _ => true | _ => false) = true := by
+      apply List.all_eq_true.mpr
+      intro x hx
+      exact (List.all_eq_true.mp h) x (List.mem_cons_of_mem _ hx)
+    have hp : (t.stepOp adv op).pen = t.pen := stepOp_pen_move adv t op hop
+    simp [Term.run, ih _ hrest, hp]
+
+theorem motion_move (pos : Pos) (row col : Nat) :
+    (motion pos row col).all (fun op => match op with | .cup _ _ => true | .cuf _ => true | _ => false) =
+      true := by
+  cases pos with
+  | arbitrary r => simp [motion]
+  | known r c =>
+    simp [motion]
+    split <;> simp
+
+theorem rowPaint_newOps (tables : Tables) (pen : Pen) (next : Grid) (row col : Nat) :
+    ((rowPaint tables pen next row col).ops.drop pen.ops.length) =
+      motion pen.pos row col ++
+        styleTransition pen.style (styleAt tables (cellAt next row col).style) ++
+        ((glyphChars tables (cellAt next row col).glyph).map Op.write) := by
+  rw [rowPaint_ops]
+  simp [List.append_assoc]
+
+def styleOp (op : Op) : Bool :=
+  match op with
+  | .sgr _ => true
+  | .sgrReset => true
+  | _ => false
+
+theorem styleTransition_styleOps (src dst : Style) :
+    (styleTransition src dst).all styleOp = true := by
+  simp [styleTransition]
+  split <;> simp [styleOp]
+
+theorem stepOp_pos_style (adv : Adversary) (t : Term) (op : Op) (h : styleOp op = true) :
+    (t.stepOp adv op).pos = t.pos := by
+  cases op with
+  | sgr ps => simp [Term.stepOp, applyOp]
+  | sgrReset => simp [Term.stepOp, applyOp]
+  | write c => simp [styleOp] at h
+  | cup r c => simp [styleOp] at h
+  | cuf n => simp [styleOp] at h
+  | eraseLine => simp [styleOp] at h
+  | clear => simp [styleOp] at h
+  | hideCursor => simp [styleOp] at h
+  | showCursor => simp [styleOp] at h
+  | beginSync => simp [styleOp] at h
+  | endSync => simp [styleOp] at h
+  | setScrollRegion a b => simp [styleOp] at h
+  | scrollUp n => simp [styleOp] at h
+  | resetScrollRegion => simp [styleOp] at h
+
+theorem run_pos_style (adv : Adversary) (t : Term) (ops : List Op)
+    (h : ops.all styleOp = true) :
+    (Term.run adv t ops).pos = t.pos := by
+  induction ops generalizing t with
+  | nil => rfl
+  | cons op rest ih =>
+    have hop := (List.all_eq_true.mp h) op (by simp)
+    have hrest : rest.all styleOp = true := by
+      apply List.all_eq_true.mpr
+      intro x hx
+      exact (List.all_eq_true.mp h) x (List.mem_cons_of_mem _ hx)
+    have hp : (t.stepOp adv op).pos = t.pos := stepOp_pos_style adv t op hop
+    simp [Term.run, ih _ hrest, hp]
+
+theorem cellAt_getElem (grid : Grid) (row col : Nat) (hr : row < grid.cells.length) :
+    cellAt grid row col = getCell grid.cells[row] col := by
+  simp [cellAt, List.getD, hr]
+
+theorem cell_ok_at (tables : Tables) (grid : Grid) (row col : Nat)
+    (hwf : Grid.wf tables grid = true)
+    (hr : row < grid.size.rows) (hc : col < grid.size.cols) :
+    cellOk tables (cellAt grid row col) = true := by
+  have hp := wf_unpack tables grid hwf
+  have hlen : grid.cells.length = grid.size.rows := hp.2.2.2.2.1
+  have hrowlt : row < grid.cells.length := by omega
+  have hmem : grid.cells[row] ∈ grid.cells := List.getElem_mem hrowlt
+  have hrow := hp.2.2.2.2.2.1 _ hmem
+  have hi : col < grid.cells[row].length := by
+    rw [hrow.1]
+    exact hc
+  have hok := rowSafe_get tables grid.cells[row] col hrow.2.2 hi
+  simpa [cellAt_getElem grid row col hrowlt] using hok
+
+theorem cell_style_lt (tables : Tables) (grid : Grid) (row col : Nat)
+    (hwf : Grid.wf tables grid = true)
+    (hr : row < grid.size.rows) (hc : col < grid.size.cols)
+    (htail : (cellAt grid row col).kind ≠ .tail) :
+    (cellAt grid row col).style < tables.styles.length := by
+  have hok := cell_ok_at tables grid row col hwf hr hc
+  unfold cellOk at hok
+  simp [htail] at hok
+  exact hok.1
 
 end Hemoterm

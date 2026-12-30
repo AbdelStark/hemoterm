@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Frame envelope: synchronized output, `fresh` repaint, `invalidate`, scroll hints and table reset.
 - Parity runner compares Blood frame bytes with Lean on golden files and random frames.
 - Hostile reference terminal checks generated frames against `vt` and three adversary seeds.
+- Input decoder: `Decoder.feed` and `tick` turn terminal bytes into keys, pastes and query replies.
 
 ## [0.1.0-alpha.1] - 2026-12-30
 

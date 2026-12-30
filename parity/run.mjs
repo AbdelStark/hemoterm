@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -237,23 +238,114 @@ export function parseArgs(argv) {
   const cases = Number(argValue(argv, "--cases", "2000"));
   const seed = argValue(argv, "--seed", process.env.GITHUB_RUN_NUMBER ?? "");
   const plant = argv.includes("--plant-wrong-byte");
-  return { kind, cases, seed, plant };
+  const target = argValue(argv, "--target", "native");
+  return { kind, cases, seed, plant, target };
 }
 
-export function main(argv = process.argv.slice(2)) {
-  const { kind, cases, seed, plant } = parseArgs(argv);
+export function frameHash(text) {
+  const hash = createHash("sha256");
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    hash.update(Buffer.from(JSON.parse(line).bytes ?? "", "hex"));
+  }
+  return hash.digest("hex");
+}
+
+export async function loadWasm() {
+  const file = join(root, "hemoterm.wasm");
+  let bytes;
+  try {
+    bytes = readFileSync(file);
+  } catch {
+    console.error("hemoterm.wasm is missing; build it first");
+    process.exit(1);
+  }
+  const module = await WebAssembly.compile(bytes);
+  const instance = await WebAssembly.instantiate(module, {});
+  instance.exports.__wasm_call_ctors?.();
+  return { module, instance };
+}
+
+export function wasmDiff(instance, line, caseNo) {
+  const e = instance.exports;
+  const input = Buffer.from(line, "utf8");
+  const inPtr = e.blood_alloc(input.length, 16) >>> 0;
+  new Uint8Array(e.memory.buffer, inPtr, input.length).set(input);
+  const outCap = 256 * 1024;
+  const outPtr = e.blood_alloc(outCap, 16) >>> 0;
+  let n;
+  try {
+    n = e.ht_diff(inPtr, input.length, outPtr, outCap) >>> 0;
+  } catch (error) {
+    console.error(`case ${caseNo}`);
+    console.error(`trap ${error.message}`);
+    throw error;
+  }
+  if (n === 0xffffffff) {
+    console.error(`case ${caseNo}`);
+    console.error("wasm refused the case");
+    process.exit(1);
+  }
+  const bytes = Buffer.from(new Uint8Array(e.memory.buffer, outPtr, n));
+  e.blood_free(inPtr, input.length);
+  e.blood_free(outPtr, outCap);
+  return bytes;
+}
+
+export async function replayWasm(text, loaded) {
+  const state = loaded ?? (await loadWasm());
+  const lines = text.split("\n");
+  const out = [];
+  let caseNo = 0;
+  for (const line of lines) {
+    if (!line) continue;
+    caseNo += 1;
+    let bytes;
+    try {
+      bytes = wasmDiff(state.instance, line, caseNo);
+    } catch (error) {
+      state.instance = null;
+      throw error;
+    }
+    const parsed = JSON.parse(line);
+    parsed.bytes = bytes.toString("hex");
+    out.push(JSON.stringify(parsed));
+  }
+  return `${out.join("\n")}\n`;
+}
+
+async function replayTarget(text) {
+  try {
+    return await replayWasm(text);
+  } catch {
+    process.exit(1);
+  }
+}
+
+function checkDiff(seed, out, casesLabel) {
+  const check = specCheck("diff", out);
+  if (check.status !== 0) {
+    process.stderr.write(check.stdout + check.stderr);
+    const lineNo = mismatchLine(check.stdout + check.stderr);
+    const line = out.split("\n").filter(Boolean)[lineNo - 1];
+    reportMismatch(seed, lineNo, line);
+    process.exit(check.status ?? 1);
+  }
+  console.log(casesLabel);
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const { kind, cases, seed, plant, target } = parseArgs(argv);
+  if (target !== "native" && target !== "wasm") {
+    console.error("usage: node parity/run.mjs --kind golden|diff|terminals [--target native|wasm] [--cases N] [--seed N] [--plant-wrong-byte]");
+    process.exit(2);
+  }
   if (kind === "golden") {
     console.log("seed golden");
-    const out = bloodGen("golden\n");
-    const check = specCheck("diff", out);
-    if (check.status !== 0) {
-      process.stderr.write(check.stdout + check.stderr);
-      const lineNo = mismatchLine(check.stdout + check.stderr);
-      const line = out.split("\n")[lineNo - 1];
-      reportMismatch("golden", lineNo, line);
-      process.exit(check.status ?? 1);
-    }
-    console.log(`golden diff cases matched`);
+    let out = target === "wasm"
+      ? await replayTarget(readFileSync(join(root, "parity/golden/diff.jsonl"), "utf8"))
+      : bloodGen("golden\n");
+    checkDiff("golden", out, "golden diff cases matched");
     return;
   }
   if (kind === "terminals") {
@@ -270,22 +362,25 @@ export function main(argv = process.argv.slice(2)) {
     return;
   }
   if (kind !== "diff") {
-    console.error("usage: node parity/run.mjs --kind golden|diff|terminals [--cases N] [--seed N] [--plant-wrong-byte]");
+    console.error("usage: node parity/run.mjs --kind golden|diff|terminals [--target native|wasm] [--cases N] [--seed N] [--plant-wrong-byte]");
     process.exit(2);
   }
   const usedSeed = seed === "" ? String(Date.now()) : String(seed);
   console.log(`seed ${usedSeed}`);
-  let out = bloodGen(`diff ${usedSeed} ${cases}\n`);
-  if (plant) out = plantWrongByte(out).text;
-  const check = specCheck("diff", out);
-  if (check.status !== 0) {
-    process.stderr.write(check.stdout + check.stderr);
-    const lineNo = mismatchLine(check.stdout + check.stderr);
-    const line = out.split("\n").filter(Boolean)[lineNo - 1];
-    reportMismatch(usedSeed, lineNo, line);
-    process.exit(check.status ?? 1);
+  let native = bloodGen(`diff ${usedSeed} ${cases}\n`);
+  if (target === "wasm") {
+    let wasm = await replayTarget(native);
+    if (!plant && frameHash(native) !== frameHash(wasm)) {
+      console.error(`seed ${usedSeed}`);
+      console.error("native and wasm32 frame hashes differ");
+      process.exit(1);
+    }
+    if (plant) wasm = plantWrongByte(wasm).text;
+    checkDiff(usedSeed, wasm, `${cases} diff cases matched`);
+    return;
   }
-  console.log(`${cases} diff cases matched`);
+  if (plant) native = plantWrongByte(native).text;
+  checkDiff(usedSeed, native, `${cases} diff cases matched`);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (import.meta.url === pathToFileURL(process.argv[1]).href) await main();

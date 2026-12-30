@@ -106,7 +106,7 @@ jobs:
         os: [ubuntu-24.04, macos-15]
     name: parity (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -130,10 +130,23 @@ jobs:
           echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
       - run: lake build
         working-directory: spec
+      - if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends clang-18 lld-18
+      - if: matrix.os == 'ubuntu-24.04'
+        run: blood build hemoterm.web --target wasm32-unknown-unknown --emit cdylib --release -o hemoterm.wasm
+        env:
+          BLOOD_CC: /usr/bin/clang-18
+          BLOOD_WASM_LD: /usr/bin/wasm-ld-18
       - run: node --test parity/run.test.mjs
       - run: node parity/run.mjs --kind golden
       - if: matrix.os == 'ubuntu-24.04'
+        run: node parity/run.mjs --kind golden --target wasm
+      - if: matrix.os == 'ubuntu-24.04'
         run: node parity/run.mjs --kind diff --cases 2000
+      - if: matrix.os == 'ubuntu-24.04'
+        run: node parity/run.mjs --kind diff --cases 2000 --target wasm
       - if: matrix.os == 'ubuntu-24.04'
         run: node parity/run.mjs --kind terminals --cases 2000
       - if: matrix.os == 'macos-15'

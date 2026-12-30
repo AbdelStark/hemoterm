@@ -435,25 +435,6 @@ theorem rowInv_paint (prev next trow trow' : Row) (k cols : Nat)
         rw [hkeepj]
         exact h.rest j (Nat.le_of_succ_le hj) hjc heq
 
-theorem paintText_size (adv : Adversary) (t : Term) (row col : Nat) (text : String) :
-    (paintText adv t row col text).grid.size = t.grid.size := by
-  unfold paintText
-  exact paintCell_size _ _ _ _ _ _ _
-
-theorem applyWrite_size (adv : Adversary) (t : Term) (c : Char) :
-    (applyWrite adv t c).grid.size = t.grid.size := by
-  unfold applyWrite
-  by_cases hcont : Hemoterm.Grapheme.continuesCluster t.pending c = true
-  · simp [hcont]
-    exact paintText_size adv t t.clusterRow t.clusterCol _
-  · have hfalse : Hemoterm.Grapheme.continuesCluster t.pending c = false := by
-      cases h : Hemoterm.Grapheme.continuesCluster t.pending c <;> simp_all
-    simp [hfalse]
-    by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
-    · simp [hb]
-    · simp [hb]
-      exact paintText_size adv t t.rowOf (t.colOf adv) (String.singleton c)
-
 theorem rowPaint_run_size (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
     (row col : Nat)
     (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos)
@@ -563,60 +544,6 @@ theorem rowInv_finish (prev next trow : Row) (last cols : Nat)
   by_cases hlt : j < last
   · exact h.done j hlt
   · exact h.rest j (Nat.le_of_not_gt hlt) hj (hlast j (Nat.le_of_not_gt hlt) hj)
-
-theorem paintCell_row_length (t : Term) (row col width glyph styleIx other : Nat)
-    (adv : Adversary) :
-    ((paintCell t row col width glyph styleIx adv).grid.cells.getD other []).length =
-      (t.grid.cells.getD other []).length := by
-  by_cases hother : other = row
-  · subst hother
-    cases hcells : t.grid.cells.getD other [] with
-    | nil =>
-      have hsame : paintCell t other col width glyph styleIx adv = t := by
-        unfold paintCell
-        rw [hcells]
-      rw [hsame, hcells]
-    | cons head rest =>
-      by_cases hfit : col + width ≤ (head :: rest).length
-      · have hne : t.grid.cells.getD other [] ≠ [] := by
-          intro hempty
-          rw [hcells] at hempty
-          cases hempty
-        have hfit' : col + width ≤ (t.grid.cells.getD other []).length := by
-          rw [hcells]
-          exact hfit
-        rw [paintCell_row t other col width glyph styleIx adv hne hfit', writeRow_length, hcells]
-      · have hsame : paintCell t other col width glyph styleIx adv = t := by
-          unfold paintCell
-          rw [hcells]
-          have hlt : rest.length + 1 < col + width := by
-            have : (head :: rest).length = rest.length + 1 := rfl
-            omega
-          simp [hlt]
-        rw [hsame, hcells]
-  · rw [paintCell_other_row t row col width glyph styleIx other adv hother]
-
-theorem paintText_row_length (adv : Adversary) (t : Term) (row col : Nat) (text : String)
-    (other : Nat) :
-    ((paintText adv t row col text).grid.cells.getD other []).length =
-      (t.grid.cells.getD other []).length := by
-  unfold paintText
-  exact paintCell_row_length _ _ _ _ _ _ other adv
-
-theorem applyWrite_row_length (adv : Adversary) (t : Term) (c : Char) (row : Nat) :
-    ((applyWrite adv t c).grid.cells.getD row []).length =
-      (t.grid.cells.getD row []).length := by
-  unfold applyWrite
-  by_cases hcont : Hemoterm.Grapheme.continuesCluster t.pending c = true
-  · simp [hcont]
-    exact paintText_row_length adv t t.clusterRow t.clusterCol _ row
-  · have hfalse : Hemoterm.Grapheme.continuesCluster t.pending c = false := by
-      cases h : Hemoterm.Grapheme.continuesCluster t.pending c <;> simp_all
-    simp [hfalse]
-    by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
-    · simp [hb]
-    · simp [hb]
-      exact paintText_row_length adv t t.rowOf (t.colOf adv) (String.singleton c) row
 
 theorem rowPaint_run_length (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
     (row col other : Nat)

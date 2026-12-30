@@ -565,4 +565,54 @@ theorem runWrites_cluster_cell (adv : Adversary) (t : Term) (row col : Nat)
   rw [hgrid]
   exact hcell
 
+theorem glyphText_scalar_inv (tables : Tables) (glyph : Nat) (text : String)
+    (h : glyphText tables glyph = some text) (hlt : glyph < clusterBit) :
+    glyph.isValidChar ∧ text = String.singleton (Char.ofNat glyph) := by
+  have hcluster : ¬ glyph ≥ clusterBit := Nat.not_le_of_lt hlt
+  unfold glyphText at h
+  simp [hcluster] at h
+  exact ⟨h.1, h.2.symm⟩
+
+theorem glyphText_cluster_inv (tables : Tables) (glyph : Nat) (text : String)
+    (h : glyphText tables glyph = some text) (hge : glyph ≥ clusterBit) :
+    tables.clusters[glyph - clusterBit]? = some text := by
+  unfold glyphText at h
+  simp [hge] at h
+  exact h
+
+theorem internCluster_recovers (base grown : Tables) (glyph : Nat) (text : String)
+    (hp : tablesPrefix base grown)
+    (hc : clustersCanonical base = true)
+    (htext : glyphText base glyph = some text) :
+    (internCluster grown text).2 = glyph := by
+  by_cases hlt : glyph < clusterBit
+  · have hinv := glyphText_scalar_inv base glyph text htext hlt
+    rw [hinv.2, internCluster_singleton]
+    exact char_ofNat_glyph { glyph, style := 0, kind := .narrow } hinv.1
+  · have hge : glyph ≥ clusterBit := Nat.le_of_not_gt hlt
+    have hget := glyphText_cluster_inv base glyph text htext hge
+    have hi : glyph - clusterBit < base.clusters.length := by
+      cases hix : base.clusters[glyph - clusterBit]? with
+      | none => simp [hix] at hget
+      | some _ => exact (List.getElem?_eq_some_iff.mp hix).1
+    have hcell : base.clusters[glyph - clusterBit] = text := by
+      simpa [List.getElem?_eq_getElem hi] using hget
+    have hpref := internCluster_prefix base grown (glyph - clusterBit) hp hc hi
+    rw [hcell] at hpref
+    have := congrArg Prod.snd hpref
+    simp at this
+    omega
+
+theorem glyphChars_ne_nil (tables : Tables) (cell : Cell)
+    (h : cellOk tables cell = true) (ht : cell.kind ≠ .tail) :
+    glyphChars tables cell.glyph ≠ [] := by
+  obtain ⟨text, htext, _, _, hsingle, _, _, _⟩ := cellOk_glyph tables cell h ht
+  rw [glyphChars_of_text tables cell.glyph text htext]
+  intro hempty
+  simp [Hemoterm.Grapheme.singleCluster, hempty] at hsingle
+
+theorem stepOp_write (adv : Adversary) (t : Term) (c : Char) :
+    t.stepOp adv (.write c) = { applyWrite adv t c with step := t.step + 1 } := by
+  simp [Term.stepOp, applyOp, applyWrite_step]
+
 end Hemoterm

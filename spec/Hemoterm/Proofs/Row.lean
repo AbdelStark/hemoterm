@@ -1,4 +1,4 @@
-import Hemoterm.Proofs.Paint
+import Hemoterm.Proofs.Cluster
 
 namespace Hemoterm
 

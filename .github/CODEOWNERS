@@ -1,5 +1,8 @@
 # The model and the gates judge the implementation.
 /spec/ @AbdelStark
+/parity/golden/ @AbdelStark
+/parity/vectors/ @AbdelStark
+/docs/rfcs/ @AbdelStark
 /parity/ @AbdelStark
 /tools/ @AbdelStark
 /.github/ @AbdelStark

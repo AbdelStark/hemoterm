@@ -19,4 +19,5 @@ import Hemoterm.Patch
 import Hemoterm.Commit
 import Hemoterm.Proofs.Patch
 import Hemoterm.Session
+import Hemoterm.Proofs.Session
 import Hemoterm.Audit

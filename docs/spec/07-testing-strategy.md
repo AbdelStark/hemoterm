@@ -11,7 +11,7 @@
 | Crash leaves bad state | Fault at every operation; SIGKILL; `bloodline` | `tx`, `parity/bloodline` |
 | Targets differ | Same cases natively and on wasm32 | `parity/` |
 | Hidden authority | Capabilities, source gates | compiler, `parity/gates.mjs` |
-| External formats change | Recorded responses; manual smoke test per release | `agent`, release checklist |
+| External formats change | Fixtures from the public documentation; manual smoke test per release | `agent`, release checklist |
 | Tests detect nothing | Mutants | `parity/mutants` |
 
 ## Levels

@@ -1,0 +1,7409 @@
+namespace hemoterm.tui
+
+const WIDTH_TSV: str = """
+# Unicode 18.0.0 scalar widths: start, end, width
+0000	001F	0
+0020	007E	1
+007F	009F	0
+00A0	02FF	1
+0300	036F	0
+0370	0482	1
+0483	0489	0
+048A	0590	1
+0591	05BD	0
+05BE	05BE	1
+05BF	05BF	0
+05C0	05C0	1
+05C1	05C2	0
+05C3	05C3	1
+05C4	05C5	0
+05C6	05C6	1
+05C7	05C9	0
+05CA	060F	1
+0610	061A	0
+061B	061B	1
+061C	061C	0
+061D	064A	1
+064B	065F	0
+0660	066F	1
+0670	0670	0
+0671	06D5	1
+06D6	06DC	0
+06DD	06DE	1
+06DF	06E4	0
+06E5	06E6	1
+06E7	06E8	0
+06E9	06E9	1
+06EA	06ED	0
+06EE	0710	1
+0711	0711	0
+0712	072F	1
+0730	074A	0
+074B	07A5	1
+07A6	07B0	0
+07B1	07EA	1
+07EB	07F3	0
+07F4	07FC	1
+07FD	07FD	0
+07FE	0815	1
+0816	0819	0
+081A	081A	1
+081B	0823	0
+0824	0824	1
+0825	0827	0
+0828	0828	1
+0829	082D	0
+082E	0858	1
+0859	085B	0
+085C	0896	1
+0897	089F	0
+08A0	08C9	1
+08CA	08E1	0
+08E2	08E2	1
+08E3	0902	0
+0903	0939	1
+093A	093A	0
+093B	093B	1
+093C	093C	0
+093D	0940	1
+0941	0948	0
+0949	094C	1
+094D	094D	0
+094E	0950	1
+0951	0957	0
+0958	0961	1
+0962	0963	0
+0964	0980	1
+0981	0981	0
+0982	09BB	1
+09BC	09BC	0
+09BD	09C0	1
+09C1	09C4	0
+09C5	09CC	1
+09CD	09CD	0
+09CE	09E1	1
+09E2	09E3	0
+09E4	09FD	1
+09FE	09FE	0
+09FF	0A00	1
+0A01	0A02	0
+0A03	0A3B	1
+0A3C	0A3C	0
+0A3D	0A40	1
+0A41	0A42	0
+0A43	0A46	1
+0A47	0A48	0
+0A49	0A4A	1
+0A4B	0A4D	0
+0A4E	0A50	1
+0A51	0A51	0
+0A52	0A6F	1
+0A70	0A71	0
+0A72	0A74	1
+0A75	0A75	0
+0A76	0A80	1
+0A81	0A82	0
+0A83	0ABB	1
+0ABC	0ABC	0
+0ABD	0AC0	1
+0AC1	0AC5	0
+0AC6	0AC6	1
+0AC7	0AC8	0
+0AC9	0ACC	1
+0ACD	0ACD	0
+0ACE	0AE1	1
+0AE2	0AE3	0
+0AE4	0AF9	1
+0AFA	0AFF	0
+0B00	0B00	1
+0B01	0B01	0
+0B02	0B3B	1
+0B3C	0B3C	0
+0B3D	0B3E	1
+0B3F	0B3F	0
+0B40	0B40	1
+0B41	0B44	0
+0B45	0B4C	1
+0B4D	0B4D	0
+0B4E	0B52	1
+0B53	0B56	0
+0B57	0B61	1
+0B62	0B63	0
+0B64	0B81	1
+0B82	0B82	0
+0B83	0BBF	1
+0BC0	0BC0	0
+0BC1	0BCC	1
+0BCD	0BCD	0
+0BCE	0BFF	1
+0C00	0C00	0
+0C01	0C03	1
+0C04	0C04	0
+0C05	0C3B	1
+0C3C	0C3C	0
+0C3D	0C3D	1
+0C3E	0C40	0
+0C41	0C45	1
+0C46	0C48	0
+0C49	0C49	1
+0C4A	0C4D	0
+0C4E	0C54	1
+0C55	0C56	0
+0C57	0C61	1
+0C62	0C63	0
+0C64	0C80	1
+0C81	0C81	0
+0C82	0CBB	1
+0CBC	0CBC	0
+0CBD	0CBE	1
+0CBF	0CBF	0
+0CC0	0CC5	1
+0CC6	0CC6	0
+0CC7	0CCB	1
+0CCC	0CCD	0
+0CCE	0CE1	1
+0CE2	0CE3	0
+0CE4	0CFF	1
+0D00	0D01	0
+0D02	0D3A	1
+0D3B	0D3C	0
+0D3D	0D40	1
+0D41	0D44	0
+0D45	0D4C	1
+0D4D	0D4D	0
+0D4E	0D61	1
+0D62	0D63	0
+0D64	0D80	1
+0D81	0D81	0
+0D82	0DC9	1
+0DCA	0DCA	0
+0DCB	0DD1	1
+0DD2	0DD4	0
+0DD5	0DD5	1
+0DD6	0DD6	0
+0DD7	0E30	1
+0E31	0E31	0
+0E32	0E33	1
+0E34	0E3A	0
+0E3B	0E46	1
+0E47	0E4E	0
+0E4F	0EB0	1
+0EB1	0EB1	0
+0EB2	0EB3	1
+0EB4	0EBC	0
+0EBD	0EC7	1
+0EC8	0ECE	0
+0ECF	0F17	1
+0F18	0F19	0
+0F1A	0F34	1
+0F35	0F35	0
+0F36	0F36	1
+0F37	0F37	0
+0F38	0F38	1
+0F39	0F39	0
+0F3A	0F70	1
+0F71	0F7E	0
+0F7F	0F7F	1
+0F80	0F84	0
+0F85	0F85	1
+0F86	0F87	0
+0F88	0F8C	1
+0F8D	0F97	0
+0F98	0F98	1
+0F99	0FBC	0
+0FBD	0FC5	1
+0FC6	0FC6	0
+0FC7	102C	1
+102D	1030	0
+1031	1031	1
+1032	1037	0
+1038	1038	1
+1039	103A	0
+103B	103C	1
+103D	103E	0
+103F	1057	1
+1058	1059	0
+105A	105D	1
+105E	1060	0
+1061	1070	1
+1071	1074	0
+1075	1081	1
+1082	1082	0
+1083	1084	1
+1085	1086	0
+1087	108C	1
+108D	108D	0
+108E	109C	1
+109D	109D	0
+109E	10FF	1
+1100	115F	2
+1160	11FF	0
+1200	135C	1
+135D	135F	0
+1360	1711	1
+1712	1714	0
+1715	1731	1
+1732	1733	0
+1734	1751	1
+1752	1753	0
+1754	1771	1
+1772	1773	0
+1774	17B3	1
+17B4	17B5	0
+17B6	17B6	1
+17B7	17BD	0
+17BE	17C5	1
+17C6	17C6	0
+17C7	17C8	1
+17C9	17D3	0
+17D4	17DC	1
+17DD	17DD	0
+17DE	180A	1
+180B	180F	0
+1810	1884	1
+1885	1886	0
+1887	18A8	1
+18A9	18A9	0
+18AA	191F	1
+1920	1922	0
+1923	1926	1
+1927	1928	0
+1929	1931	1
+1932	1932	0
+1933	1938	1
+1939	193B	0
+193C	1A16	1
+1A17	1A18	0
+1A19	1A1A	1
+1A1B	1A1B	0
+1A1C	1A55	1
+1A56	1A56	0
+1A57	1A57	1
+1A58	1A5E	0
+1A5F	1A5F	1
+1A60	1A60	0
+1A61	1A61	1
+1A62	1A62	0
+1A63	1A64	1
+1A65	1A6C	0
+1A6D	1A72	1
+1A73	1A7C	0
+1A7D	1A7E	1
+1A7F	1A7F	0
+1A80	1AAF	1
+1AB0	1AF0	0
+1AF1	1AFF	1
+1B00	1B03	0
+1B04	1B33	1
+1B34	1B34	0
+1B35	1B35	1
+1B36	1B3A	0
+1B3B	1B3B	1
+1B3C	1B3C	0
+1B3D	1B41	1
+1B42	1B42	0
+1B43	1B6A	1
+1B6B	1B73	0
+1B74	1B7F	1
+1B80	1B81	0
+1B82	1BA1	1
+1BA2	1BA5	0
+1BA6	1BA7	1
+1BA8	1BA9	0
+1BAA	1BAA	1
+1BAB	1BAD	0
+1BAE	1BE5	1
+1BE6	1BE6	0
+1BE7	1BE7	1
+1BE8	1BE9	0
+1BEA	1BEC	1
+1BED	1BED	0
+1BEE	1BEE	1
+1BEF	1BF1	0
+1BF2	1C2B	1
+1C2C	1C33	0
+1C34	1C35	1
+1C36	1C37	0
+1C38	1CCF	1
+1CD0	1CD2	0
+1CD3	1CD3	1
+1CD4	1CE0	0
+1CE1	1CE1	1
+1CE2	1CE8	0
+1CE9	1CEC	1
+1CED	1CED	0
+1CEE	1CF3	1
+1CF4	1CF4	0
+1CF5	1CF7	1
+1CF8	1CF9	0
+1CFA	1DBF	1
+1DC0	1DFF	0
+1E00	200A	1
+200B	200F	0
+2010	2027	1
+2028	202E	0
+202F	205F	1
+2060	206F	0
+2070	20CF	1
+20D0	20F0	0
+20F1	2319	1
+231A	231B	2
+231C	2328	1
+2329	232A	2
+232B	23E8	1
+23E9	23EC	2
+23ED	23EF	1
+23F0	23F0	2
+23F1	23F2	1
+23F3	23F3	2
+23F4	25FC	1
+25FD	25FE	2
+25FF	2613	1
+2614	2615	2
+2616	262F	1
+2630	2637	2
+2638	2647	1
+2648	2653	2
+2654	267E	1
+267F	267F	2
+2680	2689	1
+268A	268F	2
+2690	2692	1
+2693	2693	2
+2694	26A0	1
+26A1	26A1	2
+26A2	26A9	1
+26AA	26AB	2
+26AC	26BC	1
+26BD	26BE	2
+26BF	26C3	1
+26C4	26C5	2
+26C6	26CD	1
+26CE	26CE	2
+26CF	26D3	1
+26D4	26D4	2
+26D5	26E9	1
+26EA	26EA	2
+26EB	26F1	1
+26F2	26F3	2
+26F4	26F4	1
+26F5	26F5	2
+26F6	26F9	1
+26FA	26FA	2
+26FB	26FC	1
+26FD	26FD	2
+26FE	2704	1
+2705	2705	2
+2706	2709	1
+270A	270B	2
+270C	2727	1
+2728	2728	2
+2729	274B	1
+274C	274C	2
+274D	274D	1
+274E	274E	2
+274F	2752	1
+2753	2755	2
+2756	2756	1
+2757	2757	2
+2758	2794	1
+2795	2797	2
+2798	27AF	1
+27B0	27B0	2
+27B1	27BE	1
+27BF	27BF	2
+27C0	2B1A	1
+2B1B	2B1C	2
+2B1D	2B4F	1
+2B50	2B50	2
+2B51	2B54	1
+2B55	2B55	2
+2B56	2CEE	1
+2CEF	2CF1	0
+2CF2	2D7E	1
+2D7F	2D7F	0
+2D80	2DDF	1
+2DE0	2DFF	0
+2E00	2E7F	1
+2E80	2E99	2
+2E9A	2E9A	1
+2E9B	2EF3	2
+2EF4	2EFF	1
+2F00	2FD5	2
+2FD6	2FEF	1
+2FF0	3029	2
+302A	302D	0
+302E	303E	2
+303F	3040	1
+3041	3096	2
+3097	3098	1
+3099	309A	0
+309B	30FF	2
+3100	3104	1
+3105	312F	2
+3130	3130	1
+3131	318E	2
+318F	318F	1
+3190	31E5	2
+31E6	31EE	1
+31EF	321E	2
+321F	321F	1
+3220	3247	2
+3248	324F	1
+3250	A48C	2
+A48D	A48F	1
+A490	A4C6	2
+A4C7	A66E	1
+A66F	A672	0
+A673	A673	1
+A674	A67D	0
+A67E	A69D	1
+A69E	A69F	0
+A6A0	A6EF	1
+A6F0	A6F1	0
+A6F2	A801	1
+A802	A802	0
+A803	A805	1
+A806	A806	0
+A807	A80A	1
+A80B	A80B	0
+A80C	A824	1
+A825	A826	0
+A827	A82B	1
+A82C	A82C	0
+A82D	A8C3	1
+A8C4	A8C5	0
+A8C6	A8DF	1
+A8E0	A8F1	0
+A8F2	A8FE	1
+A8FF	A8FF	0
+A900	A925	1
+A926	A92D	0
+A92E	A946	1
+A947	A951	0
+A952	A95F	1
+A960	A97C	2
+A97D	A97F	1
+A980	A982	0
+A983	A9B2	1
+A9B3	A9B3	0
+A9B4	A9B5	1
+A9B6	A9B9	0
+A9BA	A9BB	1
+A9BC	A9BD	0
+A9BE	A9E4	1
+A9E5	A9E5	0
+A9E6	AA28	1
+AA29	AA2E	0
+AA2F	AA30	1
+AA31	AA32	0
+AA33	AA34	1
+AA35	AA36	0
+AA37	AA42	1
+AA43	AA43	0
+AA44	AA4B	1
+AA4C	AA4C	0
+AA4D	AA7B	1
+AA7C	AA7C	0
+AA7D	AAAF	1
+AAB0	AAB0	0
+AAB1	AAB1	1
+AAB2	AAB4	0
+AAB5	AAB6	1
+AAB7	AAB8	0
+AAB9	AABD	1
+AABE	AABF	0
+AAC0	AAC0	1
+AAC1	AAC1	0
+AAC2	AAEB	1
+AAEC	AAED	0
+AAEE	AAF5	1
+AAF6	AAF6	0
+AAF7	ABE4	1
+ABE5	ABE5	0
+ABE6	ABE7	1
+ABE8	ABE8	0
+ABE9	ABEC	1
+ABED	ABED	0
+ABEE	ABFF	1
+AC00	D7A3	2
+D7A4	D7AF	1
+D7B0	D7C6	0
+D7C7	D7CA	1
+D7CB	D7FB	0
+D7FC	D7FF	1
+D800	DFFF	0
+E000	F8FF	1
+F900	FAFF	2
+FB00	FB1D	1
+FB1E	FB1E	0
+FB1F	FDFF	1
+FE00	FE0F	0
+FE10	FE19	2
+FE1A	FE1F	1
+FE20	FE2F	0
+FE30	FE52	2
+FE53	FE53	1
+FE54	FE66	2
+FE67	FE67	1
+FE68	FE6B	2
+FE6C	FEFE	1
+FEFF	FEFF	0
+FF00	FF00	1
+FF01	FF60	2
+FF61	FFDF	1
+FFE0	FFE6	2
+FFE7	FFEF	1
+FFF0	FFFB	0
+FFFC	101FC	1
+101FD	101FD	0
+101FE	102DF	1
+102E0	102E0	0
+102E1	10375	1
+10376	1037A	0
+1037B	10A00	1
+10A01	10A03	0
+10A04	10A04	1
+10A05	10A06	0
+10A07	10A0B	1
+10A0C	10A0F	0
+10A10	10A37	1
+10A38	10A3A	0
+10A3B	10A3E	1
+10A3F	10A3F	0
+10A40	10AE4	1
+10AE5	10AE6	0
+10AE7	10D23	1
+10D24	10D27	0
+10D28	10D68	1
+10D69	10D6D	0
+10D6E	10EAA	1
+10EAB	10EAC	0
+10EAD	10ECA	1
+10ECB	10ECF	0
+10ED0	10EEF	1
+10EF0	10EFF	0
+10F00	10F45	1
+10F46	10F50	0
+10F51	10F81	1
+10F82	10F85	0
+10F86	11000	1
+11001	11001	0
+11002	11037	1
+11038	11046	0
+11047	1106F	1
+11070	11070	0
+11071	11072	1
+11073	11074	0
+11075	1107E	1
+1107F	11081	0
+11082	110B2	1
+110B3	110B6	0
+110B7	110B8	1
+110B9	110BA	0
+110BB	110C1	1
+110C2	110C2	0
+110C3	110FF	1
+11100	11102	0
+11103	11126	1
+11127	1112B	0
+1112C	1112C	1
+1112D	11134	0
+11135	11172	1
+11173	11173	0
+11174	1117F	1
+11180	11181	0
+11182	111B5	1
+111B6	111BE	0
+111BF	111C8	1
+111C9	111CC	0
+111CD	111CE	1
+111CF	111CF	0
+111D0	1122E	1
+1122F	11231	0
+11232	11233	1
+11234	11234	0
+11235	11235	1
+11236	11237	0
+11238	1123D	1
+1123E	1123E	0
+1123F	11240	1
+11241	11241	0
+11242	112DE	1
+112DF	112DF	0
+112E0	112E2	1
+112E3	112EA	0
+112EB	112FF	1
+11300	11301	0
+11302	1133A	1
+1133B	1133C	0
+1133D	1133F	1
+11340	11340	0
+11341	11365	1
+11366	1136C	0
+1136D	1136F	1
+11370	11374	0
+11375	113BA	1
+113BB	113C0	0
+113C1	113CD	1
+113CE	113CE	0
+113CF	113CF	1
+113D0	113D0	0
+113D1	113D1	1
+113D2	113D2	0
+113D3	113E0	1
+113E1	113E2	0
+113E3	11437	1
+11438	1143F	0
+11440	11441	1
+11442	11444	0
+11445	11445	1
+11446	11446	0
+11447	1145D	1
+1145E	1145E	0
+1145F	114B2	1
+114B3	114B8	0
+114B9	114B9	1
+114BA	114BA	0
+114BB	114BE	1
+114BF	114C0	0
+114C1	114C1	1
+114C2	114C3	0
+114C4	115B1	1
+115B2	115B5	0
+115B6	115BB	1
+115BC	115BD	0
+115BE	115BE	1
+115BF	115C0	0
+115C1	115DB	1
+115DC	115DD	0
+115DE	11632	1
+11633	1163A	0
+1163B	1163C	1
+1163D	1163D	0
+1163E	1163E	1
+1163F	11640	0
+11641	116AA	1
+116AB	116AB	0
+116AC	116AC	1
+116AD	116AD	0
+116AE	116AF	1
+116B0	116B5	0
+116B6	116B6	1
+116B7	116B7	0
+116B8	1171C	1
+1171D	1171D	0
+1171E	1171E	1
+1171F	1171F	0
+11720	11721	1
+11722	11725	0
+11726	11726	1
+11727	1172B	0
+1172C	1182E	1
+1182F	11837	0
+11838	11838	1
+11839	1183A	0
+1183B	1193A	1
+1193B	1193C	0
+1193D	1193D	1
+1193E	1193E	0
+1193F	11942	1
+11943	11943	0
+11944	119D3	1
+119D4	119D7	0
+119D8	119D9	1
+119DA	119DB	0
+119DC	119DF	1
+119E0	119E0	0
+119E1	11A00	1
+11A01	11A0A	0
+11A0B	11A32	1
+11A33	11A38	0
+11A39	11A3A	1
+11A3B	11A3E	0
+11A3F	11A46	1
+11A47	11A47	0
+11A48	11A50	1
+11A51	11A56	0
+11A57	11A58	1
+11A59	11A5B	0
+11A5C	11A89	1
+11A8A	11A96	0
+11A97	11A97	1
+11A98	11A99	0
+11A9A	11B5F	1
+11B60	11B60	0
+11B61	11B61	1
+11B62	11B64	0
+11B65	11B65	1
+11B66	11B66	0
+11B67	11C2F	1
+11C30	11C36	0
+11C37	11C37	1
+11C38	11C3D	0
+11C3E	11C3E	1
+11C3F	11C3F	0
+11C40	11C91	1
+11C92	11CA7	0
+11CA8	11CA9	1
+11CAA	11CB0	0
+11CB1	11CB1	1
+11CB2	11CB3	0
+11CB4	11CB4	1
+11CB5	11CB6	0
+11CB7	11D30	1
+11D31	11D36	0
+11D37	11D39	1
+11D3A	11D3A	0
+11D3B	11D3B	1
+11D3C	11D3D	0
+11D3E	11D3E	1
+11D3F	11D45	0
+11D46	11D46	1
+11D47	11D47	0
+11D48	11D8F	1
+11D90	11D91	0
+11D92	11D94	1
+11D95	11D95	0
+11D96	11D96	1
+11D97	11D97	0
+11D98	11DEF	1
+11DF0	11DF0	0
+11DF1	11EF2	1
+11EF3	11EF4	0
+11EF5	11EFF	1
+11F00	11F01	0
+11F02	11F35	1
+11F36	11F3A	0
+11F3B	11F3F	1
+11F40	11F40	0
+11F41	11F41	1
+11F42	11F42	0
+11F43	11F59	1
+11F5A	11F5A	0
+11F5B	1342F	1
+13430	13440	0
+13441	13446	1
+13447	13455	0
+13456	1611D	1
+1611E	16129	0
+1612A	1612C	1
+1612D	1612F	0
+16130	16AEF	1
+16AF0	16AF4	0
+16AF5	16B2F	1
+16B30	16B36	0
+16B37	16F4E	1
+16F4F	16F4F	0
+16F50	16F8E	1
+16F8F	16F92	0
+16F93	16FDF	1
+16FE0	16FE3	2
+16FE4	16FE4	0
+16FE5	16FEF	1
+16FF0	16FF6	2
+16FF7	16FFF	1
+17000	18CDA	2
+18CDB	18CFE	1
+18CFF	18D20	2
+18D21	18D7F	1
+18D80	18DF2	2
+18DF3	18DFF	1
+18E00	19191	2
+19192	1919F	1
+191A0	191D2	2
+191D3	1AFEF	1
+1AFF0	1AFF3	2
+1AFF4	1AFF4	1
+1AFF5	1AFFB	2
+1AFFC	1AFFC	1
+1AFFD	1AFFE	2
+1AFFF	1AFFF	1
+1B000	1B128	2
+1B129	1B131	1
+1B132	1B132	2
+1B133	1B14F	1
+1B150	1B152	2
+1B153	1B154	1
+1B155	1B155	2
+1B156	1B163	1
+1B164	1B168	2
+1B169	1B16F	1
+1B170	1B2FB	2
+1B2FC	1BC9C	1
+1BC9D	1BC9E	0
+1BC9F	1BC9F	1
+1BCA0	1BCA3	0
+1BCA4	1CEFF	1
+1CF00	1CF2D	0
+1CF2E	1CF2F	1
+1CF30	1CF46	0
+1CF47	1D126	1
+1D127	1D128	0
+1D129	1D166	1
+1D167	1D169	0
+1D16A	1D172	1
+1D173	1D182	0
+1D183	1D184	1
+1D185	1D18B	0
+1D18C	1D1A9	1
+1D1AA	1D1AD	0
+1D1AE	1D241	1
+1D242	1D244	0
+1D245	1D25A	1
+1D25B	1D25C	0
+1D25D	1D2FF	1
+1D300	1D356	2
+1D357	1D35F	1
+1D360	1D376	2
+1D377	1D9FF	1
+1DA00	1DA36	0
+1DA37	1DA3A	1
+1DA3B	1DA6C	0
+1DA6D	1DA74	1
+1DA75	1DA75	0
+1DA76	1DA83	1
+1DA84	1DA84	0
+1DA85	1DA9A	1
+1DA9B	1DA9F	0
+1DAA0	1DAA0	1
+1DAA1	1DAAF	0
+1DAB0	1DFFF	1
+1E000	1E006	0
+1E007	1E007	1
+1E008	1E018	0
+1E019	1E01A	1
+1E01B	1E021	0
+1E022	1E022	1
+1E023	1E024	0
+1E025	1E025	1
+1E026	1E02A	0
+1E02B	1E08E	1
+1E08F	1E08F	0
+1E090	1E12F	1
+1E130	1E136	0
+1E137	1E2AD	1
+1E2AE	1E2AE	0
+1E2AF	1E2EB	1
+1E2EC	1E2EF	0
+1E2F0	1E4EB	1
+1E4EC	1E4EF	0
+1E4F0	1E5ED	1
+1E5EE	1E5EF	0
+1E5F0	1E6E2	1
+1E6E3	1E6E3	0
+1E6E4	1E6E5	1
+1E6E6	1E6E6	0
+1E6E7	1E6ED	1
+1E6EE	1E6EF	0
+1E6F0	1E6F4	1
+1E6F5	1E6F5	0
+1E6F6	1E8CF	1
+1E8D0	1E8D6	0
+1E8D7	1E943	1
+1E944	1E94A	0
+1E94B	1F003	1
+1F004	1F004	2
+1F005	1F0CE	1
+1F0CF	1F0CF	2
+1F0D0	1F18D	1
+1F18E	1F18E	2
+1F18F	1F190	1
+1F191	1F19A	2
+1F19B	1F1AD	1
+1F1AE	1F1AE	2
+1F1AF	1F1E5	1
+1F1E6	1F202	2
+1F203	1F20F	1
+1F210	1F23B	2
+1F23C	1F23F	1
+1F240	1F248	2
+1F249	1F24F	1
+1F250	1F251	2
+1F252	1F25F	1
+1F260	1F265	2
+1F266	1F2FF	1
+1F300	1F320	2
+1F321	1F32C	1
+1F32D	1F335	2
+1F336	1F336	1
+1F337	1F37C	2
+1F37D	1F37D	1
+1F37E	1F393	2
+1F394	1F39F	1
+1F3A0	1F3CA	2
+1F3CB	1F3CE	1
+1F3CF	1F3D3	2
+1F3D4	1F3DF	1
+1F3E0	1F3F0	2
+1F3F1	1F3F3	1
+1F3F4	1F3F4	2
+1F3F5	1F3F7	1
+1F3F8	1F43E	2
+1F43F	1F43F	1
+1F440	1F440	2
+1F441	1F441	1
+1F442	1F4FC	2
+1F4FD	1F4FE	1
+1F4FF	1F53D	2
+1F53E	1F54A	1
+1F54B	1F54E	2
+1F54F	1F54F	1
+1F550	1F567	2
+1F568	1F579	1
+1F57A	1F57A	2
+1F57B	1F594	1
+1F595	1F596	2
+1F597	1F5A3	1
+1F5A4	1F5A4	2
+1F5A5	1F5FA	1
+1F5FB	1F64F	2
+1F650	1F67F	1
+1F680	1F6C5	2
+1F6C6	1F6CB	1
+1F6CC	1F6CC	2
+1F6CD	1F6CF	1
+1F6D0	1F6D2	2
+1F6D3	1F6D4	1
+1F6D5	1F6D9	2
+1F6DA	1F6DB	1
+1F6DC	1F6DF	2
+1F6E0	1F6EA	1
+1F6EB	1F6EC	2
+1F6ED	1F6F3	1
+1F6F4	1F6FC	2
+1F6FD	1F7D9	1
+1F7DA	1F7DA	2
+1F7DB	1F7DF	1
+1F7E0	1F7EB	2
+1F7EC	1F7EF	1
+1F7F0	1F7F0	2
+1F7F1	1F90B	1
+1F90C	1F93A	2
+1F93B	1F93B	1
+1F93C	1F945	2
+1F946	1F946	1
+1F947	1F9FF	2
+1FA00	1FA6F	1
+1FA70	1FA7C	2
+1FA7D	1FA7F	1
+1FA80	1FAC6	2
+1FAC7	1FAC7	1
+1FAC8	1FAC8	2
+1FAC9	1FACB	1
+1FACC	1FADD	2
+1FADE	1FADE	1
+1FADF	1FAEB	2
+1FAEC	1FAEE	1
+1FAEF	1FAFA	2
+1FAFB	1FFFF	1
+20000	2FFFD	2
+2FFFE	2FFFF	1
+30000	3FFFD	2
+3FFFE	DFFFF	1
+E0000	E0FFF	0
+E1000	10FFFF	1
+"""
+
+// Triple-quoted strings unescape backslashes, so the golden tab is written as \\t.
+const WIDTH_GOLDEN: str = """
+{"start":0,"stop":31,"width":0}
+{"start":32,"stop":126,"width":1}
+{"start":127,"stop":159,"width":0}
+{"start":160,"stop":767,"width":1}
+{"start":768,"stop":879,"width":0}
+{"start":880,"stop":1154,"width":1}
+{"start":1155,"stop":1161,"width":0}
+{"start":1162,"stop":1424,"width":1}
+{"start":1425,"stop":1469,"width":0}
+{"start":1470,"stop":1470,"width":1}
+{"start":1471,"stop":1471,"width":0}
+{"start":1472,"stop":1472,"width":1}
+{"start":1473,"stop":1474,"width":0}
+{"start":1475,"stop":1475,"width":1}
+{"start":1476,"stop":1477,"width":0}
+{"start":1478,"stop":1478,"width":1}
+{"start":1479,"stop":1481,"width":0}
+{"start":1482,"stop":1551,"width":1}
+{"start":1552,"stop":1562,"width":0}
+{"start":1563,"stop":1563,"width":1}
+{"start":1564,"stop":1564,"width":0}
+{"start":1565,"stop":1610,"width":1}
+{"start":1611,"stop":1631,"width":0}
+{"start":1632,"stop":1647,"width":1}
+{"start":1648,"stop":1648,"width":0}
+{"start":1649,"stop":1749,"width":1}
+{"start":1750,"stop":1756,"width":0}
+{"start":1757,"stop":1758,"width":1}
+{"start":1759,"stop":1764,"width":0}
+{"start":1765,"stop":1766,"width":1}
+{"start":1767,"stop":1768,"width":0}
+{"start":1769,"stop":1769,"width":1}
+{"start":1770,"stop":1773,"width":0}
+{"start":1774,"stop":1808,"width":1}
+{"start":1809,"stop":1809,"width":0}
+{"start":1810,"stop":1839,"width":1}
+{"start":1840,"stop":1866,"width":0}
+{"start":1867,"stop":1957,"width":1}
+{"start":1958,"stop":1968,"width":0}
+{"start":1969,"stop":2026,"width":1}
+{"start":2027,"stop":2035,"width":0}
+{"start":2036,"stop":2044,"width":1}
+{"start":2045,"stop":2045,"width":0}
+{"start":2046,"stop":2069,"width":1}
+{"start":2070,"stop":2073,"width":0}
+{"start":2074,"stop":2074,"width":1}
+{"start":2075,"stop":2083,"width":0}
+{"start":2084,"stop":2084,"width":1}
+{"start":2085,"stop":2087,"width":0}
+{"start":2088,"stop":2088,"width":1}
+{"start":2089,"stop":2093,"width":0}
+{"start":2094,"stop":2136,"width":1}
+{"start":2137,"stop":2139,"width":0}
+{"start":2140,"stop":2198,"width":1}
+{"start":2199,"stop":2207,"width":0}
+{"start":2208,"stop":2249,"width":1}
+{"start":2250,"stop":2273,"width":0}
+{"start":2274,"stop":2274,"width":1}
+{"start":2275,"stop":2306,"width":0}
+{"start":2307,"stop":2361,"width":1}
+{"start":2362,"stop":2362,"width":0}
+{"start":2363,"stop":2363,"width":1}
+{"start":2364,"stop":2364,"width":0}
+{"start":2365,"stop":2368,"width":1}
+{"start":2369,"stop":2376,"width":0}
+{"start":2377,"stop":2380,"width":1}
+{"start":2381,"stop":2381,"width":0}
+{"start":2382,"stop":2384,"width":1}
+{"start":2385,"stop":2391,"width":0}
+{"start":2392,"stop":2401,"width":1}
+{"start":2402,"stop":2403,"width":0}
+{"start":2404,"stop":2432,"width":1}
+{"start":2433,"stop":2433,"width":0}
+{"start":2434,"stop":2491,"width":1}
+{"start":2492,"stop":2492,"width":0}
+{"start":2493,"stop":2496,"width":1}
+{"start":2497,"stop":2500,"width":0}
+{"start":2501,"stop":2508,"width":1}
+{"start":2509,"stop":2509,"width":0}
+{"start":2510,"stop":2529,"width":1}
+{"start":2530,"stop":2531,"width":0}
+{"start":2532,"stop":2557,"width":1}
+{"start":2558,"stop":2558,"width":0}
+{"start":2559,"stop":2560,"width":1}
+{"start":2561,"stop":2562,"width":0}
+{"start":2563,"stop":2619,"width":1}
+{"start":2620,"stop":2620,"width":0}
+{"start":2621,"stop":2624,"width":1}
+{"start":2625,"stop":2626,"width":0}
+{"start":2627,"stop":2630,"width":1}
+{"start":2631,"stop":2632,"width":0}
+{"start":2633,"stop":2634,"width":1}
+{"start":2635,"stop":2637,"width":0}
+{"start":2638,"stop":2640,"width":1}
+{"start":2641,"stop":2641,"width":0}
+{"start":2642,"stop":2671,"width":1}
+{"start":2672,"stop":2673,"width":0}
+{"start":2674,"stop":2676,"width":1}
+{"start":2677,"stop":2677,"width":0}
+{"start":2678,"stop":2688,"width":1}
+{"start":2689,"stop":2690,"width":0}
+{"start":2691,"stop":2747,"width":1}
+{"start":2748,"stop":2748,"width":0}
+{"start":2749,"stop":2752,"width":1}
+{"start":2753,"stop":2757,"width":0}
+{"start":2758,"stop":2758,"width":1}
+{"start":2759,"stop":2760,"width":0}
+{"start":2761,"stop":2764,"width":1}
+{"start":2765,"stop":2765,"width":0}
+{"start":2766,"stop":2785,"width":1}
+{"start":2786,"stop":2787,"width":0}
+{"start":2788,"stop":2809,"width":1}
+{"start":2810,"stop":2815,"width":0}
+{"start":2816,"stop":2816,"width":1}
+{"start":2817,"stop":2817,"width":0}
+{"start":2818,"stop":2875,"width":1}
+{"start":2876,"stop":2876,"width":0}
+{"start":2877,"stop":2878,"width":1}
+{"start":2879,"stop":2879,"width":0}
+{"start":2880,"stop":2880,"width":1}
+{"start":2881,"stop":2884,"width":0}
+{"start":2885,"stop":2892,"width":1}
+{"start":2893,"stop":2893,"width":0}
+{"start":2894,"stop":2898,"width":1}
+{"start":2899,"stop":2902,"width":0}
+{"start":2903,"stop":2913,"width":1}
+{"start":2914,"stop":2915,"width":0}
+{"start":2916,"stop":2945,"width":1}
+{"start":2946,"stop":2946,"width":0}
+{"start":2947,"stop":3007,"width":1}
+{"start":3008,"stop":3008,"width":0}
+{"start":3009,"stop":3020,"width":1}
+{"start":3021,"stop":3021,"width":0}
+{"start":3022,"stop":3071,"width":1}
+{"start":3072,"stop":3072,"width":0}
+{"start":3073,"stop":3075,"width":1}
+{"start":3076,"stop":3076,"width":0}
+{"start":3077,"stop":3131,"width":1}
+{"start":3132,"stop":3132,"width":0}
+{"start":3133,"stop":3133,"width":1}
+{"start":3134,"stop":3136,"width":0}
+{"start":3137,"stop":3141,"width":1}
+{"start":3142,"stop":3144,"width":0}
+{"start":3145,"stop":3145,"width":1}
+{"start":3146,"stop":3149,"width":0}
+{"start":3150,"stop":3156,"width":1}
+{"start":3157,"stop":3158,"width":0}
+{"start":3159,"stop":3169,"width":1}
+{"start":3170,"stop":3171,"width":0}
+{"start":3172,"stop":3200,"width":1}
+{"start":3201,"stop":3201,"width":0}
+{"start":3202,"stop":3259,"width":1}
+{"start":3260,"stop":3260,"width":0}
+{"start":3261,"stop":3262,"width":1}
+{"start":3263,"stop":3263,"width":0}
+{"start":3264,"stop":3269,"width":1}
+{"start":3270,"stop":3270,"width":0}
+{"start":3271,"stop":3275,"width":1}
+{"start":3276,"stop":3277,"width":0}
+{"start":3278,"stop":3297,"width":1}
+{"start":3298,"stop":3299,"width":0}
+{"start":3300,"stop":3327,"width":1}
+{"start":3328,"stop":3329,"width":0}
+{"start":3330,"stop":3386,"width":1}
+{"start":3387,"stop":3388,"width":0}
+{"start":3389,"stop":3392,"width":1}
+{"start":3393,"stop":3396,"width":0}
+{"start":3397,"stop":3404,"width":1}
+{"start":3405,"stop":3405,"width":0}
+{"start":3406,"stop":3425,"width":1}
+{"start":3426,"stop":3427,"width":0}
+{"start":3428,"stop":3456,"width":1}
+{"start":3457,"stop":3457,"width":0}
+{"start":3458,"stop":3529,"width":1}
+{"start":3530,"stop":3530,"width":0}
+{"start":3531,"stop":3537,"width":1}
+{"start":3538,"stop":3540,"width":0}
+{"start":3541,"stop":3541,"width":1}
+{"start":3542,"stop":3542,"width":0}
+{"start":3543,"stop":3632,"width":1}
+{"start":3633,"stop":3633,"width":0}
+{"start":3634,"stop":3635,"width":1}
+{"start":3636,"stop":3642,"width":0}
+{"start":3643,"stop":3654,"width":1}
+{"start":3655,"stop":3662,"width":0}
+{"start":3663,"stop":3760,"width":1}
+{"start":3761,"stop":3761,"width":0}
+{"start":3762,"stop":3763,"width":1}
+{"start":3764,"stop":3772,"width":0}
+{"start":3773,"stop":3783,"width":1}
+{"start":3784,"stop":3790,"width":0}
+{"start":3791,"stop":3863,"width":1}
+{"start":3864,"stop":3865,"width":0}
+{"start":3866,"stop":3892,"width":1}
+{"start":3893,"stop":3893,"width":0}
+{"start":3894,"stop":3894,"width":1}
+{"start":3895,"stop":3895,"width":0}
+{"start":3896,"stop":3896,"width":1}
+{"start":3897,"stop":3897,"width":0}
+{"start":3898,"stop":3952,"width":1}
+{"start":3953,"stop":3966,"width":0}
+{"start":3967,"stop":3967,"width":1}
+{"start":3968,"stop":3972,"width":0}
+{"start":3973,"stop":3973,"width":1}
+{"start":3974,"stop":3975,"width":0}
+{"start":3976,"stop":3980,"width":1}
+{"start":3981,"stop":3991,"width":0}
+{"start":3992,"stop":3992,"width":1}
+{"start":3993,"stop":4028,"width":0}
+{"start":4029,"stop":4037,"width":1}
+{"start":4038,"stop":4038,"width":0}
+{"start":4039,"stop":4140,"width":1}
+{"start":4141,"stop":4144,"width":0}
+{"start":4145,"stop":4145,"width":1}
+{"start":4146,"stop":4151,"width":0}
+{"start":4152,"stop":4152,"width":1}
+{"start":4153,"stop":4154,"width":0}
+{"start":4155,"stop":4156,"width":1}
+{"start":4157,"stop":4158,"width":0}
+{"start":4159,"stop":4183,"width":1}
+{"start":4184,"stop":4185,"width":0}
+{"start":4186,"stop":4189,"width":1}
+{"start":4190,"stop":4192,"width":0}
+{"start":4193,"stop":4208,"width":1}
+{"start":4209,"stop":4212,"width":0}
+{"start":4213,"stop":4225,"width":1}
+{"start":4226,"stop":4226,"width":0}
+{"start":4227,"stop":4228,"width":1}
+{"start":4229,"stop":4230,"width":0}
+{"start":4231,"stop":4236,"width":1}
+{"start":4237,"stop":4237,"width":0}
+{"start":4238,"stop":4252,"width":1}
+{"start":4253,"stop":4253,"width":0}
+{"start":4254,"stop":4351,"width":1}
+{"start":4352,"stop":4447,"width":2}
+{"start":4448,"stop":4607,"width":0}
+{"start":4608,"stop":4956,"width":1}
+{"start":4957,"stop":4959,"width":0}
+{"start":4960,"stop":5905,"width":1}
+{"start":5906,"stop":5908,"width":0}
+{"start":5909,"stop":5937,"width":1}
+{"start":5938,"stop":5939,"width":0}
+{"start":5940,"stop":5969,"width":1}
+{"start":5970,"stop":5971,"width":0}
+{"start":5972,"stop":6001,"width":1}
+{"start":6002,"stop":6003,"width":0}
+{"start":6004,"stop":6067,"width":1}
+{"start":6068,"stop":6069,"width":0}
+{"start":6070,"stop":6070,"width":1}
+{"start":6071,"stop":6077,"width":0}
+{"start":6078,"stop":6085,"width":1}
+{"start":6086,"stop":6086,"width":0}
+{"start":6087,"stop":6088,"width":1}
+{"start":6089,"stop":6099,"width":0}
+{"start":6100,"stop":6108,"width":1}
+{"start":6109,"stop":6109,"width":0}
+{"start":6110,"stop":6154,"width":1}
+{"start":6155,"stop":6159,"width":0}
+{"start":6160,"stop":6276,"width":1}
+{"start":6277,"stop":6278,"width":0}
+{"start":6279,"stop":6312,"width":1}
+{"start":6313,"stop":6313,"width":0}
+{"start":6314,"stop":6431,"width":1}
+{"start":6432,"stop":6434,"width":0}
+{"start":6435,"stop":6438,"width":1}
+{"start":6439,"stop":6440,"width":0}
+{"start":6441,"stop":6449,"width":1}
+{"start":6450,"stop":6450,"width":0}
+{"start":6451,"stop":6456,"width":1}
+{"start":6457,"stop":6459,"width":0}
+{"start":6460,"stop":6678,"width":1}
+{"start":6679,"stop":6680,"width":0}
+{"start":6681,"stop":6682,"width":1}
+{"start":6683,"stop":6683,"width":0}
+{"start":6684,"stop":6741,"width":1}
+{"start":6742,"stop":6742,"width":0}
+{"start":6743,"stop":6743,"width":1}
+{"start":6744,"stop":6750,"width":0}
+{"start":6751,"stop":6751,"width":1}
+{"start":6752,"stop":6752,"width":0}
+{"start":6753,"stop":6753,"width":1}
+{"start":6754,"stop":6754,"width":0}
+{"start":6755,"stop":6756,"width":1}
+{"start":6757,"stop":6764,"width":0}
+{"start":6765,"stop":6770,"width":1}
+{"start":6771,"stop":6780,"width":0}
+{"start":6781,"stop":6782,"width":1}
+{"start":6783,"stop":6783,"width":0}
+{"start":6784,"stop":6831,"width":1}
+{"start":6832,"stop":6896,"width":0}
+{"start":6897,"stop":6911,"width":1}
+{"start":6912,"stop":6915,"width":0}
+{"start":6916,"stop":6963,"width":1}
+{"start":6964,"stop":6964,"width":0}
+{"start":6965,"stop":6965,"width":1}
+{"start":6966,"stop":6970,"width":0}
+{"start":6971,"stop":6971,"width":1}
+{"start":6972,"stop":6972,"width":0}
+{"start":6973,"stop":6977,"width":1}
+{"start":6978,"stop":6978,"width":0}
+{"start":6979,"stop":7018,"width":1}
+{"start":7019,"stop":7027,"width":0}
+{"start":7028,"stop":7039,"width":1}
+{"start":7040,"stop":7041,"width":0}
+{"start":7042,"stop":7073,"width":1}
+{"start":7074,"stop":7077,"width":0}
+{"start":7078,"stop":7079,"width":1}
+{"start":7080,"stop":7081,"width":0}
+{"start":7082,"stop":7082,"width":1}
+{"start":7083,"stop":7085,"width":0}
+{"start":7086,"stop":7141,"width":1}
+{"start":7142,"stop":7142,"width":0}
+{"start":7143,"stop":7143,"width":1}
+{"start":7144,"stop":7145,"width":0}
+{"start":7146,"stop":7148,"width":1}
+{"start":7149,"stop":7149,"width":0}
+{"start":7150,"stop":7150,"width":1}
+{"start":7151,"stop":7153,"width":0}
+{"start":7154,"stop":7211,"width":1}
+{"start":7212,"stop":7219,"width":0}
+{"start":7220,"stop":7221,"width":1}
+{"start":7222,"stop":7223,"width":0}
+{"start":7224,"stop":7375,"width":1}
+{"start":7376,"stop":7378,"width":0}
+{"start":7379,"stop":7379,"width":1}
+{"start":7380,"stop":7392,"width":0}
+{"start":7393,"stop":7393,"width":1}
+{"start":7394,"stop":7400,"width":0}
+{"start":7401,"stop":7404,"width":1}
+{"start":7405,"stop":7405,"width":0}
+{"start":7406,"stop":7411,"width":1}
+{"start":7412,"stop":7412,"width":0}
+{"start":7413,"stop":7415,"width":1}
+{"start":7416,"stop":7417,"width":0}
+{"start":7418,"stop":7615,"width":1}
+{"start":7616,"stop":7679,"width":0}
+{"start":7680,"stop":8202,"width":1}
+{"start":8203,"stop":8207,"width":0}
+{"start":8208,"stop":8231,"width":1}
+{"start":8232,"stop":8238,"width":0}
+{"start":8239,"stop":8287,"width":1}
+{"start":8288,"stop":8303,"width":0}
+{"start":8304,"stop":8399,"width":1}
+{"start":8400,"stop":8432,"width":0}
+{"start":8433,"stop":8985,"width":1}
+{"start":8986,"stop":8987,"width":2}
+{"start":8988,"stop":9000,"width":1}
+{"start":9001,"stop":9002,"width":2}
+{"start":9003,"stop":9192,"width":1}
+{"start":9193,"stop":9196,"width":2}
+{"start":9197,"stop":9199,"width":1}
+{"start":9200,"stop":9200,"width":2}
+{"start":9201,"stop":9202,"width":1}
+{"start":9203,"stop":9203,"width":2}
+{"start":9204,"stop":9724,"width":1}
+{"start":9725,"stop":9726,"width":2}
+{"start":9727,"stop":9747,"width":1}
+{"start":9748,"stop":9749,"width":2}
+{"start":9750,"stop":9775,"width":1}
+{"start":9776,"stop":9783,"width":2}
+{"start":9784,"stop":9799,"width":1}
+{"start":9800,"stop":9811,"width":2}
+{"start":9812,"stop":9854,"width":1}
+{"start":9855,"stop":9855,"width":2}
+{"start":9856,"stop":9865,"width":1}
+{"start":9866,"stop":9871,"width":2}
+{"start":9872,"stop":9874,"width":1}
+{"start":9875,"stop":9875,"width":2}
+{"start":9876,"stop":9888,"width":1}
+{"start":9889,"stop":9889,"width":2}
+{"start":9890,"stop":9897,"width":1}
+{"start":9898,"stop":9899,"width":2}
+{"start":9900,"stop":9916,"width":1}
+{"start":9917,"stop":9918,"width":2}
+{"start":9919,"stop":9923,"width":1}
+{"start":9924,"stop":9925,"width":2}
+{"start":9926,"stop":9933,"width":1}
+{"start":9934,"stop":9934,"width":2}
+{"start":9935,"stop":9939,"width":1}
+{"start":9940,"stop":9940,"width":2}
+{"start":9941,"stop":9961,"width":1}
+{"start":9962,"stop":9962,"width":2}
+{"start":9963,"stop":9969,"width":1}
+{"start":9970,"stop":9971,"width":2}
+{"start":9972,"stop":9972,"width":1}
+{"start":9973,"stop":9973,"width":2}
+{"start":9974,"stop":9977,"width":1}
+{"start":9978,"stop":9978,"width":2}
+{"start":9979,"stop":9980,"width":1}
+{"start":9981,"stop":9981,"width":2}
+{"start":9982,"stop":9988,"width":1}
+{"start":9989,"stop":9989,"width":2}
+{"start":9990,"stop":9993,"width":1}
+{"start":9994,"stop":9995,"width":2}
+{"start":9996,"stop":10023,"width":1}
+{"start":10024,"stop":10024,"width":2}
+{"start":10025,"stop":10059,"width":1}
+{"start":10060,"stop":10060,"width":2}
+{"start":10061,"stop":10061,"width":1}
+{"start":10062,"stop":10062,"width":2}
+{"start":10063,"stop":10066,"width":1}
+{"start":10067,"stop":10069,"width":2}
+{"start":10070,"stop":10070,"width":1}
+{"start":10071,"stop":10071,"width":2}
+{"start":10072,"stop":10132,"width":1}
+{"start":10133,"stop":10135,"width":2}
+{"start":10136,"stop":10159,"width":1}
+{"start":10160,"stop":10160,"width":2}
+{"start":10161,"stop":10174,"width":1}
+{"start":10175,"stop":10175,"width":2}
+{"start":10176,"stop":11034,"width":1}
+{"start":11035,"stop":11036,"width":2}
+{"start":11037,"stop":11087,"width":1}
+{"start":11088,"stop":11088,"width":2}
+{"start":11089,"stop":11092,"width":1}
+{"start":11093,"stop":11093,"width":2}
+{"start":11094,"stop":11502,"width":1}
+{"start":11503,"stop":11505,"width":0}
+{"start":11506,"stop":11646,"width":1}
+{"start":11647,"stop":11647,"width":0}
+{"start":11648,"stop":11743,"width":1}
+{"start":11744,"stop":11775,"width":0}
+{"start":11776,"stop":11903,"width":1}
+{"start":11904,"stop":11929,"width":2}
+{"start":11930,"stop":11930,"width":1}
+{"start":11931,"stop":12019,"width":2}
+{"start":12020,"stop":12031,"width":1}
+{"start":12032,"stop":12245,"width":2}
+{"start":12246,"stop":12271,"width":1}
+{"start":12272,"stop":12329,"width":2}
+{"start":12330,"stop":12333,"width":0}
+{"start":12334,"stop":12350,"width":2}
+{"start":12351,"stop":12352,"width":1}
+{"start":12353,"stop":12438,"width":2}
+{"start":12439,"stop":12440,"width":1}
+{"start":12441,"stop":12442,"width":0}
+{"start":12443,"stop":12543,"width":2}
+{"start":12544,"stop":12548,"width":1}
+{"start":12549,"stop":12591,"width":2}
+{"start":12592,"stop":12592,"width":1}
+{"start":12593,"stop":12686,"width":2}
+{"start":12687,"stop":12687,"width":1}
+{"start":12688,"stop":12773,"width":2}
+{"start":12774,"stop":12782,"width":1}
+{"start":12783,"stop":12830,"width":2}
+{"start":12831,"stop":12831,"width":1}
+{"start":12832,"stop":12871,"width":2}
+{"start":12872,"stop":12879,"width":1}
+{"start":12880,"stop":42124,"width":2}
+{"start":42125,"stop":42127,"width":1}
+{"start":42128,"stop":42182,"width":2}
+{"start":42183,"stop":42606,"width":1}
+{"start":42607,"stop":42610,"width":0}
+{"start":42611,"stop":42611,"width":1}
+{"start":42612,"stop":42621,"width":0}
+{"start":42622,"stop":42653,"width":1}
+{"start":42654,"stop":42655,"width":0}
+{"start":42656,"stop":42735,"width":1}
+{"start":42736,"stop":42737,"width":0}
+{"start":42738,"stop":43009,"width":1}
+{"start":43010,"stop":43010,"width":0}
+{"start":43011,"stop":43013,"width":1}
+{"start":43014,"stop":43014,"width":0}
+{"start":43015,"stop":43018,"width":1}
+{"start":43019,"stop":43019,"width":0}
+{"start":43020,"stop":43044,"width":1}
+{"start":43045,"stop":43046,"width":0}
+{"start":43047,"stop":43051,"width":1}
+{"start":43052,"stop":43052,"width":0}
+{"start":43053,"stop":43203,"width":1}
+{"start":43204,"stop":43205,"width":0}
+{"start":43206,"stop":43231,"width":1}
+{"start":43232,"stop":43249,"width":0}
+{"start":43250,"stop":43262,"width":1}
+{"start":43263,"stop":43263,"width":0}
+{"start":43264,"stop":43301,"width":1}
+{"start":43302,"stop":43309,"width":0}
+{"start":43310,"stop":43334,"width":1}
+{"start":43335,"stop":43345,"width":0}
+{"start":43346,"stop":43359,"width":1}
+{"start":43360,"stop":43388,"width":2}
+{"start":43389,"stop":43391,"width":1}
+{"start":43392,"stop":43394,"width":0}
+{"start":43395,"stop":43442,"width":1}
+{"start":43443,"stop":43443,"width":0}
+{"start":43444,"stop":43445,"width":1}
+{"start":43446,"stop":43449,"width":0}
+{"start":43450,"stop":43451,"width":1}
+{"start":43452,"stop":43453,"width":0}
+{"start":43454,"stop":43492,"width":1}
+{"start":43493,"stop":43493,"width":0}
+{"start":43494,"stop":43560,"width":1}
+{"start":43561,"stop":43566,"width":0}
+{"start":43567,"stop":43568,"width":1}
+{"start":43569,"stop":43570,"width":0}
+{"start":43571,"stop":43572,"width":1}
+{"start":43573,"stop":43574,"width":0}
+{"start":43575,"stop":43586,"width":1}
+{"start":43587,"stop":43587,"width":0}
+{"start":43588,"stop":43595,"width":1}
+{"start":43596,"stop":43596,"width":0}
+{"start":43597,"stop":43643,"width":1}
+{"start":43644,"stop":43644,"width":0}
+{"start":43645,"stop":43695,"width":1}
+{"start":43696,"stop":43696,"width":0}
+{"start":43697,"stop":43697,"width":1}
+{"start":43698,"stop":43700,"width":0}
+{"start":43701,"stop":43702,"width":1}
+{"start":43703,"stop":43704,"width":0}
+{"start":43705,"stop":43709,"width":1}
+{"start":43710,"stop":43711,"width":0}
+{"start":43712,"stop":43712,"width":1}
+{"start":43713,"stop":43713,"width":0}
+{"start":43714,"stop":43755,"width":1}
+{"start":43756,"stop":43757,"width":0}
+{"start":43758,"stop":43765,"width":1}
+{"start":43766,"stop":43766,"width":0}
+{"start":43767,"stop":44004,"width":1}
+{"start":44005,"stop":44005,"width":0}
+{"start":44006,"stop":44007,"width":1}
+{"start":44008,"stop":44008,"width":0}
+{"start":44009,"stop":44012,"width":1}
+{"start":44013,"stop":44013,"width":0}
+{"start":44014,"stop":44031,"width":1}
+{"start":44032,"stop":55203,"width":2}
+{"start":55204,"stop":55215,"width":1}
+{"start":55216,"stop":55238,"width":0}
+{"start":55239,"stop":55242,"width":1}
+{"start":55243,"stop":55291,"width":0}
+{"start":55292,"stop":55295,"width":1}
+{"start":55296,"stop":57343,"width":0}
+{"start":57344,"stop":63743,"width":1}
+{"start":63744,"stop":64255,"width":2}
+{"start":64256,"stop":64285,"width":1}
+{"start":64286,"stop":64286,"width":0}
+{"start":64287,"stop":65023,"width":1}
+{"start":65024,"stop":65039,"width":0}
+{"start":65040,"stop":65049,"width":2}
+{"start":65050,"stop":65055,"width":1}
+{"start":65056,"stop":65071,"width":0}
+{"start":65072,"stop":65106,"width":2}
+{"start":65107,"stop":65107,"width":1}
+{"start":65108,"stop":65126,"width":2}
+{"start":65127,"stop":65127,"width":1}
+{"start":65128,"stop":65131,"width":2}
+{"start":65132,"stop":65278,"width":1}
+{"start":65279,"stop":65279,"width":0}
+{"start":65280,"stop":65280,"width":1}
+{"start":65281,"stop":65376,"width":2}
+{"start":65377,"stop":65503,"width":1}
+{"start":65504,"stop":65510,"width":2}
+{"start":65511,"stop":65519,"width":1}
+{"start":65520,"stop":65531,"width":0}
+{"start":65532,"stop":66044,"width":1}
+{"start":66045,"stop":66045,"width":0}
+{"start":66046,"stop":66271,"width":1}
+{"start":66272,"stop":66272,"width":0}
+{"start":66273,"stop":66421,"width":1}
+{"start":66422,"stop":66426,"width":0}
+{"start":66427,"stop":68096,"width":1}
+{"start":68097,"stop":68099,"width":0}
+{"start":68100,"stop":68100,"width":1}
+{"start":68101,"stop":68102,"width":0}
+{"start":68103,"stop":68107,"width":1}
+{"start":68108,"stop":68111,"width":0}
+{"start":68112,"stop":68151,"width":1}
+{"start":68152,"stop":68154,"width":0}
+{"start":68155,"stop":68158,"width":1}
+{"start":68159,"stop":68159,"width":0}
+{"start":68160,"stop":68324,"width":1}
+{"start":68325,"stop":68326,"width":0}
+{"start":68327,"stop":68899,"width":1}
+{"start":68900,"stop":68903,"width":0}
+{"start":68904,"stop":68968,"width":1}
+{"start":68969,"stop":68973,"width":0}
+{"start":68974,"stop":69290,"width":1}
+{"start":69291,"stop":69292,"width":0}
+{"start":69293,"stop":69322,"width":1}
+{"start":69323,"stop":69327,"width":0}
+{"start":69328,"stop":69359,"width":1}
+{"start":69360,"stop":69375,"width":0}
+{"start":69376,"stop":69445,"width":1}
+{"start":69446,"stop":69456,"width":0}
+{"start":69457,"stop":69505,"width":1}
+{"start":69506,"stop":69509,"width":0}
+{"start":69510,"stop":69632,"width":1}
+{"start":69633,"stop":69633,"width":0}
+{"start":69634,"stop":69687,"width":1}
+{"start":69688,"stop":69702,"width":0}
+{"start":69703,"stop":69743,"width":1}
+{"start":69744,"stop":69744,"width":0}
+{"start":69745,"stop":69746,"width":1}
+{"start":69747,"stop":69748,"width":0}
+{"start":69749,"stop":69758,"width":1}
+{"start":69759,"stop":69761,"width":0}
+{"start":69762,"stop":69810,"width":1}
+{"start":69811,"stop":69814,"width":0}
+{"start":69815,"stop":69816,"width":1}
+{"start":69817,"stop":69818,"width":0}
+{"start":69819,"stop":69825,"width":1}
+{"start":69826,"stop":69826,"width":0}
+{"start":69827,"stop":69887,"width":1}
+{"start":69888,"stop":69890,"width":0}
+{"start":69891,"stop":69926,"width":1}
+{"start":69927,"stop":69931,"width":0}
+{"start":69932,"stop":69932,"width":1}
+{"start":69933,"stop":69940,"width":0}
+{"start":69941,"stop":70002,"width":1}
+{"start":70003,"stop":70003,"width":0}
+{"start":70004,"stop":70015,"width":1}
+{"start":70016,"stop":70017,"width":0}
+{"start":70018,"stop":70069,"width":1}
+{"start":70070,"stop":70078,"width":0}
+{"start":70079,"stop":70088,"width":1}
+{"start":70089,"stop":70092,"width":0}
+{"start":70093,"stop":70094,"width":1}
+{"start":70095,"stop":70095,"width":0}
+{"start":70096,"stop":70190,"width":1}
+{"start":70191,"stop":70193,"width":0}
+{"start":70194,"stop":70195,"width":1}
+{"start":70196,"stop":70196,"width":0}
+{"start":70197,"stop":70197,"width":1}
+{"start":70198,"stop":70199,"width":0}
+{"start":70200,"stop":70205,"width":1}
+{"start":70206,"stop":70206,"width":0}
+{"start":70207,"stop":70208,"width":1}
+{"start":70209,"stop":70209,"width":0}
+{"start":70210,"stop":70366,"width":1}
+{"start":70367,"stop":70367,"width":0}
+{"start":70368,"stop":70370,"width":1}
+{"start":70371,"stop":70378,"width":0}
+{"start":70379,"stop":70399,"width":1}
+{"start":70400,"stop":70401,"width":0}
+{"start":70402,"stop":70458,"width":1}
+{"start":70459,"stop":70460,"width":0}
+{"start":70461,"stop":70463,"width":1}
+{"start":70464,"stop":70464,"width":0}
+{"start":70465,"stop":70501,"width":1}
+{"start":70502,"stop":70508,"width":0}
+{"start":70509,"stop":70511,"width":1}
+{"start":70512,"stop":70516,"width":0}
+{"start":70517,"stop":70586,"width":1}
+{"start":70587,"stop":70592,"width":0}
+{"start":70593,"stop":70605,"width":1}
+{"start":70606,"stop":70606,"width":0}
+{"start":70607,"stop":70607,"width":1}
+{"start":70608,"stop":70608,"width":0}
+{"start":70609,"stop":70609,"width":1}
+{"start":70610,"stop":70610,"width":0}
+{"start":70611,"stop":70624,"width":1}
+{"start":70625,"stop":70626,"width":0}
+{"start":70627,"stop":70711,"width":1}
+{"start":70712,"stop":70719,"width":0}
+{"start":70720,"stop":70721,"width":1}
+{"start":70722,"stop":70724,"width":0}
+{"start":70725,"stop":70725,"width":1}
+{"start":70726,"stop":70726,"width":0}
+{"start":70727,"stop":70749,"width":1}
+{"start":70750,"stop":70750,"width":0}
+{"start":70751,"stop":70834,"width":1}
+{"start":70835,"stop":70840,"width":0}
+{"start":70841,"stop":70841,"width":1}
+{"start":70842,"stop":70842,"width":0}
+{"start":70843,"stop":70846,"width":1}
+{"start":70847,"stop":70848,"width":0}
+{"start":70849,"stop":70849,"width":1}
+{"start":70850,"stop":70851,"width":0}
+{"start":70852,"stop":71089,"width":1}
+{"start":71090,"stop":71093,"width":0}
+{"start":71094,"stop":71099,"width":1}
+{"start":71100,"stop":71101,"width":0}
+{"start":71102,"stop":71102,"width":1}
+{"start":71103,"stop":71104,"width":0}
+{"start":71105,"stop":71131,"width":1}
+{"start":71132,"stop":71133,"width":0}
+{"start":71134,"stop":71218,"width":1}
+{"start":71219,"stop":71226,"width":0}
+{"start":71227,"stop":71228,"width":1}
+{"start":71229,"stop":71229,"width":0}
+{"start":71230,"stop":71230,"width":1}
+{"start":71231,"stop":71232,"width":0}
+{"start":71233,"stop":71338,"width":1}
+{"start":71339,"stop":71339,"width":0}
+{"start":71340,"stop":71340,"width":1}
+{"start":71341,"stop":71341,"width":0}
+{"start":71342,"stop":71343,"width":1}
+{"start":71344,"stop":71349,"width":0}
+{"start":71350,"stop":71350,"width":1}
+{"start":71351,"stop":71351,"width":0}
+{"start":71352,"stop":71452,"width":1}
+{"start":71453,"stop":71453,"width":0}
+{"start":71454,"stop":71454,"width":1}
+{"start":71455,"stop":71455,"width":0}
+{"start":71456,"stop":71457,"width":1}
+{"start":71458,"stop":71461,"width":0}
+{"start":71462,"stop":71462,"width":1}
+{"start":71463,"stop":71467,"width":0}
+{"start":71468,"stop":71726,"width":1}
+{"start":71727,"stop":71735,"width":0}
+{"start":71736,"stop":71736,"width":1}
+{"start":71737,"stop":71738,"width":0}
+{"start":71739,"stop":71994,"width":1}
+{"start":71995,"stop":71996,"width":0}
+{"start":71997,"stop":71997,"width":1}
+{"start":71998,"stop":71998,"width":0}
+{"start":71999,"stop":72002,"width":1}
+{"start":72003,"stop":72003,"width":0}
+{"start":72004,"stop":72147,"width":1}
+{"start":72148,"stop":72151,"width":0}
+{"start":72152,"stop":72153,"width":1}
+{"start":72154,"stop":72155,"width":0}
+{"start":72156,"stop":72159,"width":1}
+{"start":72160,"stop":72160,"width":0}
+{"start":72161,"stop":72192,"width":1}
+{"start":72193,"stop":72202,"width":0}
+{"start":72203,"stop":72242,"width":1}
+{"start":72243,"stop":72248,"width":0}
+{"start":72249,"stop":72250,"width":1}
+{"start":72251,"stop":72254,"width":0}
+{"start":72255,"stop":72262,"width":1}
+{"start":72263,"stop":72263,"width":0}
+{"start":72264,"stop":72272,"width":1}
+{"start":72273,"stop":72278,"width":0}
+{"start":72279,"stop":72280,"width":1}
+{"start":72281,"stop":72283,"width":0}
+{"start":72284,"stop":72329,"width":1}
+{"start":72330,"stop":72342,"width":0}
+{"start":72343,"stop":72343,"width":1}
+{"start":72344,"stop":72345,"width":0}
+{"start":72346,"stop":72543,"width":1}
+{"start":72544,"stop":72544,"width":0}
+{"start":72545,"stop":72545,"width":1}
+{"start":72546,"stop":72548,"width":0}
+{"start":72549,"stop":72549,"width":1}
+{"start":72550,"stop":72550,"width":0}
+{"start":72551,"stop":72751,"width":1}
+{"start":72752,"stop":72758,"width":0}
+{"start":72759,"stop":72759,"width":1}
+{"start":72760,"stop":72765,"width":0}
+{"start":72766,"stop":72766,"width":1}
+{"start":72767,"stop":72767,"width":0}
+{"start":72768,"stop":72849,"width":1}
+{"start":72850,"stop":72871,"width":0}
+{"start":72872,"stop":72873,"width":1}
+{"start":72874,"stop":72880,"width":0}
+{"start":72881,"stop":72881,"width":1}
+{"start":72882,"stop":72883,"width":0}
+{"start":72884,"stop":72884,"width":1}
+{"start":72885,"stop":72886,"width":0}
+{"start":72887,"stop":73008,"width":1}
+{"start":73009,"stop":73014,"width":0}
+{"start":73015,"stop":73017,"width":1}
+{"start":73018,"stop":73018,"width":0}
+{"start":73019,"stop":73019,"width":1}
+{"start":73020,"stop":73021,"width":0}
+{"start":73022,"stop":73022,"width":1}
+{"start":73023,"stop":73029,"width":0}
+{"start":73030,"stop":73030,"width":1}
+{"start":73031,"stop":73031,"width":0}
+{"start":73032,"stop":73103,"width":1}
+{"start":73104,"stop":73105,"width":0}
+{"start":73106,"stop":73108,"width":1}
+{"start":73109,"stop":73109,"width":0}
+{"start":73110,"stop":73110,"width":1}
+{"start":73111,"stop":73111,"width":0}
+{"start":73112,"stop":73199,"width":1}
+{"start":73200,"stop":73200,"width":0}
+{"start":73201,"stop":73458,"width":1}
+{"start":73459,"stop":73460,"width":0}
+{"start":73461,"stop":73471,"width":1}
+{"start":73472,"stop":73473,"width":0}
+{"start":73474,"stop":73525,"width":1}
+{"start":73526,"stop":73530,"width":0}
+{"start":73531,"stop":73535,"width":1}
+{"start":73536,"stop":73536,"width":0}
+{"start":73537,"stop":73537,"width":1}
+{"start":73538,"stop":73538,"width":0}
+{"start":73539,"stop":73561,"width":1}
+{"start":73562,"stop":73562,"width":0}
+{"start":73563,"stop":78895,"width":1}
+{"start":78896,"stop":78912,"width":0}
+{"start":78913,"stop":78918,"width":1}
+{"start":78919,"stop":78933,"width":0}
+{"start":78934,"stop":90397,"width":1}
+{"start":90398,"stop":90409,"width":0}
+{"start":90410,"stop":90412,"width":1}
+{"start":90413,"stop":90415,"width":0}
+{"start":90416,"stop":92911,"width":1}
+{"start":92912,"stop":92916,"width":0}
+{"start":92917,"stop":92975,"width":1}
+{"start":92976,"stop":92982,"width":0}
+{"start":92983,"stop":94030,"width":1}
+{"start":94031,"stop":94031,"width":0}
+{"start":94032,"stop":94094,"width":1}
+{"start":94095,"stop":94098,"width":0}
+{"start":94099,"stop":94175,"width":1}
+{"start":94176,"stop":94179,"width":2}
+{"start":94180,"stop":94180,"width":0}
+{"start":94181,"stop":94191,"width":1}
+{"start":94192,"stop":94198,"width":2}
+{"start":94199,"stop":94207,"width":1}
+{"start":94208,"stop":101594,"width":2}
+{"start":101595,"stop":101630,"width":1}
+{"start":101631,"stop":101664,"width":2}
+{"start":101665,"stop":101759,"width":1}
+{"start":101760,"stop":101874,"width":2}
+{"start":101875,"stop":101887,"width":1}
+{"start":101888,"stop":102801,"width":2}
+{"start":102802,"stop":102815,"width":1}
+{"start":102816,"stop":102866,"width":2}
+{"start":102867,"stop":110575,"width":1}
+{"start":110576,"stop":110579,"width":2}
+{"start":110580,"stop":110580,"width":1}
+{"start":110581,"stop":110587,"width":2}
+{"start":110588,"stop":110588,"width":1}
+{"start":110589,"stop":110590,"width":2}
+{"start":110591,"stop":110591,"width":1}
+{"start":110592,"stop":110888,"width":2}
+{"start":110889,"stop":110897,"width":1}
+{"start":110898,"stop":110898,"width":2}
+{"start":110899,"stop":110927,"width":1}
+{"start":110928,"stop":110930,"width":2}
+{"start":110931,"stop":110932,"width":1}
+{"start":110933,"stop":110933,"width":2}
+{"start":110934,"stop":110947,"width":1}
+{"start":110948,"stop":110952,"width":2}
+{"start":110953,"stop":110959,"width":1}
+{"start":110960,"stop":111355,"width":2}
+{"start":111356,"stop":113820,"width":1}
+{"start":113821,"stop":113822,"width":0}
+{"start":113823,"stop":113823,"width":1}
+{"start":113824,"stop":113827,"width":0}
+{"start":113828,"stop":118527,"width":1}
+{"start":118528,"stop":118573,"width":0}
+{"start":118574,"stop":118575,"width":1}
+{"start":118576,"stop":118598,"width":0}
+{"start":118599,"stop":119078,"width":1}
+{"start":119079,"stop":119080,"width":0}
+{"start":119081,"stop":119142,"width":1}
+{"start":119143,"stop":119145,"width":0}
+{"start":119146,"stop":119154,"width":1}
+{"start":119155,"stop":119170,"width":0}
+{"start":119171,"stop":119172,"width":1}
+{"start":119173,"stop":119179,"width":0}
+{"start":119180,"stop":119209,"width":1}
+{"start":119210,"stop":119213,"width":0}
+{"start":119214,"stop":119361,"width":1}
+{"start":119362,"stop":119364,"width":0}
+{"start":119365,"stop":119386,"width":1}
+{"start":119387,"stop":119388,"width":0}
+{"start":119389,"stop":119551,"width":1}
+{"start":119552,"stop":119638,"width":2}
+{"start":119639,"stop":119647,"width":1}
+{"start":119648,"stop":119670,"width":2}
+{"start":119671,"stop":121343,"width":1}
+{"start":121344,"stop":121398,"width":0}
+{"start":121399,"stop":121402,"width":1}
+{"start":121403,"stop":121452,"width":0}
+{"start":121453,"stop":121460,"width":1}
+{"start":121461,"stop":121461,"width":0}
+{"start":121462,"stop":121475,"width":1}
+{"start":121476,"stop":121476,"width":0}
+{"start":121477,"stop":121498,"width":1}
+{"start":121499,"stop":121503,"width":0}
+{"start":121504,"stop":121504,"width":1}
+{"start":121505,"stop":121519,"width":0}
+{"start":121520,"stop":122879,"width":1}
+{"start":122880,"stop":122886,"width":0}
+{"start":122887,"stop":122887,"width":1}
+{"start":122888,"stop":122904,"width":0}
+{"start":122905,"stop":122906,"width":1}
+{"start":122907,"stop":122913,"width":0}
+{"start":122914,"stop":122914,"width":1}
+{"start":122915,"stop":122916,"width":0}
+{"start":122917,"stop":122917,"width":1}
+{"start":122918,"stop":122922,"width":0}
+{"start":122923,"stop":123022,"width":1}
+{"start":123023,"stop":123023,"width":0}
+{"start":123024,"stop":123183,"width":1}
+{"start":123184,"stop":123190,"width":0}
+{"start":123191,"stop":123565,"width":1}
+{"start":123566,"stop":123566,"width":0}
+{"start":123567,"stop":123627,"width":1}
+{"start":123628,"stop":123631,"width":0}
+{"start":123632,"stop":124139,"width":1}
+{"start":124140,"stop":124143,"width":0}
+{"start":124144,"stop":124397,"width":1}
+{"start":124398,"stop":124399,"width":0}
+{"start":124400,"stop":124642,"width":1}
+{"start":124643,"stop":124643,"width":0}
+{"start":124644,"stop":124645,"width":1}
+{"start":124646,"stop":124646,"width":0}
+{"start":124647,"stop":124653,"width":1}
+{"start":124654,"stop":124655,"width":0}
+{"start":124656,"stop":124660,"width":1}
+{"start":124661,"stop":124661,"width":0}
+{"start":124662,"stop":125135,"width":1}
+{"start":125136,"stop":125142,"width":0}
+{"start":125143,"stop":125251,"width":1}
+{"start":125252,"stop":125258,"width":0}
+{"start":125259,"stop":126979,"width":1}
+{"start":126980,"stop":126980,"width":2}
+{"start":126981,"stop":127182,"width":1}
+{"start":127183,"stop":127183,"width":2}
+{"start":127184,"stop":127373,"width":1}
+{"start":127374,"stop":127374,"width":2}
+{"start":127375,"stop":127376,"width":1}
+{"start":127377,"stop":127386,"width":2}
+{"start":127387,"stop":127405,"width":1}
+{"start":127406,"stop":127406,"width":2}
+{"start":127407,"stop":127461,"width":1}
+{"start":127462,"stop":127490,"width":2}
+{"start":127491,"stop":127503,"width":1}
+{"start":127504,"stop":127547,"width":2}
+{"start":127548,"stop":127551,"width":1}
+{"start":127552,"stop":127560,"width":2}
+{"start":127561,"stop":127567,"width":1}
+{"start":127568,"stop":127569,"width":2}
+{"start":127570,"stop":127583,"width":1}
+{"start":127584,"stop":127589,"width":2}
+{"start":127590,"stop":127743,"width":1}
+{"start":127744,"stop":127776,"width":2}
+{"start":127777,"stop":127788,"width":1}
+{"start":127789,"stop":127797,"width":2}
+{"start":127798,"stop":127798,"width":1}
+{"start":127799,"stop":127868,"width":2}
+{"start":127869,"stop":127869,"width":1}
+{"start":127870,"stop":127891,"width":2}
+{"start":127892,"stop":127903,"width":1}
+{"start":127904,"stop":127946,"width":2}
+{"start":127947,"stop":127950,"width":1}
+{"start":127951,"stop":127955,"width":2}
+{"start":127956,"stop":127967,"width":1}
+{"start":127968,"stop":127984,"width":2}
+{"start":127985,"stop":127987,"width":1}
+{"start":127988,"stop":127988,"width":2}
+{"start":127989,"stop":127991,"width":1}
+{"start":127992,"stop":128062,"width":2}
+{"start":128063,"stop":128063,"width":1}
+{"start":128064,"stop":128064,"width":2}
+{"start":128065,"stop":128065,"width":1}
+{"start":128066,"stop":128252,"width":2}
+{"start":128253,"stop":128254,"width":1}
+{"start":128255,"stop":128317,"width":2}
+{"start":128318,"stop":128330,"width":1}
+{"start":128331,"stop":128334,"width":2}
+{"start":128335,"stop":128335,"width":1}
+{"start":128336,"stop":128359,"width":2}
+{"start":128360,"stop":128377,"width":1}
+{"start":128378,"stop":128378,"width":2}
+{"start":128379,"stop":128404,"width":1}
+{"start":128405,"stop":128406,"width":2}
+{"start":128407,"stop":128419,"width":1}
+{"start":128420,"stop":128420,"width":2}
+{"start":128421,"stop":128506,"width":1}
+{"start":128507,"stop":128591,"width":2}
+{"start":128592,"stop":128639,"width":1}
+{"start":128640,"stop":128709,"width":2}
+{"start":128710,"stop":128715,"width":1}
+{"start":128716,"stop":128716,"width":2}
+{"start":128717,"stop":128719,"width":1}
+{"start":128720,"stop":128722,"width":2}
+{"start":128723,"stop":128724,"width":1}
+{"start":128725,"stop":128729,"width":2}
+{"start":128730,"stop":128731,"width":1}
+{"start":128732,"stop":128735,"width":2}
+{"start":128736,"stop":128746,"width":1}
+{"start":128747,"stop":128748,"width":2}
+{"start":128749,"stop":128755,"width":1}
+{"start":128756,"stop":128764,"width":2}
+{"start":128765,"stop":128985,"width":1}
+{"start":128986,"stop":128986,"width":2}
+{"start":128987,"stop":128991,"width":1}
+{"start":128992,"stop":129003,"width":2}
+{"start":129004,"stop":129007,"width":1}
+{"start":129008,"stop":129008,"width":2}
+{"start":129009,"stop":129291,"width":1}
+{"start":129292,"stop":129338,"width":2}
+{"start":129339,"stop":129339,"width":1}
+{"start":129340,"stop":129349,"width":2}
+{"start":129350,"stop":129350,"width":1}
+{"start":129351,"stop":129535,"width":2}
+{"start":129536,"stop":129647,"width":1}
+{"start":129648,"stop":129660,"width":2}
+{"start":129661,"stop":129663,"width":1}
+{"start":129664,"stop":129734,"width":2}
+{"start":129735,"stop":129735,"width":1}
+{"start":129736,"stop":129736,"width":2}
+{"start":129737,"stop":129739,"width":1}
+{"start":129740,"stop":129757,"width":2}
+{"start":129758,"stop":129758,"width":1}
+{"start":129759,"stop":129771,"width":2}
+{"start":129772,"stop":129774,"width":1}
+{"start":129775,"stop":129786,"width":2}
+{"start":129787,"stop":131071,"width":1}
+{"start":131072,"stop":196605,"width":2}
+{"start":196606,"stop":196607,"width":1}
+{"start":196608,"stop":262141,"width":2}
+{"start":262142,"stop":917503,"width":1}
+{"start":917504,"stop":921599,"width":0}
+{"start":921600,"stop":1114111,"width":1}
+{"text":"a","width":1}
+{"text":"中","width":2}
+{"text":"é","width":1}
+{"text":"́","width":0}
+{"text":"👨‍👩‍👧‍👦","width":2}
+{"text":"❤️‍🔥","width":2}
+{"text":"🇺🇸","width":2}
+{"text":"#️⃣","width":2}
+{"text":"1️⃣","width":2}
+{"text":"👍🏻","width":2}
+{"text":"👩‍💻","width":2}
+{"text":"🏳️‍🌈","width":2}
+{"text":"👁️‍🗨️","width":2}
+{"text":"❤︎","width":1}
+{"text":"❤️","width":2}
+{"text":"각","width":2}
+{"text":"한","width":2}
+{"text":"؀漢","width":2}
+{"text":"😀","width":2}
+{"text":"👍🏽","width":2}
+{"text":"🇯🇵","width":2}
+{"text":"👩‍❤️‍💋‍👨","width":2}
+{"text":"Ａ","width":2}
+{"text":"©","width":1}
+{"text":"©️","width":2}
+{"text":"\\t","width":0}
+"""
+
+const EMOJI_WIDTHS: str = """
+1F600	2
+1F603	2
+1F604	2
+1F601	2
+1F606	2
+1F605	2
+1F923	2
+1F602	2
+1F642	2
+1F643	2
+1FAE0	2
+1FAEB	2
+1F609	2
+1F60A	2
+1F607	2
+1F970	2
+1F60D	2
+1F929	2
+1F618	2
+1F617	2
+263A FE0F	2
+263A	1
+1F61A	2
+1F619	2
+1F972	2
+1F60B	2
+1F61B	2
+1F61C	2
+1F92A	2
+1F61D	2
+1F911	2
+1F917	2
+1F92D	2
+1FAE2	2
+1FAE3	2
+1F92B	2
+1F914	2
+1FAE1	2
+1F910	2
+1F928	2
+1F610	2
+1F611	2
+1F636	2
+1FAE5	2
+1F636 200D 1F32B FE0F	2
+1F636 200D 1F32B	2
+1F60F	2
+1F612	2
+1F644	2
+1F62C	2
+1F62E 200D 1F4A8	2
+1F925	2
+1FAE8	2
+1F642 200D 2194 FE0F	2
+1F642 200D 2194	2
+1F642 200D 2195 FE0F	2
+1F642 200D 2195	2
+1F60C	2
+1F614	2
+1F62A	2
+1F924	2
+1F634	2
+1FAE9	2
+1F637	2
+1F912	2
+1F915	2
+1F922	2
+1F92E	2
+1F927	2
+1F975	2
+1F976	2
+1F974	2
+1F635	2
+1F635 200D 1F4AB	2
+1F92F	2
+1F920	2
+1F973	2
+1F978	2
+1F60E	2
+1F913	2
+1F9D0	2
+1F615	2
+1FAE4	2
+1F61F	2
+1F641	2
+2639 FE0F	2
+2639	1
+1F62E	2
+1F62F	2
+1F632	2
+1F633	2
+1FAEA	2
+1F97A	2
+1F979	2
+1F626	2
+1F627	2
+1F628	2
+1F630	2
+1F625	2
+1F622	2
+1F62D	2
+1F631	2
+1F616	2
+1F623	2
+1F61E	2
+1F613	2
+1F629	2
+1F62B	2
+1F971	2
+1F624	2
+1F621	2
+1F620	2
+1F92C	2
+1F608	2
+1F47F	2
+1F480	2
+2620 FE0F	2
+2620	1
+1F4A9	2
+1F921	2
+1F479	2
+1F47A	2
+1F47B	2
+1F47D	2
+1F47E	2
+1F916	2
+1F63A	2
+1F638	2
+1F639	2
+1F63B	2
+1F63C	2
+1F63D	2
+1F640	2
+1F63F	2
+1F63E	2
+1F648	2
+1F649	2
+1F64A	2
+1F48C	2
+1F498	2
+1F49D	2
+1F496	2
+1F497	2
+1F493	2
+1F49E	2
+1F495	2
+1F49F	2
+2763 FE0F	2
+2763	1
+1F494	2
+2764 FE0F 200D 1F525	2
+2764 200D 1F525	2
+2764 FE0F 200D 1FA79	2
+2764 200D 1FA79	2
+2764 FE0F	2
+2764	1
+1FA77	2
+1F9E1	2
+1F49B	2
+1F49A	2
+1F499	2
+1FA75	2
+1F49C	2
+1F90E	2
+1F5A4	2
+1FA76	2
+1F90D	2
+1F48B	2
+1F4AF	2
+1F4A2	2
+1FAEF	2
+1F4A5	2
+1F4AB	2
+1F4A6	2
+1F4A8	2
+1F573 FE0F	2
+1F573	1
+1F4AC	2
+1F441 FE0F 200D 1F5E8 FE0F	2
+1F441 200D 1F5E8 FE0F	2
+1F441 FE0F 200D 1F5E8	2
+1F441 200D 1F5E8	2
+1F5E8 FE0F	2
+1F5E8	1
+1F5EF FE0F	2
+1F5EF	1
+1F4AD	2
+1F4A4	2
+1F44B	2
+1F44B 1F3FB	2
+1F44B 1F3FC	2
+1F44B 1F3FD	2
+1F44B 1F3FE	2
+1F44B 1F3FF	2
+1F91A	2
+1F91A 1F3FB	2
+1F91A 1F3FC	2
+1F91A 1F3FD	2
+1F91A 1F3FE	2
+1F91A 1F3FF	2
+1F590 FE0F	2
+1F590	1
+1F590 1F3FB	2
+1F590 1F3FC	2
+1F590 1F3FD	2
+1F590 1F3FE	2
+1F590 1F3FF	2
+270B	2
+270B 1F3FB	2
+270B 1F3FC	2
+270B 1F3FD	2
+270B 1F3FE	2
+270B 1F3FF	2
+1F596	2
+1F596 1F3FB	2
+1F596 1F3FC	2
+1F596 1F3FD	2
+1F596 1F3FE	2
+1F596 1F3FF	2
+1FAF1	2
+1FAF1 1F3FB	2
+1FAF1 1F3FC	2
+1FAF1 1F3FD	2
+1FAF1 1F3FE	2
+1FAF1 1F3FF	2
+1FAF2	2
+1FAF2 1F3FB	2
+1FAF2 1F3FC	2
+1FAF2 1F3FD	2
+1FAF2 1F3FE	2
+1FAF2 1F3FF	2
+1FAF3	2
+1FAF3 1F3FB	2
+1FAF3 1F3FC	2
+1FAF3 1F3FD	2
+1FAF3 1F3FE	2
+1FAF3 1F3FF	2
+1FAF4	2
+1FAF4 1F3FB	2
+1FAF4 1F3FC	2
+1FAF4 1F3FD	2
+1FAF4 1F3FE	2
+1FAF4 1F3FF	2
+1FAF7	2
+1FAF7 1F3FB	2
+1FAF7 1F3FC	2
+1FAF7 1F3FD	2
+1FAF7 1F3FE	2
+1FAF7 1F3FF	2
+1FAF8	2
+1FAF8 1F3FB	2
+1FAF8 1F3FC	2
+1FAF8 1F3FD	2
+1FAF8 1F3FE	2
+1FAF8 1F3FF	2
+1F44C	2
+1F44C 1F3FB	2
+1F44C 1F3FC	2
+1F44C 1F3FD	2
+1F44C 1F3FE	2
+1F44C 1F3FF	2
+1F90C	2
+1F90C 1F3FB	2
+1F90C 1F3FC	2
+1F90C 1F3FD	2
+1F90C 1F3FE	2
+1F90C 1F3FF	2
+1F90F	2
+1F90F 1F3FB	2
+1F90F 1F3FC	2
+1F90F 1F3FD	2
+1F90F 1F3FE	2
+1F90F 1F3FF	2
+270C FE0F	2
+270C	1
+270C 1F3FB	2
+270C 1F3FC	2
+270C 1F3FD	2
+270C 1F3FE	2
+270C 1F3FF	2
+1F91E	2
+1F91E 1F3FB	2
+1F91E 1F3FC	2
+1F91E 1F3FD	2
+1F91E 1F3FE	2
+1F91E 1F3FF	2
+1FAF0	2
+1FAF0 1F3FB	2
+1FAF0 1F3FC	2
+1FAF0 1F3FD	2
+1FAF0 1F3FE	2
+1FAF0 1F3FF	2
+1F91F	2
+1F91F 1F3FB	2
+1F91F 1F3FC	2
+1F91F 1F3FD	2
+1F91F 1F3FE	2
+1F91F 1F3FF	2
+1F918	2
+1F918 1F3FB	2
+1F918 1F3FC	2
+1F918 1F3FD	2
+1F918 1F3FE	2
+1F918 1F3FF	2
+1F919	2
+1F919 1F3FB	2
+1F919 1F3FC	2
+1F919 1F3FD	2
+1F919 1F3FE	2
+1F919 1F3FF	2
+1F448	2
+1F448 1F3FB	2
+1F448 1F3FC	2
+1F448 1F3FD	2
+1F448 1F3FE	2
+1F448 1F3FF	2
+1F449	2
+1F449 1F3FB	2
+1F449 1F3FC	2
+1F449 1F3FD	2
+1F449 1F3FE	2
+1F449 1F3FF	2
+1F446	2
+1F446 1F3FB	2
+1F446 1F3FC	2
+1F446 1F3FD	2
+1F446 1F3FE	2
+1F446 1F3FF	2
+1F595	2
+1F595 1F3FB	2
+1F595 1F3FC	2
+1F595 1F3FD	2
+1F595 1F3FE	2
+1F595 1F3FF	2
+1F447	2
+1F447 1F3FB	2
+1F447 1F3FC	2
+1F447 1F3FD	2
+1F447 1F3FE	2
+1F447 1F3FF	2
+261D FE0F	2
+261D	1
+261D 1F3FB	2
+261D 1F3FC	2
+261D 1F3FD	2
+261D 1F3FE	2
+261D 1F3FF	2
+1FAF5	2
+1FAF5 1F3FB	2
+1FAF5 1F3FC	2
+1FAF5 1F3FD	2
+1FAF5 1F3FE	2
+1FAF5 1F3FF	2
+1F44D	2
+1F44D 1F3FB	2
+1F44D 1F3FC	2
+1F44D 1F3FD	2
+1F44D 1F3FE	2
+1F44D 1F3FF	2
+1F44E	2
+1F44E 1F3FB	2
+1F44E 1F3FC	2
+1F44E 1F3FD	2
+1F44E 1F3FE	2
+1F44E 1F3FF	2
+1FAF9	2
+1FAF9 1F3FB	2
+1FAF9 1F3FC	2
+1FAF9 1F3FD	2
+1FAF9 1F3FE	2
+1FAF9 1F3FF	2
+1FAFA	2
+1FAFA 1F3FB	2
+1FAFA 1F3FC	2
+1FAFA 1F3FD	2
+1FAFA 1F3FE	2
+1FAFA 1F3FF	2
+270A	2
+270A 1F3FB	2
+270A 1F3FC	2
+270A 1F3FD	2
+270A 1F3FE	2
+270A 1F3FF	2
+1F44A	2
+1F44A 1F3FB	2
+1F44A 1F3FC	2
+1F44A 1F3FD	2
+1F44A 1F3FE	2
+1F44A 1F3FF	2
+1F91B	2
+1F91B 1F3FB	2
+1F91B 1F3FC	2
+1F91B 1F3FD	2
+1F91B 1F3FE	2
+1F91B 1F3FF	2
+1F91C	2
+1F91C 1F3FB	2
+1F91C 1F3FC	2
+1F91C 1F3FD	2
+1F91C 1F3FE	2
+1F91C 1F3FF	2
+1F44F	2
+1F44F 1F3FB	2
+1F44F 1F3FC	2
+1F44F 1F3FD	2
+1F44F 1F3FE	2
+1F44F 1F3FF	2
+1F64C	2
+1F64C 1F3FB	2
+1F64C 1F3FC	2
+1F64C 1F3FD	2
+1F64C 1F3FE	2
+1F64C 1F3FF	2
+1FAF6	2
+1FAF6 1F3FB	2
+1FAF6 1F3FC	2
+1FAF6 1F3FD	2
+1FAF6 1F3FE	2
+1FAF6 1F3FF	2
+1F450	2
+1F450 1F3FB	2
+1F450 1F3FC	2
+1F450 1F3FD	2
+1F450 1F3FE	2
+1F450 1F3FF	2
+1F932	2
+1F932 1F3FB	2
+1F932 1F3FC	2
+1F932 1F3FD	2
+1F932 1F3FE	2
+1F932 1F3FF	2
+1F91D	2
+1F91D 1F3FB	2
+1F91D 1F3FC	2
+1F91D 1F3FD	2
+1F91D 1F3FE	2
+1F91D 1F3FF	2
+1FAF1 1F3FB 200D 1FAF2 1F3FC	2
+1FAF1 1F3FB 200D 1FAF2 1F3FD	2
+1FAF1 1F3FB 200D 1FAF2 1F3FE	2
+1FAF1 1F3FB 200D 1FAF2 1F3FF	2
+1FAF1 1F3FC 200D 1FAF2 1F3FB	2
+1FAF1 1F3FC 200D 1FAF2 1F3FD	2
+1FAF1 1F3FC 200D 1FAF2 1F3FE	2
+1FAF1 1F3FC 200D 1FAF2 1F3FF	2
+1FAF1 1F3FD 200D 1FAF2 1F3FB	2
+1FAF1 1F3FD 200D 1FAF2 1F3FC	2
+1FAF1 1F3FD 200D 1FAF2 1F3FE	2
+1FAF1 1F3FD 200D 1FAF2 1F3FF	2
+1FAF1 1F3FE 200D 1FAF2 1F3FB	2
+1FAF1 1F3FE 200D 1FAF2 1F3FC	2
+1FAF1 1F3FE 200D 1FAF2 1F3FD	2
+1FAF1 1F3FE 200D 1FAF2 1F3FF	2
+1FAF1 1F3FF 200D 1FAF2 1F3FB	2
+1FAF1 1F3FF 200D 1FAF2 1F3FC	2
+1FAF1 1F3FF 200D 1FAF2 1F3FD	2
+1FAF1 1F3FF 200D 1FAF2 1F3FE	2
+1F64F	2
+1F64F 1F3FB	2
+1F64F 1F3FC	2
+1F64F 1F3FD	2
+1F64F 1F3FE	2
+1F64F 1F3FF	2
+270D FE0F	2
+270D	1
+270D 1F3FB	2
+270D 1F3FC	2
+270D 1F3FD	2
+270D 1F3FE	2
+270D 1F3FF	2
+1F485	2
+1F485 1F3FB	2
+1F485 1F3FC	2
+1F485 1F3FD	2
+1F485 1F3FE	2
+1F485 1F3FF	2
+1F933	2
+1F933 1F3FB	2
+1F933 1F3FC	2
+1F933 1F3FD	2
+1F933 1F3FE	2
+1F933 1F3FF	2
+1F4AA	2
+1F4AA 1F3FB	2
+1F4AA 1F3FC	2
+1F4AA 1F3FD	2
+1F4AA 1F3FE	2
+1F4AA 1F3FF	2
+1F9BE	2
+1F9BF	2
+1F9B5	2
+1F9B5 1F3FB	2
+1F9B5 1F3FC	2
+1F9B5 1F3FD	2
+1F9B5 1F3FE	2
+1F9B5 1F3FF	2
+1F9B6	2
+1F9B6 1F3FB	2
+1F9B6 1F3FC	2
+1F9B6 1F3FD	2
+1F9B6 1F3FE	2
+1F9B6 1F3FF	2
+1F442	2
+1F442 1F3FB	2
+1F442 1F3FC	2
+1F442 1F3FD	2
+1F442 1F3FE	2
+1F442 1F3FF	2
+1F9BB	2
+1F9BB 1F3FB	2
+1F9BB 1F3FC	2
+1F9BB 1F3FD	2
+1F9BB 1F3FE	2
+1F9BB 1F3FF	2
+1F443	2
+1F443 1F3FB	2
+1F443 1F3FC	2
+1F443 1F3FD	2
+1F443 1F3FE	2
+1F443 1F3FF	2
+1F9E0	2
+1FAC0	2
+1FAC1	2
+1F9B7	2
+1F9B4	2
+1F440	2
+1F441 FE0F	2
+1F441	1
+1F445	2
+1F444	2
+1FAE6	2
+1F476	2
+1F476 1F3FB	2
+1F476 1F3FC	2
+1F476 1F3FD	2
+1F476 1F3FE	2
+1F476 1F3FF	2
+1F9D2	2
+1F9D2 1F3FB	2
+1F9D2 1F3FC	2
+1F9D2 1F3FD	2
+1F9D2 1F3FE	2
+1F9D2 1F3FF	2
+1F466	2
+1F466 1F3FB	2
+1F466 1F3FC	2
+1F466 1F3FD	2
+1F466 1F3FE	2
+1F466 1F3FF	2
+1F467	2
+1F467 1F3FB	2
+1F467 1F3FC	2
+1F467 1F3FD	2
+1F467 1F3FE	2
+1F467 1F3FF	2
+1F9D1	2
+1F9D1 1F3FB	2
+1F9D1 1F3FC	2
+1F9D1 1F3FD	2
+1F9D1 1F3FE	2
+1F9D1 1F3FF	2
+1F471	2
+1F471 1F3FB	2
+1F471 1F3FC	2
+1F471 1F3FD	2
+1F471 1F3FE	2
+1F471 1F3FF	2
+1F468	2
+1F468 1F3FB	2
+1F468 1F3FC	2
+1F468 1F3FD	2
+1F468 1F3FE	2
+1F468 1F3FF	2
+1F9D4	2
+1F9D4 1F3FB	2
+1F9D4 1F3FC	2
+1F9D4 1F3FD	2
+1F9D4 1F3FE	2
+1F9D4 1F3FF	2
+1F9D4 200D 2642 FE0F	2
+1F9D4 200D 2642	2
+1F9D4 1F3FB 200D 2642 FE0F	2
+1F9D4 1F3FB 200D 2642	2
+1F9D4 1F3FC 200D 2642 FE0F	2
+1F9D4 1F3FC 200D 2642	2
+1F9D4 1F3FD 200D 2642 FE0F	2
+1F9D4 1F3FD 200D 2642	2
+1F9D4 1F3FE 200D 2642 FE0F	2
+1F9D4 1F3FE 200D 2642	2
+1F9D4 1F3FF 200D 2642 FE0F	2
+1F9D4 1F3FF 200D 2642	2
+1F9D4 200D 2640 FE0F	2
+1F9D4 200D 2640	2
+1F9D4 1F3FB 200D 2640 FE0F	2
+1F9D4 1F3FB 200D 2640	2
+1F9D4 1F3FC 200D 2640 FE0F	2
+1F9D4 1F3FC 200D 2640	2
+1F9D4 1F3FD 200D 2640 FE0F	2
+1F9D4 1F3FD 200D 2640	2
+1F9D4 1F3FE 200D 2640 FE0F	2
+1F9D4 1F3FE 200D 2640	2
+1F9D4 1F3FF 200D 2640 FE0F	2
+1F9D4 1F3FF 200D 2640	2
+1F468 200D 1F9B0	2
+1F468 1F3FB 200D 1F9B0	2
+1F468 1F3FC 200D 1F9B0	2
+1F468 1F3FD 200D 1F9B0	2
+1F468 1F3FE 200D 1F9B0	2
+1F468 1F3FF 200D 1F9B0	2
+1F468 200D 1F9B1	2
+1F468 1F3FB 200D 1F9B1	2
+1F468 1F3FC 200D 1F9B1	2
+1F468 1F3FD 200D 1F9B1	2
+1F468 1F3FE 200D 1F9B1	2
+1F468 1F3FF 200D 1F9B1	2
+1F468 200D 1F9B3	2
+1F468 1F3FB 200D 1F9B3	2
+1F468 1F3FC 200D 1F9B3	2
+1F468 1F3FD 200D 1F9B3	2
+1F468 1F3FE 200D 1F9B3	2
+1F468 1F3FF 200D 1F9B3	2
+1F468 200D 1F9B2	2
+1F468 1F3FB 200D 1F9B2	2
+1F468 1F3FC 200D 1F9B2	2
+1F468 1F3FD 200D 1F9B2	2
+1F468 1F3FE 200D 1F9B2	2
+1F468 1F3FF 200D 1F9B2	2
+1F469	2
+1F469 1F3FB	2
+1F469 1F3FC	2
+1F469 1F3FD	2
+1F469 1F3FE	2
+1F469 1F3FF	2
+1F469 200D 1F9B0	2
+1F469 1F3FB 200D 1F9B0	2
+1F469 1F3FC 200D 1F9B0	2
+1F469 1F3FD 200D 1F9B0	2
+1F469 1F3FE 200D 1F9B0	2
+1F469 1F3FF 200D 1F9B0	2
+1F9D1 200D 1F9B0	2
+1F9D1 1F3FB 200D 1F9B0	2
+1F9D1 1F3FC 200D 1F9B0	2
+1F9D1 1F3FD 200D 1F9B0	2
+1F9D1 1F3FE 200D 1F9B0	2
+1F9D1 1F3FF 200D 1F9B0	2
+1F469 200D 1F9B1	2
+1F469 1F3FB 200D 1F9B1	2
+1F469 1F3FC 200D 1F9B1	2
+1F469 1F3FD 200D 1F9B1	2
+1F469 1F3FE 200D 1F9B1	2
+1F469 1F3FF 200D 1F9B1	2
+1F9D1 200D 1F9B1	2
+1F9D1 1F3FB 200D 1F9B1	2
+1F9D1 1F3FC 200D 1F9B1	2
+1F9D1 1F3FD 200D 1F9B1	2
+1F9D1 1F3FE 200D 1F9B1	2
+1F9D1 1F3FF 200D 1F9B1	2
+1F469 200D 1F9B3	2
+1F469 1F3FB 200D 1F9B3	2
+1F469 1F3FC 200D 1F9B3	2
+1F469 1F3FD 200D 1F9B3	2
+1F469 1F3FE 200D 1F9B3	2
+1F469 1F3FF 200D 1F9B3	2
+1F9D1 200D 1F9B3	2
+1F9D1 1F3FB 200D 1F9B3	2
+1F9D1 1F3FC 200D 1F9B3	2
+1F9D1 1F3FD 200D 1F9B3	2
+1F9D1 1F3FE 200D 1F9B3	2
+1F9D1 1F3FF 200D 1F9B3	2
+1F469 200D 1F9B2	2
+1F469 1F3FB 200D 1F9B2	2
+1F469 1F3FC 200D 1F9B2	2
+1F469 1F3FD 200D 1F9B2	2
+1F469 1F3FE 200D 1F9B2	2
+1F469 1F3FF 200D 1F9B2	2
+1F9D1 200D 1F9B2	2
+1F9D1 1F3FB 200D 1F9B2	2
+1F9D1 1F3FC 200D 1F9B2	2
+1F9D1 1F3FD 200D 1F9B2	2
+1F9D1 1F3FE 200D 1F9B2	2
+1F9D1 1F3FF 200D 1F9B2	2
+1F471 200D 2640 FE0F	2
+1F471 200D 2640	2
+1F471 1F3FB 200D 2640 FE0F	2
+1F471 1F3FB 200D 2640	2
+1F471 1F3FC 200D 2640 FE0F	2
+1F471 1F3FC 200D 2640	2
+1F471 1F3FD 200D 2640 FE0F	2
+1F471 1F3FD 200D 2640	2
+1F471 1F3FE 200D 2640 FE0F	2
+1F471 1F3FE 200D 2640	2
+1F471 1F3FF 200D 2640 FE0F	2
+1F471 1F3FF 200D 2640	2
+1F471 200D 2642 FE0F	2
+1F471 200D 2642	2
+1F471 1F3FB 200D 2642 FE0F	2
+1F471 1F3FB 200D 2642	2
+1F471 1F3FC 200D 2642 FE0F	2
+1F471 1F3FC 200D 2642	2
+1F471 1F3FD 200D 2642 FE0F	2
+1F471 1F3FD 200D 2642	2
+1F471 1F3FE 200D 2642 FE0F	2
+1F471 1F3FE 200D 2642	2
+1F471 1F3FF 200D 2642 FE0F	2
+1F471 1F3FF 200D 2642	2
+1F9D3	2
+1F9D3 1F3FB	2
+1F9D3 1F3FC	2
+1F9D3 1F3FD	2
+1F9D3 1F3FE	2
+1F9D3 1F3FF	2
+1F474	2
+1F474 1F3FB	2
+1F474 1F3FC	2
+1F474 1F3FD	2
+1F474 1F3FE	2
+1F474 1F3FF	2
+1F475	2
+1F475 1F3FB	2
+1F475 1F3FC	2
+1F475 1F3FD	2
+1F475 1F3FE	2
+1F475 1F3FF	2
+1F64D	2
+1F64D 1F3FB	2
+1F64D 1F3FC	2
+1F64D 1F3FD	2
+1F64D 1F3FE	2
+1F64D 1F3FF	2
+1F64D 200D 2642 FE0F	2
+1F64D 200D 2642	2
+1F64D 1F3FB 200D 2642 FE0F	2
+1F64D 1F3FB 200D 2642	2
+1F64D 1F3FC 200D 2642 FE0F	2
+1F64D 1F3FC 200D 2642	2
+1F64D 1F3FD 200D 2642 FE0F	2
+1F64D 1F3FD 200D 2642	2
+1F64D 1F3FE 200D 2642 FE0F	2
+1F64D 1F3FE 200D 2642	2
+1F64D 1F3FF 200D 2642 FE0F	2
+1F64D 1F3FF 200D 2642	2
+1F64D 200D 2640 FE0F	2
+1F64D 200D 2640	2
+1F64D 1F3FB 200D 2640 FE0F	2
+1F64D 1F3FB 200D 2640	2
+1F64D 1F3FC 200D 2640 FE0F	2
+1F64D 1F3FC 200D 2640	2
+1F64D 1F3FD 200D 2640 FE0F	2
+1F64D 1F3FD 200D 2640	2
+1F64D 1F3FE 200D 2640 FE0F	2
+1F64D 1F3FE 200D 2640	2
+1F64D 1F3FF 200D 2640 FE0F	2
+1F64D 1F3FF 200D 2640	2
+1F64E	2
+1F64E 1F3FB	2
+1F64E 1F3FC	2
+1F64E 1F3FD	2
+1F64E 1F3FE	2
+1F64E 1F3FF	2
+1F64E 200D 2642 FE0F	2
+1F64E 200D 2642	2
+1F64E 1F3FB 200D 2642 FE0F	2
+1F64E 1F3FB 200D 2642	2
+1F64E 1F3FC 200D 2642 FE0F	2
+1F64E 1F3FC 200D 2642	2
+1F64E 1F3FD 200D 2642 FE0F	2
+1F64E 1F3FD 200D 2642	2
+1F64E 1F3FE 200D 2642 FE0F	2
+1F64E 1F3FE 200D 2642	2
+1F64E 1F3FF 200D 2642 FE0F	2
+1F64E 1F3FF 200D 2642	2
+1F64E 200D 2640 FE0F	2
+1F64E 200D 2640	2
+1F64E 1F3FB 200D 2640 FE0F	2
+1F64E 1F3FB 200D 2640	2
+1F64E 1F3FC 200D 2640 FE0F	2
+1F64E 1F3FC 200D 2640	2
+1F64E 1F3FD 200D 2640 FE0F	2
+1F64E 1F3FD 200D 2640	2
+1F64E 1F3FE 200D 2640 FE0F	2
+1F64E 1F3FE 200D 2640	2
+1F64E 1F3FF 200D 2640 FE0F	2
+1F64E 1F3FF 200D 2640	2
+1F645	2
+1F645 1F3FB	2
+1F645 1F3FC	2
+1F645 1F3FD	2
+1F645 1F3FE	2
+1F645 1F3FF	2
+1F645 200D 2642 FE0F	2
+1F645 200D 2642	2
+1F645 1F3FB 200D 2642 FE0F	2
+1F645 1F3FB 200D 2642	2
+1F645 1F3FC 200D 2642 FE0F	2
+1F645 1F3FC 200D 2642	2
+1F645 1F3FD 200D 2642 FE0F	2
+1F645 1F3FD 200D 2642	2
+1F645 1F3FE 200D 2642 FE0F	2
+1F645 1F3FE 200D 2642	2
+1F645 1F3FF 200D 2642 FE0F	2
+1F645 1F3FF 200D 2642	2
+1F645 200D 2640 FE0F	2
+1F645 200D 2640	2
+1F645 1F3FB 200D 2640 FE0F	2
+1F645 1F3FB 200D 2640	2
+1F645 1F3FC 200D 2640 FE0F	2
+1F645 1F3FC 200D 2640	2
+1F645 1F3FD 200D 2640 FE0F	2
+1F645 1F3FD 200D 2640	2
+1F645 1F3FE 200D 2640 FE0F	2
+1F645 1F3FE 200D 2640	2
+1F645 1F3FF 200D 2640 FE0F	2
+1F645 1F3FF 200D 2640	2
+1F646	2
+1F646 1F3FB	2
+1F646 1F3FC	2
+1F646 1F3FD	2
+1F646 1F3FE	2
+1F646 1F3FF	2
+1F646 200D 2642 FE0F	2
+1F646 200D 2642	2
+1F646 1F3FB 200D 2642 FE0F	2
+1F646 1F3FB 200D 2642	2
+1F646 1F3FC 200D 2642 FE0F	2
+1F646 1F3FC 200D 2642	2
+1F646 1F3FD 200D 2642 FE0F	2
+1F646 1F3FD 200D 2642	2
+1F646 1F3FE 200D 2642 FE0F	2
+1F646 1F3FE 200D 2642	2
+1F646 1F3FF 200D 2642 FE0F	2
+1F646 1F3FF 200D 2642	2
+1F646 200D 2640 FE0F	2
+1F646 200D 2640	2
+1F646 1F3FB 200D 2640 FE0F	2
+1F646 1F3FB 200D 2640	2
+1F646 1F3FC 200D 2640 FE0F	2
+1F646 1F3FC 200D 2640	2
+1F646 1F3FD 200D 2640 FE0F	2
+1F646 1F3FD 200D 2640	2
+1F646 1F3FE 200D 2640 FE0F	2
+1F646 1F3FE 200D 2640	2
+1F646 1F3FF 200D 2640 FE0F	2
+1F646 1F3FF 200D 2640	2
+1F481	2
+1F481 1F3FB	2
+1F481 1F3FC	2
+1F481 1F3FD	2
+1F481 1F3FE	2
+1F481 1F3FF	2
+1F481 200D 2642 FE0F	2
+1F481 200D 2642	2
+1F481 1F3FB 200D 2642 FE0F	2
+1F481 1F3FB 200D 2642	2
+1F481 1F3FC 200D 2642 FE0F	2
+1F481 1F3FC 200D 2642	2
+1F481 1F3FD 200D 2642 FE0F	2
+1F481 1F3FD 200D 2642	2
+1F481 1F3FE 200D 2642 FE0F	2
+1F481 1F3FE 200D 2642	2
+1F481 1F3FF 200D 2642 FE0F	2
+1F481 1F3FF 200D 2642	2
+1F481 200D 2640 FE0F	2
+1F481 200D 2640	2
+1F481 1F3FB 200D 2640 FE0F	2
+1F481 1F3FB 200D 2640	2
+1F481 1F3FC 200D 2640 FE0F	2
+1F481 1F3FC 200D 2640	2
+1F481 1F3FD 200D 2640 FE0F	2
+1F481 1F3FD 200D 2640	2
+1F481 1F3FE 200D 2640 FE0F	2
+1F481 1F3FE 200D 2640	2
+1F481 1F3FF 200D 2640 FE0F	2
+1F481 1F3FF 200D 2640	2
+1F64B	2
+1F64B 1F3FB	2
+1F64B 1F3FC	2
+1F64B 1F3FD	2
+1F64B 1F3FE	2
+1F64B 1F3FF	2
+1F64B 200D 2642 FE0F	2
+1F64B 200D 2642	2
+1F64B 1F3FB 200D 2642 FE0F	2
+1F64B 1F3FB 200D 2642	2
+1F64B 1F3FC 200D 2642 FE0F	2
+1F64B 1F3FC 200D 2642	2
+1F64B 1F3FD 200D 2642 FE0F	2
+1F64B 1F3FD 200D 2642	2
+1F64B 1F3FE 200D 2642 FE0F	2
+1F64B 1F3FE 200D 2642	2
+1F64B 1F3FF 200D 2642 FE0F	2
+1F64B 1F3FF 200D 2642	2
+1F64B 200D 2640 FE0F	2
+1F64B 200D 2640	2
+1F64B 1F3FB 200D 2640 FE0F	2
+1F64B 1F3FB 200D 2640	2
+1F64B 1F3FC 200D 2640 FE0F	2
+1F64B 1F3FC 200D 2640	2
+1F64B 1F3FD 200D 2640 FE0F	2
+1F64B 1F3FD 200D 2640	2
+1F64B 1F3FE 200D 2640 FE0F	2
+1F64B 1F3FE 200D 2640	2
+1F64B 1F3FF 200D 2640 FE0F	2
+1F64B 1F3FF 200D 2640	2
+1F9CF	2
+1F9CF 1F3FB	2
+1F9CF 1F3FC	2
+1F9CF 1F3FD	2
+1F9CF 1F3FE	2
+1F9CF 1F3FF	2
+1F9CF 200D 2642 FE0F	2
+1F9CF 200D 2642	2
+1F9CF 1F3FB 200D 2642 FE0F	2
+1F9CF 1F3FB 200D 2642	2
+1F9CF 1F3FC 200D 2642 FE0F	2
+1F9CF 1F3FC 200D 2642	2
+1F9CF 1F3FD 200D 2642 FE0F	2
+1F9CF 1F3FD 200D 2642	2
+1F9CF 1F3FE 200D 2642 FE0F	2
+1F9CF 1F3FE 200D 2642	2
+1F9CF 1F3FF 200D 2642 FE0F	2
+1F9CF 1F3FF 200D 2642	2
+1F9CF 200D 2640 FE0F	2
+1F9CF 200D 2640	2
+1F9CF 1F3FB 200D 2640 FE0F	2
+1F9CF 1F3FB 200D 2640	2
+1F9CF 1F3FC 200D 2640 FE0F	2
+1F9CF 1F3FC 200D 2640	2
+1F9CF 1F3FD 200D 2640 FE0F	2
+1F9CF 1F3FD 200D 2640	2
+1F9CF 1F3FE 200D 2640 FE0F	2
+1F9CF 1F3FE 200D 2640	2
+1F9CF 1F3FF 200D 2640 FE0F	2
+1F9CF 1F3FF 200D 2640	2
+1F647	2
+1F647 1F3FB	2
+1F647 1F3FC	2
+1F647 1F3FD	2
+1F647 1F3FE	2
+1F647 1F3FF	2
+1F647 200D 2642 FE0F	2
+1F647 200D 2642	2
+1F647 1F3FB 200D 2642 FE0F	2
+1F647 1F3FB 200D 2642	2
+1F647 1F3FC 200D 2642 FE0F	2
+1F647 1F3FC 200D 2642	2
+1F647 1F3FD 200D 2642 FE0F	2
+1F647 1F3FD 200D 2642	2
+1F647 1F3FE 200D 2642 FE0F	2
+1F647 1F3FE 200D 2642	2
+1F647 1F3FF 200D 2642 FE0F	2
+1F647 1F3FF 200D 2642	2
+1F647 200D 2640 FE0F	2
+1F647 200D 2640	2
+1F647 1F3FB 200D 2640 FE0F	2
+1F647 1F3FB 200D 2640	2
+1F647 1F3FC 200D 2640 FE0F	2
+1F647 1F3FC 200D 2640	2
+1F647 1F3FD 200D 2640 FE0F	2
+1F647 1F3FD 200D 2640	2
+1F647 1F3FE 200D 2640 FE0F	2
+1F647 1F3FE 200D 2640	2
+1F647 1F3FF 200D 2640 FE0F	2
+1F647 1F3FF 200D 2640	2
+1F926	2
+1F926 1F3FB	2
+1F926 1F3FC	2
+1F926 1F3FD	2
+1F926 1F3FE	2
+1F926 1F3FF	2
+1F926 200D 2642 FE0F	2
+1F926 200D 2642	2
+1F926 1F3FB 200D 2642 FE0F	2
+1F926 1F3FB 200D 2642	2
+1F926 1F3FC 200D 2642 FE0F	2
+1F926 1F3FC 200D 2642	2
+1F926 1F3FD 200D 2642 FE0F	2
+1F926 1F3FD 200D 2642	2
+1F926 1F3FE 200D 2642 FE0F	2
+1F926 1F3FE 200D 2642	2
+1F926 1F3FF 200D 2642 FE0F	2
+1F926 1F3FF 200D 2642	2
+1F926 200D 2640 FE0F	2
+1F926 200D 2640	2
+1F926 1F3FB 200D 2640 FE0F	2
+1F926 1F3FB 200D 2640	2
+1F926 1F3FC 200D 2640 FE0F	2
+1F926 1F3FC 200D 2640	2
+1F926 1F3FD 200D 2640 FE0F	2
+1F926 1F3FD 200D 2640	2
+1F926 1F3FE 200D 2640 FE0F	2
+1F926 1F3FE 200D 2640	2
+1F926 1F3FF 200D 2640 FE0F	2
+1F926 1F3FF 200D 2640	2
+1F937	2
+1F937 1F3FB	2
+1F937 1F3FC	2
+1F937 1F3FD	2
+1F937 1F3FE	2
+1F937 1F3FF	2
+1F937 200D 2642 FE0F	2
+1F937 200D 2642	2
+1F937 1F3FB 200D 2642 FE0F	2
+1F937 1F3FB 200D 2642	2
+1F937 1F3FC 200D 2642 FE0F	2
+1F937 1F3FC 200D 2642	2
+1F937 1F3FD 200D 2642 FE0F	2
+1F937 1F3FD 200D 2642	2
+1F937 1F3FE 200D 2642 FE0F	2
+1F937 1F3FE 200D 2642	2
+1F937 1F3FF 200D 2642 FE0F	2
+1F937 1F3FF 200D 2642	2
+1F937 200D 2640 FE0F	2
+1F937 200D 2640	2
+1F937 1F3FB 200D 2640 FE0F	2
+1F937 1F3FB 200D 2640	2
+1F937 1F3FC 200D 2640 FE0F	2
+1F937 1F3FC 200D 2640	2
+1F937 1F3FD 200D 2640 FE0F	2
+1F937 1F3FD 200D 2640	2
+1F937 1F3FE 200D 2640 FE0F	2
+1F937 1F3FE 200D 2640	2
+1F937 1F3FF 200D 2640 FE0F	2
+1F937 1F3FF 200D 2640	2
+1F9D1 200D 2695 FE0F	2
+1F9D1 200D 2695	2
+1F9D1 1F3FB 200D 2695 FE0F	2
+1F9D1 1F3FB 200D 2695	2
+1F9D1 1F3FC 200D 2695 FE0F	2
+1F9D1 1F3FC 200D 2695	2
+1F9D1 1F3FD 200D 2695 FE0F	2
+1F9D1 1F3FD 200D 2695	2
+1F9D1 1F3FE 200D 2695 FE0F	2
+1F9D1 1F3FE 200D 2695	2
+1F9D1 1F3FF 200D 2695 FE0F	2
+1F9D1 1F3FF 200D 2695	2
+1F468 200D 2695 FE0F	2
+1F468 200D 2695	2
+1F468 1F3FB 200D 2695 FE0F	2
+1F468 1F3FB 200D 2695	2
+1F468 1F3FC 200D 2695 FE0F	2
+1F468 1F3FC 200D 2695	2
+1F468 1F3FD 200D 2695 FE0F	2
+1F468 1F3FD 200D 2695	2
+1F468 1F3FE 200D 2695 FE0F	2
+1F468 1F3FE 200D 2695	2
+1F468 1F3FF 200D 2695 FE0F	2
+1F468 1F3FF 200D 2695	2
+1F469 200D 2695 FE0F	2
+1F469 200D 2695	2
+1F469 1F3FB 200D 2695 FE0F	2
+1F469 1F3FB 200D 2695	2
+1F469 1F3FC 200D 2695 FE0F	2
+1F469 1F3FC 200D 2695	2
+1F469 1F3FD 200D 2695 FE0F	2
+1F469 1F3FD 200D 2695	2
+1F469 1F3FE 200D 2695 FE0F	2
+1F469 1F3FE 200D 2695	2
+1F469 1F3FF 200D 2695 FE0F	2
+1F469 1F3FF 200D 2695	2
+1F9D1 200D 1F393	2
+1F9D1 1F3FB 200D 1F393	2
+1F9D1 1F3FC 200D 1F393	2
+1F9D1 1F3FD 200D 1F393	2
+1F9D1 1F3FE 200D 1F393	2
+1F9D1 1F3FF 200D 1F393	2
+1F468 200D 1F393	2
+1F468 1F3FB 200D 1F393	2
+1F468 1F3FC 200D 1F393	2
+1F468 1F3FD 200D 1F393	2
+1F468 1F3FE 200D 1F393	2
+1F468 1F3FF 200D 1F393	2
+1F469 200D 1F393	2
+1F469 1F3FB 200D 1F393	2
+1F469 1F3FC 200D 1F393	2
+1F469 1F3FD 200D 1F393	2
+1F469 1F3FE 200D 1F393	2
+1F469 1F3FF 200D 1F393	2
+1F9D1 200D 1F3EB	2
+1F9D1 1F3FB 200D 1F3EB	2
+1F9D1 1F3FC 200D 1F3EB	2
+1F9D1 1F3FD 200D 1F3EB	2
+1F9D1 1F3FE 200D 1F3EB	2
+1F9D1 1F3FF 200D 1F3EB	2
+1F468 200D 1F3EB	2
+1F468 1F3FB 200D 1F3EB	2
+1F468 1F3FC 200D 1F3EB	2
+1F468 1F3FD 200D 1F3EB	2
+1F468 1F3FE 200D 1F3EB	2
+1F468 1F3FF 200D 1F3EB	2
+1F469 200D 1F3EB	2
+1F469 1F3FB 200D 1F3EB	2
+1F469 1F3FC 200D 1F3EB	2
+1F469 1F3FD 200D 1F3EB	2
+1F469 1F3FE 200D 1F3EB	2
+1F469 1F3FF 200D 1F3EB	2
+1F9D1 200D 2696 FE0F	2
+1F9D1 200D 2696	2
+1F9D1 1F3FB 200D 2696 FE0F	2
+1F9D1 1F3FB 200D 2696	2
+1F9D1 1F3FC 200D 2696 FE0F	2
+1F9D1 1F3FC 200D 2696	2
+1F9D1 1F3FD 200D 2696 FE0F	2
+1F9D1 1F3FD 200D 2696	2
+1F9D1 1F3FE 200D 2696 FE0F	2
+1F9D1 1F3FE 200D 2696	2
+1F9D1 1F3FF 200D 2696 FE0F	2
+1F9D1 1F3FF 200D 2696	2
+1F468 200D 2696 FE0F	2
+1F468 200D 2696	2
+1F468 1F3FB 200D 2696 FE0F	2
+1F468 1F3FB 200D 2696	2
+1F468 1F3FC 200D 2696 FE0F	2
+1F468 1F3FC 200D 2696	2
+1F468 1F3FD 200D 2696 FE0F	2
+1F468 1F3FD 200D 2696	2
+1F468 1F3FE 200D 2696 FE0F	2
+1F468 1F3FE 200D 2696	2
+1F468 1F3FF 200D 2696 FE0F	2
+1F468 1F3FF 200D 2696	2
+1F469 200D 2696 FE0F	2
+1F469 200D 2696	2
+1F469 1F3FB 200D 2696 FE0F	2
+1F469 1F3FB 200D 2696	2
+1F469 1F3FC 200D 2696 FE0F	2
+1F469 1F3FC 200D 2696	2
+1F469 1F3FD 200D 2696 FE0F	2
+1F469 1F3FD 200D 2696	2
+1F469 1F3FE 200D 2696 FE0F	2
+1F469 1F3FE 200D 2696	2
+1F469 1F3FF 200D 2696 FE0F	2
+1F469 1F3FF 200D 2696	2
+1F9D1 200D 1F33E	2
+1F9D1 1F3FB 200D 1F33E	2
+1F9D1 1F3FC 200D 1F33E	2
+1F9D1 1F3FD 200D 1F33E	2
+1F9D1 1F3FE 200D 1F33E	2
+1F9D1 1F3FF 200D 1F33E	2
+1F468 200D 1F33E	2
+1F468 1F3FB 200D 1F33E	2
+1F468 1F3FC 200D 1F33E	2
+1F468 1F3FD 200D 1F33E	2
+1F468 1F3FE 200D 1F33E	2
+1F468 1F3FF 200D 1F33E	2
+1F469 200D 1F33E	2
+1F469 1F3FB 200D 1F33E	2
+1F469 1F3FC 200D 1F33E	2
+1F469 1F3FD 200D 1F33E	2
+1F469 1F3FE 200D 1F33E	2
+1F469 1F3FF 200D 1F33E	2
+1F9D1 200D 1F373	2
+1F9D1 1F3FB 200D 1F373	2
+1F9D1 1F3FC 200D 1F373	2
+1F9D1 1F3FD 200D 1F373	2
+1F9D1 1F3FE 200D 1F373	2
+1F9D1 1F3FF 200D 1F373	2
+1F468 200D 1F373	2
+1F468 1F3FB 200D 1F373	2
+1F468 1F3FC 200D 1F373	2
+1F468 1F3FD 200D 1F373	2
+1F468 1F3FE 200D 1F373	2
+1F468 1F3FF 200D 1F373	2
+1F469 200D 1F373	2
+1F469 1F3FB 200D 1F373	2
+1F469 1F3FC 200D 1F373	2
+1F469 1F3FD 200D 1F373	2
+1F469 1F3FE 200D 1F373	2
+1F469 1F3FF 200D 1F373	2
+1F9D1 200D 1F527	2
+1F9D1 1F3FB 200D 1F527	2
+1F9D1 1F3FC 200D 1F527	2
+1F9D1 1F3FD 200D 1F527	2
+1F9D1 1F3FE 200D 1F527	2
+1F9D1 1F3FF 200D 1F527	2
+1F468 200D 1F527	2
+1F468 1F3FB 200D 1F527	2
+1F468 1F3FC 200D 1F527	2
+1F468 1F3FD 200D 1F527	2
+1F468 1F3FE 200D 1F527	2
+1F468 1F3FF 200D 1F527	2
+1F469 200D 1F527	2
+1F469 1F3FB 200D 1F527	2
+1F469 1F3FC 200D 1F527	2
+1F469 1F3FD 200D 1F527	2
+1F469 1F3FE 200D 1F527	2
+1F469 1F3FF 200D 1F527	2
+1F9D1 200D 1F3ED	2
+1F9D1 1F3FB 200D 1F3ED	2
+1F9D1 1F3FC 200D 1F3ED	2
+1F9D1 1F3FD 200D 1F3ED	2
+1F9D1 1F3FE 200D 1F3ED	2
+1F9D1 1F3FF 200D 1F3ED	2
+1F468 200D 1F3ED	2
+1F468 1F3FB 200D 1F3ED	2
+1F468 1F3FC 200D 1F3ED	2
+1F468 1F3FD 200D 1F3ED	2
+1F468 1F3FE 200D 1F3ED	2
+1F468 1F3FF 200D 1F3ED	2
+1F469 200D 1F3ED	2
+1F469 1F3FB 200D 1F3ED	2
+1F469 1F3FC 200D 1F3ED	2
+1F469 1F3FD 200D 1F3ED	2
+1F469 1F3FE 200D 1F3ED	2
+1F469 1F3FF 200D 1F3ED	2
+1F9D1 200D 1F4BC	2
+1F9D1 1F3FB 200D 1F4BC	2
+1F9D1 1F3FC 200D 1F4BC	2
+1F9D1 1F3FD 200D 1F4BC	2
+1F9D1 1F3FE 200D 1F4BC	2
+1F9D1 1F3FF 200D 1F4BC	2
+1F468 200D 1F4BC	2
+1F468 1F3FB 200D 1F4BC	2
+1F468 1F3FC 200D 1F4BC	2
+1F468 1F3FD 200D 1F4BC	2
+1F468 1F3FE 200D 1F4BC	2
+1F468 1F3FF 200D 1F4BC	2
+1F469 200D 1F4BC	2
+1F469 1F3FB 200D 1F4BC	2
+1F469 1F3FC 200D 1F4BC	2
+1F469 1F3FD 200D 1F4BC	2
+1F469 1F3FE 200D 1F4BC	2
+1F469 1F3FF 200D 1F4BC	2
+1F9D1 200D 1F52C	2
+1F9D1 1F3FB 200D 1F52C	2
+1F9D1 1F3FC 200D 1F52C	2
+1F9D1 1F3FD 200D 1F52C	2
+1F9D1 1F3FE 200D 1F52C	2
+1F9D1 1F3FF 200D 1F52C	2
+1F468 200D 1F52C	2
+1F468 1F3FB 200D 1F52C	2
+1F468 1F3FC 200D 1F52C	2
+1F468 1F3FD 200D 1F52C	2
+1F468 1F3FE 200D 1F52C	2
+1F468 1F3FF 200D 1F52C	2
+1F469 200D 1F52C	2
+1F469 1F3FB 200D 1F52C	2
+1F469 1F3FC 200D 1F52C	2
+1F469 1F3FD 200D 1F52C	2
+1F469 1F3FE 200D 1F52C	2
+1F469 1F3FF 200D 1F52C	2
+1F9D1 200D 1F4BB	2
+1F9D1 1F3FB 200D 1F4BB	2
+1F9D1 1F3FC 200D 1F4BB	2
+1F9D1 1F3FD 200D 1F4BB	2
+1F9D1 1F3FE 200D 1F4BB	2
+1F9D1 1F3FF 200D 1F4BB	2
+1F468 200D 1F4BB	2
+1F468 1F3FB 200D 1F4BB	2
+1F468 1F3FC 200D 1F4BB	2
+1F468 1F3FD 200D 1F4BB	2
+1F468 1F3FE 200D 1F4BB	2
+1F468 1F3FF 200D 1F4BB	2
+1F469 200D 1F4BB	2
+1F469 1F3FB 200D 1F4BB	2
+1F469 1F3FC 200D 1F4BB	2
+1F469 1F3FD 200D 1F4BB	2
+1F469 1F3FE 200D 1F4BB	2
+1F469 1F3FF 200D 1F4BB	2
+1F9D1 200D 1F3A4	2
+1F9D1 1F3FB 200D 1F3A4	2
+1F9D1 1F3FC 200D 1F3A4	2
+1F9D1 1F3FD 200D 1F3A4	2
+1F9D1 1F3FE 200D 1F3A4	2
+1F9D1 1F3FF 200D 1F3A4	2
+1F468 200D 1F3A4	2
+1F468 1F3FB 200D 1F3A4	2
+1F468 1F3FC 200D 1F3A4	2
+1F468 1F3FD 200D 1F3A4	2
+1F468 1F3FE 200D 1F3A4	2
+1F468 1F3FF 200D 1F3A4	2
+1F469 200D 1F3A4	2
+1F469 1F3FB 200D 1F3A4	2
+1F469 1F3FC 200D 1F3A4	2
+1F469 1F3FD 200D 1F3A4	2
+1F469 1F3FE 200D 1F3A4	2
+1F469 1F3FF 200D 1F3A4	2
+1F9D1 200D 1F3A8	2
+1F9D1 1F3FB 200D 1F3A8	2
+1F9D1 1F3FC 200D 1F3A8	2
+1F9D1 1F3FD 200D 1F3A8	2
+1F9D1 1F3FE 200D 1F3A8	2
+1F9D1 1F3FF 200D 1F3A8	2
+1F468 200D 1F3A8	2
+1F468 1F3FB 200D 1F3A8	2
+1F468 1F3FC 200D 1F3A8	2
+1F468 1F3FD 200D 1F3A8	2
+1F468 1F3FE 200D 1F3A8	2
+1F468 1F3FF 200D 1F3A8	2
+1F469 200D 1F3A8	2
+1F469 1F3FB 200D 1F3A8	2
+1F469 1F3FC 200D 1F3A8	2
+1F469 1F3FD 200D 1F3A8	2
+1F469 1F3FE 200D 1F3A8	2
+1F469 1F3FF 200D 1F3A8	2
+1F9D1 200D 2708 FE0F	2
+1F9D1 200D 2708	2
+1F9D1 1F3FB 200D 2708 FE0F	2
+1F9D1 1F3FB 200D 2708	2
+1F9D1 1F3FC 200D 2708 FE0F	2
+1F9D1 1F3FC 200D 2708	2
+1F9D1 1F3FD 200D 2708 FE0F	2
+1F9D1 1F3FD 200D 2708	2
+1F9D1 1F3FE 200D 2708 FE0F	2
+1F9D1 1F3FE 200D 2708	2
+1F9D1 1F3FF 200D 2708 FE0F	2
+1F9D1 1F3FF 200D 2708	2
+1F468 200D 2708 FE0F	2
+1F468 200D 2708	2
+1F468 1F3FB 200D 2708 FE0F	2
+1F468 1F3FB 200D 2708	2
+1F468 1F3FC 200D 2708 FE0F	2
+1F468 1F3FC 200D 2708	2
+1F468 1F3FD 200D 2708 FE0F	2
+1F468 1F3FD 200D 2708	2
+1F468 1F3FE 200D 2708 FE0F	2
+1F468 1F3FE 200D 2708	2
+1F468 1F3FF 200D 2708 FE0F	2
+1F468 1F3FF 200D 2708	2
+1F469 200D 2708 FE0F	2
+1F469 200D 2708	2
+1F469 1F3FB 200D 2708 FE0F	2
+1F469 1F3FB 200D 2708	2
+1F469 1F3FC 200D 2708 FE0F	2
+1F469 1F3FC 200D 2708	2
+1F469 1F3FD 200D 2708 FE0F	2
+1F469 1F3FD 200D 2708	2
+1F469 1F3FE 200D 2708 FE0F	2
+1F469 1F3FE 200D 2708	2
+1F469 1F3FF 200D 2708 FE0F	2
+1F469 1F3FF 200D 2708	2
+1F9D1 200D 1F680	2
+1F9D1 1F3FB 200D 1F680	2
+1F9D1 1F3FC 200D 1F680	2
+1F9D1 1F3FD 200D 1F680	2
+1F9D1 1F3FE 200D 1F680	2
+1F9D1 1F3FF 200D 1F680	2
+1F468 200D 1F680	2
+1F468 1F3FB 200D 1F680	2
+1F468 1F3FC 200D 1F680	2
+1F468 1F3FD 200D 1F680	2
+1F468 1F3FE 200D 1F680	2
+1F468 1F3FF 200D 1F680	2
+1F469 200D 1F680	2
+1F469 1F3FB 200D 1F680	2
+1F469 1F3FC 200D 1F680	2
+1F469 1F3FD 200D 1F680	2
+1F469 1F3FE 200D 1F680	2
+1F469 1F3FF 200D 1F680	2
+1F9D1 200D 1F692	2
+1F9D1 1F3FB 200D 1F692	2
+1F9D1 1F3FC 200D 1F692	2
+1F9D1 1F3FD 200D 1F692	2
+1F9D1 1F3FE 200D 1F692	2
+1F9D1 1F3FF 200D 1F692	2
+1F468 200D 1F692	2
+1F468 1F3FB 200D 1F692	2
+1F468 1F3FC 200D 1F692	2
+1F468 1F3FD 200D 1F692	2
+1F468 1F3FE 200D 1F692	2
+1F468 1F3FF 200D 1F692	2
+1F469 200D 1F692	2
+1F469 1F3FB 200D 1F692	2
+1F469 1F3FC 200D 1F692	2
+1F469 1F3FD 200D 1F692	2
+1F469 1F3FE 200D 1F692	2
+1F469 1F3FF 200D 1F692	2
+1F46E	2
+1F46E 1F3FB	2
+1F46E 1F3FC	2
+1F46E 1F3FD	2
+1F46E 1F3FE	2
+1F46E 1F3FF	2
+1F46E 200D 2642 FE0F	2
+1F46E 200D 2642	2
+1F46E 1F3FB 200D 2642 FE0F	2
+1F46E 1F3FB 200D 2642	2
+1F46E 1F3FC 200D 2642 FE0F	2
+1F46E 1F3FC 200D 2642	2
+1F46E 1F3FD 200D 2642 FE0F	2
+1F46E 1F3FD 200D 2642	2
+1F46E 1F3FE 200D 2642 FE0F	2
+1F46E 1F3FE 200D 2642	2
+1F46E 1F3FF 200D 2642 FE0F	2
+1F46E 1F3FF 200D 2642	2
+1F46E 200D 2640 FE0F	2
+1F46E 200D 2640	2
+1F46E 1F3FB 200D 2640 FE0F	2
+1F46E 1F3FB 200D 2640	2
+1F46E 1F3FC 200D 2640 FE0F	2
+1F46E 1F3FC 200D 2640	2
+1F46E 1F3FD 200D 2640 FE0F	2
+1F46E 1F3FD 200D 2640	2
+1F46E 1F3FE 200D 2640 FE0F	2
+1F46E 1F3FE 200D 2640	2
+1F46E 1F3FF 200D 2640 FE0F	2
+1F46E 1F3FF 200D 2640	2
+1F575 FE0F	2
+1F575	1
+1F575 1F3FB	2
+1F575 1F3FC	2
+1F575 1F3FD	2
+1F575 1F3FE	2
+1F575 1F3FF	2
+1F575 FE0F 200D 2642 FE0F	2
+1F575 200D 2642 FE0F	2
+1F575 FE0F 200D 2642	2
+1F575 200D 2642	2
+1F575 1F3FB 200D 2642 FE0F	2
+1F575 1F3FB 200D 2642	2
+1F575 1F3FC 200D 2642 FE0F	2
+1F575 1F3FC 200D 2642	2
+1F575 1F3FD 200D 2642 FE0F	2
+1F575 1F3FD 200D 2642	2
+1F575 1F3FE 200D 2642 FE0F	2
+1F575 1F3FE 200D 2642	2
+1F575 1F3FF 200D 2642 FE0F	2
+1F575 1F3FF 200D 2642	2
+1F575 FE0F 200D 2640 FE0F	2
+1F575 200D 2640 FE0F	2
+1F575 FE0F 200D 2640	2
+1F575 200D 2640	2
+1F575 1F3FB 200D 2640 FE0F	2
+1F575 1F3FB 200D 2640	2
+1F575 1F3FC 200D 2640 FE0F	2
+1F575 1F3FC 200D 2640	2
+1F575 1F3FD 200D 2640 FE0F	2
+1F575 1F3FD 200D 2640	2
+1F575 1F3FE 200D 2640 FE0F	2
+1F575 1F3FE 200D 2640	2
+1F575 1F3FF 200D 2640 FE0F	2
+1F575 1F3FF 200D 2640	2
+1F482	2
+1F482 1F3FB	2
+1F482 1F3FC	2
+1F482 1F3FD	2
+1F482 1F3FE	2
+1F482 1F3FF	2
+1F482 200D 2642 FE0F	2
+1F482 200D 2642	2
+1F482 1F3FB 200D 2642 FE0F	2
+1F482 1F3FB 200D 2642	2
+1F482 1F3FC 200D 2642 FE0F	2
+1F482 1F3FC 200D 2642	2
+1F482 1F3FD 200D 2642 FE0F	2
+1F482 1F3FD 200D 2642	2
+1F482 1F3FE 200D 2642 FE0F	2
+1F482 1F3FE 200D 2642	2
+1F482 1F3FF 200D 2642 FE0F	2
+1F482 1F3FF 200D 2642	2
+1F482 200D 2640 FE0F	2
+1F482 200D 2640	2
+1F482 1F3FB 200D 2640 FE0F	2
+1F482 1F3FB 200D 2640	2
+1F482 1F3FC 200D 2640 FE0F	2
+1F482 1F3FC 200D 2640	2
+1F482 1F3FD 200D 2640 FE0F	2
+1F482 1F3FD 200D 2640	2
+1F482 1F3FE 200D 2640 FE0F	2
+1F482 1F3FE 200D 2640	2
+1F482 1F3FF 200D 2640 FE0F	2
+1F482 1F3FF 200D 2640	2
+1F977	2
+1F977 1F3FB	2
+1F977 1F3FC	2
+1F977 1F3FD	2
+1F977 1F3FE	2
+1F977 1F3FF	2
+1F477	2
+1F477 1F3FB	2
+1F477 1F3FC	2
+1F477 1F3FD	2
+1F477 1F3FE	2
+1F477 1F3FF	2
+1F477 200D 2642 FE0F	2
+1F477 200D 2642	2
+1F477 1F3FB 200D 2642 FE0F	2
+1F477 1F3FB 200D 2642	2
+1F477 1F3FC 200D 2642 FE0F	2
+1F477 1F3FC 200D 2642	2
+1F477 1F3FD 200D 2642 FE0F	2
+1F477 1F3FD 200D 2642	2
+1F477 1F3FE 200D 2642 FE0F	2
+1F477 1F3FE 200D 2642	2
+1F477 1F3FF 200D 2642 FE0F	2
+1F477 1F3FF 200D 2642	2
+1F477 200D 2640 FE0F	2
+1F477 200D 2640	2
+1F477 1F3FB 200D 2640 FE0F	2
+1F477 1F3FB 200D 2640	2
+1F477 1F3FC 200D 2640 FE0F	2
+1F477 1F3FC 200D 2640	2
+1F477 1F3FD 200D 2640 FE0F	2
+1F477 1F3FD 200D 2640	2
+1F477 1F3FE 200D 2640 FE0F	2
+1F477 1F3FE 200D 2640	2
+1F477 1F3FF 200D 2640 FE0F	2
+1F477 1F3FF 200D 2640	2
+1FAC5	2
+1FAC5 1F3FB	2
+1FAC5 1F3FC	2
+1FAC5 1F3FD	2
+1FAC5 1F3FE	2
+1FAC5 1F3FF	2
+1F934	2
+1F934 1F3FB	2
+1F934 1F3FC	2
+1F934 1F3FD	2
+1F934 1F3FE	2
+1F934 1F3FF	2
+1F478	2
+1F478 1F3FB	2
+1F478 1F3FC	2
+1F478 1F3FD	2
+1F478 1F3FE	2
+1F478 1F3FF	2
+1F473	2
+1F473 1F3FB	2
+1F473 1F3FC	2
+1F473 1F3FD	2
+1F473 1F3FE	2
+1F473 1F3FF	2
+1F473 200D 2642 FE0F	2
+1F473 200D 2642	2
+1F473 1F3FB 200D 2642 FE0F	2
+1F473 1F3FB 200D 2642	2
+1F473 1F3FC 200D 2642 FE0F	2
+1F473 1F3FC 200D 2642	2
+1F473 1F3FD 200D 2642 FE0F	2
+1F473 1F3FD 200D 2642	2
+1F473 1F3FE 200D 2642 FE0F	2
+1F473 1F3FE 200D 2642	2
+1F473 1F3FF 200D 2642 FE0F	2
+1F473 1F3FF 200D 2642	2
+1F473 200D 2640 FE0F	2
+1F473 200D 2640	2
+1F473 1F3FB 200D 2640 FE0F	2
+1F473 1F3FB 200D 2640	2
+1F473 1F3FC 200D 2640 FE0F	2
+1F473 1F3FC 200D 2640	2
+1F473 1F3FD 200D 2640 FE0F	2
+1F473 1F3FD 200D 2640	2
+1F473 1F3FE 200D 2640 FE0F	2
+1F473 1F3FE 200D 2640	2
+1F473 1F3FF 200D 2640 FE0F	2
+1F473 1F3FF 200D 2640	2
+1F472	2
+1F472 1F3FB	2
+1F472 1F3FC	2
+1F472 1F3FD	2
+1F472 1F3FE	2
+1F472 1F3FF	2
+1F9D5	2
+1F9D5 1F3FB	2
+1F9D5 1F3FC	2
+1F9D5 1F3FD	2
+1F9D5 1F3FE	2
+1F9D5 1F3FF	2
+1F935	2
+1F935 1F3FB	2
+1F935 1F3FC	2
+1F935 1F3FD	2
+1F935 1F3FE	2
+1F935 1F3FF	2
+1F935 200D 2642 FE0F	2
+1F935 200D 2642	2
+1F935 1F3FB 200D 2642 FE0F	2
+1F935 1F3FB 200D 2642	2
+1F935 1F3FC 200D 2642 FE0F	2
+1F935 1F3FC 200D 2642	2
+1F935 1F3FD 200D 2642 FE0F	2
+1F935 1F3FD 200D 2642	2
+1F935 1F3FE 200D 2642 FE0F	2
+1F935 1F3FE 200D 2642	2
+1F935 1F3FF 200D 2642 FE0F	2
+1F935 1F3FF 200D 2642	2
+1F935 200D 2640 FE0F	2
+1F935 200D 2640	2
+1F935 1F3FB 200D 2640 FE0F	2
+1F935 1F3FB 200D 2640	2
+1F935 1F3FC 200D 2640 FE0F	2
+1F935 1F3FC 200D 2640	2
+1F935 1F3FD 200D 2640 FE0F	2
+1F935 1F3FD 200D 2640	2
+1F935 1F3FE 200D 2640 FE0F	2
+1F935 1F3FE 200D 2640	2
+1F935 1F3FF 200D 2640 FE0F	2
+1F935 1F3FF 200D 2640	2
+1F470	2
+1F470 1F3FB	2
+1F470 1F3FC	2
+1F470 1F3FD	2
+1F470 1F3FE	2
+1F470 1F3FF	2
+1F470 200D 2642 FE0F	2
+1F470 200D 2642	2
+1F470 1F3FB 200D 2642 FE0F	2
+1F470 1F3FB 200D 2642	2
+1F470 1F3FC 200D 2642 FE0F	2
+1F470 1F3FC 200D 2642	2
+1F470 1F3FD 200D 2642 FE0F	2
+1F470 1F3FD 200D 2642	2
+1F470 1F3FE 200D 2642 FE0F	2
+1F470 1F3FE 200D 2642	2
+1F470 1F3FF 200D 2642 FE0F	2
+1F470 1F3FF 200D 2642	2
+1F470 200D 2640 FE0F	2
+1F470 200D 2640	2
+1F470 1F3FB 200D 2640 FE0F	2
+1F470 1F3FB 200D 2640	2
+1F470 1F3FC 200D 2640 FE0F	2
+1F470 1F3FC 200D 2640	2
+1F470 1F3FD 200D 2640 FE0F	2
+1F470 1F3FD 200D 2640	2
+1F470 1F3FE 200D 2640 FE0F	2
+1F470 1F3FE 200D 2640	2
+1F470 1F3FF 200D 2640 FE0F	2
+1F470 1F3FF 200D 2640	2
+1F930	2
+1F930 1F3FB	2
+1F930 1F3FC	2
+1F930 1F3FD	2
+1F930 1F3FE	2
+1F930 1F3FF	2
+1FAC3	2
+1FAC3 1F3FB	2
+1FAC3 1F3FC	2
+1FAC3 1F3FD	2
+1FAC3 1F3FE	2
+1FAC3 1F3FF	2
+1FAC4	2
+1FAC4 1F3FB	2
+1FAC4 1F3FC	2
+1FAC4 1F3FD	2
+1FAC4 1F3FE	2
+1FAC4 1F3FF	2
+1F931	2
+1F931 1F3FB	2
+1F931 1F3FC	2
+1F931 1F3FD	2
+1F931 1F3FE	2
+1F931 1F3FF	2
+1F469 200D 1F37C	2
+1F469 1F3FB 200D 1F37C	2
+1F469 1F3FC 200D 1F37C	2
+1F469 1F3FD 200D 1F37C	2
+1F469 1F3FE 200D 1F37C	2
+1F469 1F3FF 200D 1F37C	2
+1F468 200D 1F37C	2
+1F468 1F3FB 200D 1F37C	2
+1F468 1F3FC 200D 1F37C	2
+1F468 1F3FD 200D 1F37C	2
+1F468 1F3FE 200D 1F37C	2
+1F468 1F3FF 200D 1F37C	2
+1F9D1 200D 1F37C	2
+1F9D1 1F3FB 200D 1F37C	2
+1F9D1 1F3FC 200D 1F37C	2
+1F9D1 1F3FD 200D 1F37C	2
+1F9D1 1F3FE 200D 1F37C	2
+1F9D1 1F3FF 200D 1F37C	2
+1F47C	2
+1F47C 1F3FB	2
+1F47C 1F3FC	2
+1F47C 1F3FD	2
+1F47C 1F3FE	2
+1F47C 1F3FF	2
+1F385	2
+1F385 1F3FB	2
+1F385 1F3FC	2
+1F385 1F3FD	2
+1F385 1F3FE	2
+1F385 1F3FF	2
+1F936	2
+1F936 1F3FB	2
+1F936 1F3FC	2
+1F936 1F3FD	2
+1F936 1F3FE	2
+1F936 1F3FF	2
+1F9D1 200D 1F384	2
+1F9D1 1F3FB 200D 1F384	2
+1F9D1 1F3FC 200D 1F384	2
+1F9D1 1F3FD 200D 1F384	2
+1F9D1 1F3FE 200D 1F384	2
+1F9D1 1F3FF 200D 1F384	2
+1F9B8	2
+1F9B8 1F3FB	2
+1F9B8 1F3FC	2
+1F9B8 1F3FD	2
+1F9B8 1F3FE	2
+1F9B8 1F3FF	2
+1F9B8 200D 2642 FE0F	2
+1F9B8 200D 2642	2
+1F9B8 1F3FB 200D 2642 FE0F	2
+1F9B8 1F3FB 200D 2642	2
+1F9B8 1F3FC 200D 2642 FE0F	2
+1F9B8 1F3FC 200D 2642	2
+1F9B8 1F3FD 200D 2642 FE0F	2
+1F9B8 1F3FD 200D 2642	2
+1F9B8 1F3FE 200D 2642 FE0F	2
+1F9B8 1F3FE 200D 2642	2
+1F9B8 1F3FF 200D 2642 FE0F	2
+1F9B8 1F3FF 200D 2642	2
+1F9B8 200D 2640 FE0F	2
+1F9B8 200D 2640	2
+1F9B8 1F3FB 200D 2640 FE0F	2
+1F9B8 1F3FB 200D 2640	2
+1F9B8 1F3FC 200D 2640 FE0F	2
+1F9B8 1F3FC 200D 2640	2
+1F9B8 1F3FD 200D 2640 FE0F	2
+1F9B8 1F3FD 200D 2640	2
+1F9B8 1F3FE 200D 2640 FE0F	2
+1F9B8 1F3FE 200D 2640	2
+1F9B8 1F3FF 200D 2640 FE0F	2
+1F9B8 1F3FF 200D 2640	2
+1F9B9	2
+1F9B9 1F3FB	2
+1F9B9 1F3FC	2
+1F9B9 1F3FD	2
+1F9B9 1F3FE	2
+1F9B9 1F3FF	2
+1F9B9 200D 2642 FE0F	2
+1F9B9 200D 2642	2
+1F9B9 1F3FB 200D 2642 FE0F	2
+1F9B9 1F3FB 200D 2642	2
+1F9B9 1F3FC 200D 2642 FE0F	2
+1F9B9 1F3FC 200D 2642	2
+1F9B9 1F3FD 200D 2642 FE0F	2
+1F9B9 1F3FD 200D 2642	2
+1F9B9 1F3FE 200D 2642 FE0F	2
+1F9B9 1F3FE 200D 2642	2
+1F9B9 1F3FF 200D 2642 FE0F	2
+1F9B9 1F3FF 200D 2642	2
+1F9B9 200D 2640 FE0F	2
+1F9B9 200D 2640	2
+1F9B9 1F3FB 200D 2640 FE0F	2
+1F9B9 1F3FB 200D 2640	2
+1F9B9 1F3FC 200D 2640 FE0F	2
+1F9B9 1F3FC 200D 2640	2
+1F9B9 1F3FD 200D 2640 FE0F	2
+1F9B9 1F3FD 200D 2640	2
+1F9B9 1F3FE 200D 2640 FE0F	2
+1F9B9 1F3FE 200D 2640	2
+1F9B9 1F3FF 200D 2640 FE0F	2
+1F9B9 1F3FF 200D 2640	2
+1F9D9	2
+1F9D9 1F3FB	2
+1F9D9 1F3FC	2
+1F9D9 1F3FD	2
+1F9D9 1F3FE	2
+1F9D9 1F3FF	2
+1F9D9 200D 2642 FE0F	2
+1F9D9 200D 2642	2
+1F9D9 1F3FB 200D 2642 FE0F	2
+1F9D9 1F3FB 200D 2642	2
+1F9D9 1F3FC 200D 2642 FE0F	2
+1F9D9 1F3FC 200D 2642	2
+1F9D9 1F3FD 200D 2642 FE0F	2
+1F9D9 1F3FD 200D 2642	2
+1F9D9 1F3FE 200D 2642 FE0F	2
+1F9D9 1F3FE 200D 2642	2
+1F9D9 1F3FF 200D 2642 FE0F	2
+1F9D9 1F3FF 200D 2642	2
+1F9D9 200D 2640 FE0F	2
+1F9D9 200D 2640	2
+1F9D9 1F3FB 200D 2640 FE0F	2
+1F9D9 1F3FB 200D 2640	2
+1F9D9 1F3FC 200D 2640 FE0F	2
+1F9D9 1F3FC 200D 2640	2
+1F9D9 1F3FD 200D 2640 FE0F	2
+1F9D9 1F3FD 200D 2640	2
+1F9D9 1F3FE 200D 2640 FE0F	2
+1F9D9 1F3FE 200D 2640	2
+1F9D9 1F3FF 200D 2640 FE0F	2
+1F9D9 1F3FF 200D 2640	2
+1F9DA	2
+1F9DA 1F3FB	2
+1F9DA 1F3FC	2
+1F9DA 1F3FD	2
+1F9DA 1F3FE	2
+1F9DA 1F3FF	2
+1F9DA 200D 2642 FE0F	2
+1F9DA 200D 2642	2
+1F9DA 1F3FB 200D 2642 FE0F	2
+1F9DA 1F3FB 200D 2642	2
+1F9DA 1F3FC 200D 2642 FE0F	2
+1F9DA 1F3FC 200D 2642	2
+1F9DA 1F3FD 200D 2642 FE0F	2
+1F9DA 1F3FD 200D 2642	2
+1F9DA 1F3FE 200D 2642 FE0F	2
+1F9DA 1F3FE 200D 2642	2
+1F9DA 1F3FF 200D 2642 FE0F	2
+1F9DA 1F3FF 200D 2642	2
+1F9DA 200D 2640 FE0F	2
+1F9DA 200D 2640	2
+1F9DA 1F3FB 200D 2640 FE0F	2
+1F9DA 1F3FB 200D 2640	2
+1F9DA 1F3FC 200D 2640 FE0F	2
+1F9DA 1F3FC 200D 2640	2
+1F9DA 1F3FD 200D 2640 FE0F	2
+1F9DA 1F3FD 200D 2640	2
+1F9DA 1F3FE 200D 2640 FE0F	2
+1F9DA 1F3FE 200D 2640	2
+1F9DA 1F3FF 200D 2640 FE0F	2
+1F9DA 1F3FF 200D 2640	2
+1F9DB	2
+1F9DB 1F3FB	2
+1F9DB 1F3FC	2
+1F9DB 1F3FD	2
+1F9DB 1F3FE	2
+1F9DB 1F3FF	2
+1F9DB 200D 2642 FE0F	2
+1F9DB 200D 2642	2
+1F9DB 1F3FB 200D 2642 FE0F	2
+1F9DB 1F3FB 200D 2642	2
+1F9DB 1F3FC 200D 2642 FE0F	2
+1F9DB 1F3FC 200D 2642	2
+1F9DB 1F3FD 200D 2642 FE0F	2
+1F9DB 1F3FD 200D 2642	2
+1F9DB 1F3FE 200D 2642 FE0F	2
+1F9DB 1F3FE 200D 2642	2
+1F9DB 1F3FF 200D 2642 FE0F	2
+1F9DB 1F3FF 200D 2642	2
+1F9DB 200D 2640 FE0F	2
+1F9DB 200D 2640	2
+1F9DB 1F3FB 200D 2640 FE0F	2
+1F9DB 1F3FB 200D 2640	2
+1F9DB 1F3FC 200D 2640 FE0F	2
+1F9DB 1F3FC 200D 2640	2
+1F9DB 1F3FD 200D 2640 FE0F	2
+1F9DB 1F3FD 200D 2640	2
+1F9DB 1F3FE 200D 2640 FE0F	2
+1F9DB 1F3FE 200D 2640	2
+1F9DB 1F3FF 200D 2640 FE0F	2
+1F9DB 1F3FF 200D 2640	2
+1F9DC	2
+1F9DC 1F3FB	2
+1F9DC 1F3FC	2
+1F9DC 1F3FD	2
+1F9DC 1F3FE	2
+1F9DC 1F3FF	2
+1F9DC 200D 2642 FE0F	2
+1F9DC 200D 2642	2
+1F9DC 1F3FB 200D 2642 FE0F	2
+1F9DC 1F3FB 200D 2642	2
+1F9DC 1F3FC 200D 2642 FE0F	2
+1F9DC 1F3FC 200D 2642	2
+1F9DC 1F3FD 200D 2642 FE0F	2
+1F9DC 1F3FD 200D 2642	2
+1F9DC 1F3FE 200D 2642 FE0F	2
+1F9DC 1F3FE 200D 2642	2
+1F9DC 1F3FF 200D 2642 FE0F	2
+1F9DC 1F3FF 200D 2642	2
+1F9DC 200D 2640 FE0F	2
+1F9DC 200D 2640	2
+1F9DC 1F3FB 200D 2640 FE0F	2
+1F9DC 1F3FB 200D 2640	2
+1F9DC 1F3FC 200D 2640 FE0F	2
+1F9DC 1F3FC 200D 2640	2
+1F9DC 1F3FD 200D 2640 FE0F	2
+1F9DC 1F3FD 200D 2640	2
+1F9DC 1F3FE 200D 2640 FE0F	2
+1F9DC 1F3FE 200D 2640	2
+1F9DC 1F3FF 200D 2640 FE0F	2
+1F9DC 1F3FF 200D 2640	2
+1F9DD	2
+1F9DD 1F3FB	2
+1F9DD 1F3FC	2
+1F9DD 1F3FD	2
+1F9DD 1F3FE	2
+1F9DD 1F3FF	2
+1F9DD 200D 2642 FE0F	2
+1F9DD 200D 2642	2
+1F9DD 1F3FB 200D 2642 FE0F	2
+1F9DD 1F3FB 200D 2642	2
+1F9DD 1F3FC 200D 2642 FE0F	2
+1F9DD 1F3FC 200D 2642	2
+1F9DD 1F3FD 200D 2642 FE0F	2
+1F9DD 1F3FD 200D 2642	2
+1F9DD 1F3FE 200D 2642 FE0F	2
+1F9DD 1F3FE 200D 2642	2
+1F9DD 1F3FF 200D 2642 FE0F	2
+1F9DD 1F3FF 200D 2642	2
+1F9DD 200D 2640 FE0F	2
+1F9DD 200D 2640	2
+1F9DD 1F3FB 200D 2640 FE0F	2
+1F9DD 1F3FB 200D 2640	2
+1F9DD 1F3FC 200D 2640 FE0F	2
+1F9DD 1F3FC 200D 2640	2
+1F9DD 1F3FD 200D 2640 FE0F	2
+1F9DD 1F3FD 200D 2640	2
+1F9DD 1F3FE 200D 2640 FE0F	2
+1F9DD 1F3FE 200D 2640	2
+1F9DD 1F3FF 200D 2640 FE0F	2
+1F9DD 1F3FF 200D 2640	2
+1F9DE	2
+1F9DE 200D 2642 FE0F	2
+1F9DE 200D 2642	2
+1F9DE 200D 2640 FE0F	2
+1F9DE 200D 2640	2
+1F9DF	2
+1F9DF 200D 2642 FE0F	2
+1F9DF 200D 2642	2
+1F9DF 200D 2640 FE0F	2
+1F9DF 200D 2640	2
+1F9CC	2
+1FAC8	2
+1F486	2
+1F486 1F3FB	2
+1F486 1F3FC	2
+1F486 1F3FD	2
+1F486 1F3FE	2
+1F486 1F3FF	2
+1F486 200D 2642 FE0F	2
+1F486 200D 2642	2
+1F486 1F3FB 200D 2642 FE0F	2
+1F486 1F3FB 200D 2642	2
+1F486 1F3FC 200D 2642 FE0F	2
+1F486 1F3FC 200D 2642	2
+1F486 1F3FD 200D 2642 FE0F	2
+1F486 1F3FD 200D 2642	2
+1F486 1F3FE 200D 2642 FE0F	2
+1F486 1F3FE 200D 2642	2
+1F486 1F3FF 200D 2642 FE0F	2
+1F486 1F3FF 200D 2642	2
+1F486 200D 2640 FE0F	2
+1F486 200D 2640	2
+1F486 1F3FB 200D 2640 FE0F	2
+1F486 1F3FB 200D 2640	2
+1F486 1F3FC 200D 2640 FE0F	2
+1F486 1F3FC 200D 2640	2
+1F486 1F3FD 200D 2640 FE0F	2
+1F486 1F3FD 200D 2640	2
+1F486 1F3FE 200D 2640 FE0F	2
+1F486 1F3FE 200D 2640	2
+1F486 1F3FF 200D 2640 FE0F	2
+1F486 1F3FF 200D 2640	2
+1F487	2
+1F487 1F3FB	2
+1F487 1F3FC	2
+1F487 1F3FD	2
+1F487 1F3FE	2
+1F487 1F3FF	2
+1F487 200D 2642 FE0F	2
+1F487 200D 2642	2
+1F487 1F3FB 200D 2642 FE0F	2
+1F487 1F3FB 200D 2642	2
+1F487 1F3FC 200D 2642 FE0F	2
+1F487 1F3FC 200D 2642	2
+1F487 1F3FD 200D 2642 FE0F	2
+1F487 1F3FD 200D 2642	2
+1F487 1F3FE 200D 2642 FE0F	2
+1F487 1F3FE 200D 2642	2
+1F487 1F3FF 200D 2642 FE0F	2
+1F487 1F3FF 200D 2642	2
+1F487 200D 2640 FE0F	2
+1F487 200D 2640	2
+1F487 1F3FB 200D 2640 FE0F	2
+1F487 1F3FB 200D 2640	2
+1F487 1F3FC 200D 2640 FE0F	2
+1F487 1F3FC 200D 2640	2
+1F487 1F3FD 200D 2640 FE0F	2
+1F487 1F3FD 200D 2640	2
+1F487 1F3FE 200D 2640 FE0F	2
+1F487 1F3FE 200D 2640	2
+1F487 1F3FF 200D 2640 FE0F	2
+1F487 1F3FF 200D 2640	2
+1F6B6	2
+1F6B6 1F3FB	2
+1F6B6 1F3FC	2
+1F6B6 1F3FD	2
+1F6B6 1F3FE	2
+1F6B6 1F3FF	2
+1F6B6 200D 2642 FE0F	2
+1F6B6 200D 2642	2
+1F6B6 1F3FB 200D 2642 FE0F	2
+1F6B6 1F3FB 200D 2642	2
+1F6B6 1F3FC 200D 2642 FE0F	2
+1F6B6 1F3FC 200D 2642	2
+1F6B6 1F3FD 200D 2642 FE0F	2
+1F6B6 1F3FD 200D 2642	2
+1F6B6 1F3FE 200D 2642 FE0F	2
+1F6B6 1F3FE 200D 2642	2
+1F6B6 1F3FF 200D 2642 FE0F	2
+1F6B6 1F3FF 200D 2642	2
+1F6B6 200D 2640 FE0F	2
+1F6B6 200D 2640	2
+1F6B6 1F3FB 200D 2640 FE0F	2
+1F6B6 1F3FB 200D 2640	2
+1F6B6 1F3FC 200D 2640 FE0F	2
+1F6B6 1F3FC 200D 2640	2
+1F6B6 1F3FD 200D 2640 FE0F	2
+1F6B6 1F3FD 200D 2640	2
+1F6B6 1F3FE 200D 2640 FE0F	2
+1F6B6 1F3FE 200D 2640	2
+1F6B6 1F3FF 200D 2640 FE0F	2
+1F6B6 1F3FF 200D 2640	2
+1F6B6 200D 27A1 FE0F	2
+1F6B6 200D 27A1	2
+1F6B6 1F3FB 200D 27A1 FE0F	2
+1F6B6 1F3FB 200D 27A1	2
+1F6B6 1F3FC 200D 27A1 FE0F	2
+1F6B6 1F3FC 200D 27A1	2
+1F6B6 1F3FD 200D 27A1 FE0F	2
+1F6B6 1F3FD 200D 27A1	2
+1F6B6 1F3FE 200D 27A1 FE0F	2
+1F6B6 1F3FE 200D 27A1	2
+1F6B6 1F3FF 200D 27A1 FE0F	2
+1F6B6 1F3FF 200D 27A1	2
+1F6B6 200D 2640 FE0F 200D 27A1 FE0F	2
+1F6B6 200D 2640 200D 27A1 FE0F	2
+1F6B6 200D 2640 FE0F 200D 27A1	2
+1F6B6 200D 2640 200D 27A1	2
+1F6B6 1F3FB 200D 2640 FE0F 200D 27A1 FE0F	2
+1F6B6 1F3FB 200D 2640 200D 27A1 FE0F	2
+1F6B6 1F3FB 200D 2640 FE0F 200D 27A1	2
+1F6B6 1F3FB 200D 2640 200D 27A1	2
+1F6B6 1F3FC 200D 2640 FE0F 200D 27A1 FE0F	2
+1F6B6 1F3FC 200D 2640 200D 27A1 FE0F	2
+1F6B6 1F3FC 200D 2640 FE0F 200D 27A1	2
+1F6B6 1F3FC 200D 2640 200D 27A1	2
+1F6B6 1F3FD 200D 2640 FE0F 200D 27A1 FE0F	2
+1F6B6 1F3FD 200D 2640 200D 27A1 FE0F	2
+1F6B6 1F3FD 200D 2640 FE0F 200D 27A1	2
+1F6B6 1F3FD 200D 2640 200D 27A1	2
+1F6B6 1F3FE 200D 2640 FE0F 200D 27A1 FE0F	2
+1F6B6 1F3FE 200D 2640 200D 27A1 FE0F	2
+1F6B6 1F3FE 200D 2640 FE0F 200D 27A1	2
+1F6B6 1F3FE 200D 2640 200D 27A1	2
+1F6B6 1F3FF 200D 2640 FE0F 200D 27A1 FE0F	2
+1F6B6 1F3FF 200D 2640 200D 27A1 FE0F	2
+1F6B6 1F3FF 200D 2640 FE0F 200D 27A1	2
+1F6B6 1F3FF 200D 2640 200D 27A1	2
+1F6B6 200D 2642 FE0F 200D 27A1 FE0F	2
+1F6B6 200D 2642 200D 27A1 FE0F	2
+1F6B6 200D 2642 FE0F 200D 27A1	2
+1F6B6 200D 2642 200D 27A1	2
+1F6B6 1F3FB 200D 2642 FE0F 200D 27A1 FE0F	2
+1F6B6 1F3FB 200D 2642 200D 27A1 FE0F	2
+1F6B6 1F3FB 200D 2642 FE0F 200D 27A1	2
+1F6B6 1F3FB 200D 2642 200D 27A1	2
+1F6B6 1F3FC 200D 2642 FE0F 200D 27A1 FE0F	2
+1F6B6 1F3FC 200D 2642 200D 27A1 FE0F	2
+1F6B6 1F3FC 200D 2642 FE0F 200D 27A1	2
+1F6B6 1F3FC 200D 2642 200D 27A1	2
+1F6B6 1F3FD 200D 2642 FE0F 200D 27A1 FE0F	2
+1F6B6 1F3FD 200D 2642 200D 27A1 FE0F	2
+1F6B6 1F3FD 200D 2642 FE0F 200D 27A1	2
+1F6B6 1F3FD 200D 2642 200D 27A1	2
+1F6B6 1F3FE 200D 2642 FE0F 200D 27A1 FE0F	2
+1F6B6 1F3FE 200D 2642 200D 27A1 FE0F	2
+1F6B6 1F3FE 200D 2642 FE0F 200D 27A1	2
+1F6B6 1F3FE 200D 2642 200D 27A1	2
+1F6B6 1F3FF 200D 2642 FE0F 200D 27A1 FE0F	2
+1F6B6 1F3FF 200D 2642 200D 27A1 FE0F	2
+1F6B6 1F3FF 200D 2642 FE0F 200D 27A1	2
+1F6B6 1F3FF 200D 2642 200D 27A1	2
+1F9CD	2
+1F9CD 1F3FB	2
+1F9CD 1F3FC	2
+1F9CD 1F3FD	2
+1F9CD 1F3FE	2
+1F9CD 1F3FF	2
+1F9CD 200D 2642 FE0F	2
+1F9CD 200D 2642	2
+1F9CD 1F3FB 200D 2642 FE0F	2
+1F9CD 1F3FB 200D 2642	2
+1F9CD 1F3FC 200D 2642 FE0F	2
+1F9CD 1F3FC 200D 2642	2
+1F9CD 1F3FD 200D 2642 FE0F	2
+1F9CD 1F3FD 200D 2642	2
+1F9CD 1F3FE 200D 2642 FE0F	2
+1F9CD 1F3FE 200D 2642	2
+1F9CD 1F3FF 200D 2642 FE0F	2
+1F9CD 1F3FF 200D 2642	2
+1F9CD 200D 2640 FE0F	2
+1F9CD 200D 2640	2
+1F9CD 1F3FB 200D 2640 FE0F	2
+1F9CD 1F3FB 200D 2640	2
+1F9CD 1F3FC 200D 2640 FE0F	2
+1F9CD 1F3FC 200D 2640	2
+1F9CD 1F3FD 200D 2640 FE0F	2
+1F9CD 1F3FD 200D 2640	2
+1F9CD 1F3FE 200D 2640 FE0F	2
+1F9CD 1F3FE 200D 2640	2
+1F9CD 1F3FF 200D 2640 FE0F	2
+1F9CD 1F3FF 200D 2640	2
+1F9CE	2
+1F9CE 1F3FB	2
+1F9CE 1F3FC	2
+1F9CE 1F3FD	2
+1F9CE 1F3FE	2
+1F9CE 1F3FF	2
+1F9CE 200D 2642 FE0F	2
+1F9CE 200D 2642	2
+1F9CE 1F3FB 200D 2642 FE0F	2
+1F9CE 1F3FB 200D 2642	2
+1F9CE 1F3FC 200D 2642 FE0F	2
+1F9CE 1F3FC 200D 2642	2
+1F9CE 1F3FD 200D 2642 FE0F	2
+1F9CE 1F3FD 200D 2642	2
+1F9CE 1F3FE 200D 2642 FE0F	2
+1F9CE 1F3FE 200D 2642	2
+1F9CE 1F3FF 200D 2642 FE0F	2
+1F9CE 1F3FF 200D 2642	2
+1F9CE 200D 2640 FE0F	2
+1F9CE 200D 2640	2
+1F9CE 1F3FB 200D 2640 FE0F	2
+1F9CE 1F3FB 200D 2640	2
+1F9CE 1F3FC 200D 2640 FE0F	2
+1F9CE 1F3FC 200D 2640	2
+1F9CE 1F3FD 200D 2640 FE0F	2
+1F9CE 1F3FD 200D 2640	2
+1F9CE 1F3FE 200D 2640 FE0F	2
+1F9CE 1F3FE 200D 2640	2
+1F9CE 1F3FF 200D 2640 FE0F	2
+1F9CE 1F3FF 200D 2640	2
+1F9CE 200D 27A1 FE0F	2
+1F9CE 200D 27A1	2
+1F9CE 1F3FB 200D 27A1 FE0F	2
+1F9CE 1F3FB 200D 27A1	2
+1F9CE 1F3FC 200D 27A1 FE0F	2
+1F9CE 1F3FC 200D 27A1	2
+1F9CE 1F3FD 200D 27A1 FE0F	2
+1F9CE 1F3FD 200D 27A1	2
+1F9CE 1F3FE 200D 27A1 FE0F	2
+1F9CE 1F3FE 200D 27A1	2
+1F9CE 1F3FF 200D 27A1 FE0F	2
+1F9CE 1F3FF 200D 27A1	2
+1F9CE 200D 2640 FE0F 200D 27A1 FE0F	2
+1F9CE 200D 2640 200D 27A1 FE0F	2
+1F9CE 200D 2640 FE0F 200D 27A1	2
+1F9CE 200D 2640 200D 27A1	2
+1F9CE 1F3FB 200D 2640 FE0F 200D 27A1 FE0F	2
+1F9CE 1F3FB 200D 2640 200D 27A1 FE0F	2
+1F9CE 1F3FB 200D 2640 FE0F 200D 27A1	2
+1F9CE 1F3FB 200D 2640 200D 27A1	2
+1F9CE 1F3FC 200D 2640 FE0F 200D 27A1 FE0F	2
+1F9CE 1F3FC 200D 2640 200D 27A1 FE0F	2
+1F9CE 1F3FC 200D 2640 FE0F 200D 27A1	2
+1F9CE 1F3FC 200D 2640 200D 27A1	2
+1F9CE 1F3FD 200D 2640 FE0F 200D 27A1 FE0F	2
+1F9CE 1F3FD 200D 2640 200D 27A1 FE0F	2
+1F9CE 1F3FD 200D 2640 FE0F 200D 27A1	2
+1F9CE 1F3FD 200D 2640 200D 27A1	2
+1F9CE 1F3FE 200D 2640 FE0F 200D 27A1 FE0F	2
+1F9CE 1F3FE 200D 2640 200D 27A1 FE0F	2
+1F9CE 1F3FE 200D 2640 FE0F 200D 27A1	2
+1F9CE 1F3FE 200D 2640 200D 27A1	2
+1F9CE 1F3FF 200D 2640 FE0F 200D 27A1 FE0F	2
+1F9CE 1F3FF 200D 2640 200D 27A1 FE0F	2
+1F9CE 1F3FF 200D 2640 FE0F 200D 27A1	2
+1F9CE 1F3FF 200D 2640 200D 27A1	2
+1F9CE 200D 2642 FE0F 200D 27A1 FE0F	2
+1F9CE 200D 2642 200D 27A1 FE0F	2
+1F9CE 200D 2642 FE0F 200D 27A1	2
+1F9CE 200D 2642 200D 27A1	2
+1F9CE 1F3FB 200D 2642 FE0F 200D 27A1 FE0F	2
+1F9CE 1F3FB 200D 2642 200D 27A1 FE0F	2
+1F9CE 1F3FB 200D 2642 FE0F 200D 27A1	2
+1F9CE 1F3FB 200D 2642 200D 27A1	2
+1F9CE 1F3FC 200D 2642 FE0F 200D 27A1 FE0F	2
+1F9CE 1F3FC 200D 2642 200D 27A1 FE0F	2
+1F9CE 1F3FC 200D 2642 FE0F 200D 27A1	2
+1F9CE 1F3FC 200D 2642 200D 27A1	2
+1F9CE 1F3FD 200D 2642 FE0F 200D 27A1 FE0F	2
+1F9CE 1F3FD 200D 2642 200D 27A1 FE0F	2
+1F9CE 1F3FD 200D 2642 FE0F 200D 27A1	2
+1F9CE 1F3FD 200D 2642 200D 27A1	2
+1F9CE 1F3FE 200D 2642 FE0F 200D 27A1 FE0F	2
+1F9CE 1F3FE 200D 2642 200D 27A1 FE0F	2
+1F9CE 1F3FE 200D 2642 FE0F 200D 27A1	2
+1F9CE 1F3FE 200D 2642 200D 27A1	2
+1F9CE 1F3FF 200D 2642 FE0F 200D 27A1 FE0F	2
+1F9CE 1F3FF 200D 2642 200D 27A1 FE0F	2
+1F9CE 1F3FF 200D 2642 FE0F 200D 27A1	2
+1F9CE 1F3FF 200D 2642 200D 27A1	2
+1F9D1 200D 1F9AF	2
+1F9D1 1F3FB 200D 1F9AF	2
+1F9D1 1F3FC 200D 1F9AF	2
+1F9D1 1F3FD 200D 1F9AF	2
+1F9D1 1F3FE 200D 1F9AF	2
+1F9D1 1F3FF 200D 1F9AF	2
+1F9D1 200D 1F9AF 200D 27A1 FE0F	2
+1F9D1 200D 1F9AF 200D 27A1	2
+1F9D1 1F3FB 200D 1F9AF 200D 27A1 FE0F	2
+1F9D1 1F3FB 200D 1F9AF 200D 27A1	2
+1F9D1 1F3FC 200D 1F9AF 200D 27A1 FE0F	2
+1F9D1 1F3FC 200D 1F9AF 200D 27A1	2
+1F9D1 1F3FD 200D 1F9AF 200D 27A1 FE0F	2
+1F9D1 1F3FD 200D 1F9AF 200D 27A1	2
+1F9D1 1F3FE 200D 1F9AF 200D 27A1 FE0F	2
+1F9D1 1F3FE 200D 1F9AF 200D 27A1	2
+1F9D1 1F3FF 200D 1F9AF 200D 27A1 FE0F	2
+1F9D1 1F3FF 200D 1F9AF 200D 27A1	2
+1F468 200D 1F9AF	2
+1F468 1F3FB 200D 1F9AF	2
+1F468 1F3FC 200D 1F9AF	2
+1F468 1F3FD 200D 1F9AF	2
+1F468 1F3FE 200D 1F9AF	2
+1F468 1F3FF 200D 1F9AF	2
+1F468 200D 1F9AF 200D 27A1 FE0F	2
+1F468 200D 1F9AF 200D 27A1	2
+1F468 1F3FB 200D 1F9AF 200D 27A1 FE0F	2
+1F468 1F3FB 200D 1F9AF 200D 27A1	2
+1F468 1F3FC 200D 1F9AF 200D 27A1 FE0F	2
+1F468 1F3FC 200D 1F9AF 200D 27A1	2
+1F468 1F3FD 200D 1F9AF 200D 27A1 FE0F	2
+1F468 1F3FD 200D 1F9AF 200D 27A1	2
+1F468 1F3FE 200D 1F9AF 200D 27A1 FE0F	2
+1F468 1F3FE 200D 1F9AF 200D 27A1	2
+1F468 1F3FF 200D 1F9AF 200D 27A1 FE0F	2
+1F468 1F3FF 200D 1F9AF 200D 27A1	2
+1F469 200D 1F9AF	2
+1F469 1F3FB 200D 1F9AF	2
+1F469 1F3FC 200D 1F9AF	2
+1F469 1F3FD 200D 1F9AF	2
+1F469 1F3FE 200D 1F9AF	2
+1F469 1F3FF 200D 1F9AF	2
+1F469 200D 1F9AF 200D 27A1 FE0F	2
+1F469 200D 1F9AF 200D 27A1	2
+1F469 1F3FB 200D 1F9AF 200D 27A1 FE0F	2
+1F469 1F3FB 200D 1F9AF 200D 27A1	2
+1F469 1F3FC 200D 1F9AF 200D 27A1 FE0F	2
+1F469 1F3FC 200D 1F9AF 200D 27A1	2
+1F469 1F3FD 200D 1F9AF 200D 27A1 FE0F	2
+1F469 1F3FD 200D 1F9AF 200D 27A1	2
+1F469 1F3FE 200D 1F9AF 200D 27A1 FE0F	2
+1F469 1F3FE 200D 1F9AF 200D 27A1	2
+1F469 1F3FF 200D 1F9AF 200D 27A1 FE0F	2
+1F469 1F3FF 200D 1F9AF 200D 27A1	2
+1F9D1 200D 1F9BC	2
+1F9D1 1F3FB 200D 1F9BC	2
+1F9D1 1F3FC 200D 1F9BC	2
+1F9D1 1F3FD 200D 1F9BC	2
+1F9D1 1F3FE 200D 1F9BC	2
+1F9D1 1F3FF 200D 1F9BC	2
+1F9D1 200D 1F9BC 200D 27A1 FE0F	2
+1F9D1 200D 1F9BC 200D 27A1	2
+1F9D1 1F3FB 200D 1F9BC 200D 27A1 FE0F	2
+1F9D1 1F3FB 200D 1F9BC 200D 27A1	2
+1F9D1 1F3FC 200D 1F9BC 200D 27A1 FE0F	2
+1F9D1 1F3FC 200D 1F9BC 200D 27A1	2
+1F9D1 1F3FD 200D 1F9BC 200D 27A1 FE0F	2
+1F9D1 1F3FD 200D 1F9BC 200D 27A1	2
+1F9D1 1F3FE 200D 1F9BC 200D 27A1 FE0F	2
+1F9D1 1F3FE 200D 1F9BC 200D 27A1	2
+1F9D1 1F3FF 200D 1F9BC 200D 27A1 FE0F	2
+1F9D1 1F3FF 200D 1F9BC 200D 27A1	2
+1F468 200D 1F9BC	2
+1F468 1F3FB 200D 1F9BC	2
+1F468 1F3FC 200D 1F9BC	2
+1F468 1F3FD 200D 1F9BC	2
+1F468 1F3FE 200D 1F9BC	2
+1F468 1F3FF 200D 1F9BC	2
+1F468 200D 1F9BC 200D 27A1 FE0F	2
+1F468 200D 1F9BC 200D 27A1	2
+1F468 1F3FB 200D 1F9BC 200D 27A1 FE0F	2
+1F468 1F3FB 200D 1F9BC 200D 27A1	2
+1F468 1F3FC 200D 1F9BC 200D 27A1 FE0F	2
+1F468 1F3FC 200D 1F9BC 200D 27A1	2
+1F468 1F3FD 200D 1F9BC 200D 27A1 FE0F	2
+1F468 1F3FD 200D 1F9BC 200D 27A1	2
+1F468 1F3FE 200D 1F9BC 200D 27A1 FE0F	2
+1F468 1F3FE 200D 1F9BC 200D 27A1	2
+1F468 1F3FF 200D 1F9BC 200D 27A1 FE0F	2
+1F468 1F3FF 200D 1F9BC 200D 27A1	2
+1F469 200D 1F9BC	2
+1F469 1F3FB 200D 1F9BC	2
+1F469 1F3FC 200D 1F9BC	2
+1F469 1F3FD 200D 1F9BC	2
+1F469 1F3FE 200D 1F9BC	2
+1F469 1F3FF 200D 1F9BC	2
+1F469 200D 1F9BC 200D 27A1 FE0F	2
+1F469 200D 1F9BC 200D 27A1	2
+1F469 1F3FB 200D 1F9BC 200D 27A1 FE0F	2
+1F469 1F3FB 200D 1F9BC 200D 27A1	2
+1F469 1F3FC 200D 1F9BC 200D 27A1 FE0F	2
+1F469 1F3FC 200D 1F9BC 200D 27A1	2
+1F469 1F3FD 200D 1F9BC 200D 27A1 FE0F	2
+1F469 1F3FD 200D 1F9BC 200D 27A1	2
+1F469 1F3FE 200D 1F9BC 200D 27A1 FE0F	2
+1F469 1F3FE 200D 1F9BC 200D 27A1	2
+1F469 1F3FF 200D 1F9BC 200D 27A1 FE0F	2
+1F469 1F3FF 200D 1F9BC 200D 27A1	2
+1F9D1 200D 1F9BD	2
+1F9D1 1F3FB 200D 1F9BD	2
+1F9D1 1F3FC 200D 1F9BD	2
+1F9D1 1F3FD 200D 1F9BD	2
+1F9D1 1F3FE 200D 1F9BD	2
+1F9D1 1F3FF 200D 1F9BD	2
+1F9D1 200D 1F9BD 200D 27A1 FE0F	2
+1F9D1 200D 1F9BD 200D 27A1	2
+1F9D1 1F3FB 200D 1F9BD 200D 27A1 FE0F	2
+1F9D1 1F3FB 200D 1F9BD 200D 27A1	2
+1F9D1 1F3FC 200D 1F9BD 200D 27A1 FE0F	2
+1F9D1 1F3FC 200D 1F9BD 200D 27A1	2
+1F9D1 1F3FD 200D 1F9BD 200D 27A1 FE0F	2
+1F9D1 1F3FD 200D 1F9BD 200D 27A1	2
+1F9D1 1F3FE 200D 1F9BD 200D 27A1 FE0F	2
+1F9D1 1F3FE 200D 1F9BD 200D 27A1	2
+1F9D1 1F3FF 200D 1F9BD 200D 27A1 FE0F	2
+1F9D1 1F3FF 200D 1F9BD 200D 27A1	2
+1F468 200D 1F9BD	2
+1F468 1F3FB 200D 1F9BD	2
+1F468 1F3FC 200D 1F9BD	2
+1F468 1F3FD 200D 1F9BD	2
+1F468 1F3FE 200D 1F9BD	2
+1F468 1F3FF 200D 1F9BD	2
+1F468 200D 1F9BD 200D 27A1 FE0F	2
+1F468 200D 1F9BD 200D 27A1	2
+1F468 1F3FB 200D 1F9BD 200D 27A1 FE0F	2
+1F468 1F3FB 200D 1F9BD 200D 27A1	2
+1F468 1F3FC 200D 1F9BD 200D 27A1 FE0F	2
+1F468 1F3FC 200D 1F9BD 200D 27A1	2
+1F468 1F3FD 200D 1F9BD 200D 27A1 FE0F	2
+1F468 1F3FD 200D 1F9BD 200D 27A1	2
+1F468 1F3FE 200D 1F9BD 200D 27A1 FE0F	2
+1F468 1F3FE 200D 1F9BD 200D 27A1	2
+1F468 1F3FF 200D 1F9BD 200D 27A1 FE0F	2
+1F468 1F3FF 200D 1F9BD 200D 27A1	2
+1F469 200D 1F9BD	2
+1F469 1F3FB 200D 1F9BD	2
+1F469 1F3FC 200D 1F9BD	2
+1F469 1F3FD 200D 1F9BD	2
+1F469 1F3FE 200D 1F9BD	2
+1F469 1F3FF 200D 1F9BD	2
+1F469 200D 1F9BD 200D 27A1 FE0F	2
+1F469 200D 1F9BD 200D 27A1	2
+1F469 1F3FB 200D 1F9BD 200D 27A1 FE0F	2
+1F469 1F3FB 200D 1F9BD 200D 27A1	2
+1F469 1F3FC 200D 1F9BD 200D 27A1 FE0F	2
+1F469 1F3FC 200D 1F9BD 200D 27A1	2
+1F469 1F3FD 200D 1F9BD 200D 27A1 FE0F	2
+1F469 1F3FD 200D 1F9BD 200D 27A1	2
+1F469 1F3FE 200D 1F9BD 200D 27A1 FE0F	2
+1F469 1F3FE 200D 1F9BD 200D 27A1	2
+1F469 1F3FF 200D 1F9BD 200D 27A1 FE0F	2
+1F469 1F3FF 200D 1F9BD 200D 27A1	2
+1F3C3	2
+1F3C3 1F3FB	2
+1F3C3 1F3FC	2
+1F3C3 1F3FD	2
+1F3C3 1F3FE	2
+1F3C3 1F3FF	2
+1F3C3 200D 2642 FE0F	2
+1F3C3 200D 2642	2
+1F3C3 1F3FB 200D 2642 FE0F	2
+1F3C3 1F3FB 200D 2642	2
+1F3C3 1F3FC 200D 2642 FE0F	2
+1F3C3 1F3FC 200D 2642	2
+1F3C3 1F3FD 200D 2642 FE0F	2
+1F3C3 1F3FD 200D 2642	2
+1F3C3 1F3FE 200D 2642 FE0F	2
+1F3C3 1F3FE 200D 2642	2
+1F3C3 1F3FF 200D 2642 FE0F	2
+1F3C3 1F3FF 200D 2642	2
+1F3C3 200D 2640 FE0F	2
+1F3C3 200D 2640	2
+1F3C3 1F3FB 200D 2640 FE0F	2
+1F3C3 1F3FB 200D 2640	2
+1F3C3 1F3FC 200D 2640 FE0F	2
+1F3C3 1F3FC 200D 2640	2
+1F3C3 1F3FD 200D 2640 FE0F	2
+1F3C3 1F3FD 200D 2640	2
+1F3C3 1F3FE 200D 2640 FE0F	2
+1F3C3 1F3FE 200D 2640	2
+1F3C3 1F3FF 200D 2640 FE0F	2
+1F3C3 1F3FF 200D 2640	2
+1F3C3 200D 27A1 FE0F	2
+1F3C3 200D 27A1	2
+1F3C3 1F3FB 200D 27A1 FE0F	2
+1F3C3 1F3FB 200D 27A1	2
+1F3C3 1F3FC 200D 27A1 FE0F	2
+1F3C3 1F3FC 200D 27A1	2
+1F3C3 1F3FD 200D 27A1 FE0F	2
+1F3C3 1F3FD 200D 27A1	2
+1F3C3 1F3FE 200D 27A1 FE0F	2
+1F3C3 1F3FE 200D 27A1	2
+1F3C3 1F3FF 200D 27A1 FE0F	2
+1F3C3 1F3FF 200D 27A1	2
+1F3C3 200D 2640 FE0F 200D 27A1 FE0F	2
+1F3C3 200D 2640 200D 27A1 FE0F	2
+1F3C3 200D 2640 FE0F 200D 27A1	2
+1F3C3 200D 2640 200D 27A1	2
+1F3C3 1F3FB 200D 2640 FE0F 200D 27A1 FE0F	2
+1F3C3 1F3FB 200D 2640 200D 27A1 FE0F	2
+1F3C3 1F3FB 200D 2640 FE0F 200D 27A1	2
+1F3C3 1F3FB 200D 2640 200D 27A1	2
+1F3C3 1F3FC 200D 2640 FE0F 200D 27A1 FE0F	2
+1F3C3 1F3FC 200D 2640 200D 27A1 FE0F	2
+1F3C3 1F3FC 200D 2640 FE0F 200D 27A1	2
+1F3C3 1F3FC 200D 2640 200D 27A1	2
+1F3C3 1F3FD 200D 2640 FE0F 200D 27A1 FE0F	2
+1F3C3 1F3FD 200D 2640 200D 27A1 FE0F	2
+1F3C3 1F3FD 200D 2640 FE0F 200D 27A1	2
+1F3C3 1F3FD 200D 2640 200D 27A1	2
+1F3C3 1F3FE 200D 2640 FE0F 200D 27A1 FE0F	2
+1F3C3 1F3FE 200D 2640 200D 27A1 FE0F	2
+1F3C3 1F3FE 200D 2640 FE0F 200D 27A1	2
+1F3C3 1F3FE 200D 2640 200D 27A1	2
+1F3C3 1F3FF 200D 2640 FE0F 200D 27A1 FE0F	2
+1F3C3 1F3FF 200D 2640 200D 27A1 FE0F	2
+1F3C3 1F3FF 200D 2640 FE0F 200D 27A1	2
+1F3C3 1F3FF 200D 2640 200D 27A1	2
+1F3C3 200D 2642 FE0F 200D 27A1 FE0F	2
+1F3C3 200D 2642 200D 27A1 FE0F	2
+1F3C3 200D 2642 FE0F 200D 27A1	2
+1F3C3 200D 2642 200D 27A1	2
+1F3C3 1F3FB 200D 2642 FE0F 200D 27A1 FE0F	2
+1F3C3 1F3FB 200D 2642 200D 27A1 FE0F	2
+1F3C3 1F3FB 200D 2642 FE0F 200D 27A1	2
+1F3C3 1F3FB 200D 2642 200D 27A1	2
+1F3C3 1F3FC 200D 2642 FE0F 200D 27A1 FE0F	2
+1F3C3 1F3FC 200D 2642 200D 27A1 FE0F	2
+1F3C3 1F3FC 200D 2642 FE0F 200D 27A1	2
+1F3C3 1F3FC 200D 2642 200D 27A1	2
+1F3C3 1F3FD 200D 2642 FE0F 200D 27A1 FE0F	2
+1F3C3 1F3FD 200D 2642 200D 27A1 FE0F	2
+1F3C3 1F3FD 200D 2642 FE0F 200D 27A1	2
+1F3C3 1F3FD 200D 2642 200D 27A1	2
+1F3C3 1F3FE 200D 2642 FE0F 200D 27A1 FE0F	2
+1F3C3 1F3FE 200D 2642 200D 27A1 FE0F	2
+1F3C3 1F3FE 200D 2642 FE0F 200D 27A1	2
+1F3C3 1F3FE 200D 2642 200D 27A1	2
+1F3C3 1F3FF 200D 2642 FE0F 200D 27A1 FE0F	2
+1F3C3 1F3FF 200D 2642 200D 27A1 FE0F	2
+1F3C3 1F3FF 200D 2642 FE0F 200D 27A1	2
+1F3C3 1F3FF 200D 2642 200D 27A1	2
+1F9D1 200D 1FA70	2
+1F9D1 1F3FB 200D 1FA70	2
+1F9D1 1F3FC 200D 1FA70	2
+1F9D1 1F3FD 200D 1FA70	2
+1F9D1 1F3FE 200D 1FA70	2
+1F9D1 1F3FF 200D 1FA70	2
+1F483	2
+1F483 1F3FB	2
+1F483 1F3FC	2
+1F483 1F3FD	2
+1F483 1F3FE	2
+1F483 1F3FF	2
+1F57A	2
+1F57A 1F3FB	2
+1F57A 1F3FC	2
+1F57A 1F3FD	2
+1F57A 1F3FE	2
+1F57A 1F3FF	2
+1F574 FE0F	2
+1F574	1
+1F574 1F3FB	2
+1F574 1F3FC	2
+1F574 1F3FD	2
+1F574 1F3FE	2
+1F574 1F3FF	2
+1F46F	2
+1F46F 1F3FB	2
+1F46F 1F3FC	2
+1F46F 1F3FD	2
+1F46F 1F3FE	2
+1F46F 1F3FF	2
+1F46F 200D 2642 FE0F	2
+1F46F 200D 2642	2
+1F46F 1F3FB 200D 2642 FE0F	2
+1F46F 1F3FB 200D 2642	2
+1F46F 1F3FC 200D 2642 FE0F	2
+1F46F 1F3FC 200D 2642	2
+1F46F 1F3FD 200D 2642 FE0F	2
+1F46F 1F3FD 200D 2642	2
+1F46F 1F3FE 200D 2642 FE0F	2
+1F46F 1F3FE 200D 2642	2
+1F46F 1F3FF 200D 2642 FE0F	2
+1F46F 1F3FF 200D 2642	2
+1F46F 200D 2640 FE0F	2
+1F46F 200D 2640	2
+1F46F 1F3FB 200D 2640 FE0F	2
+1F46F 1F3FB 200D 2640	2
+1F46F 1F3FC 200D 2640 FE0F	2
+1F46F 1F3FC 200D 2640	2
+1F46F 1F3FD 200D 2640 FE0F	2
+1F46F 1F3FD 200D 2640	2
+1F46F 1F3FE 200D 2640 FE0F	2
+1F46F 1F3FE 200D 2640	2
+1F46F 1F3FF 200D 2640 FE0F	2
+1F46F 1F3FF 200D 2640	2
+1F9D1 1F3FB 200D 1F430 200D 1F9D1 1F3FC	2
+1F9D1 1F3FB 200D 1F430 200D 1F9D1 1F3FD	2
+1F9D1 1F3FB 200D 1F430 200D 1F9D1 1F3FE	2
+1F9D1 1F3FB 200D 1F430 200D 1F9D1 1F3FF	2
+1F9D1 1F3FC 200D 1F430 200D 1F9D1 1F3FB	2
+1F9D1 1F3FC 200D 1F430 200D 1F9D1 1F3FD	2
+1F9D1 1F3FC 200D 1F430 200D 1F9D1 1F3FE	2
+1F9D1 1F3FC 200D 1F430 200D 1F9D1 1F3FF	2
+1F9D1 1F3FD 200D 1F430 200D 1F9D1 1F3FB	2
+1F9D1 1F3FD 200D 1F430 200D 1F9D1 1F3FC	2
+1F9D1 1F3FD 200D 1F430 200D 1F9D1 1F3FE	2
+1F9D1 1F3FD 200D 1F430 200D 1F9D1 1F3FF	2
+1F9D1 1F3FE 200D 1F430 200D 1F9D1 1F3FB	2
+1F9D1 1F3FE 200D 1F430 200D 1F9D1 1F3FC	2
+1F9D1 1F3FE 200D 1F430 200D 1F9D1 1F3FD	2
+1F9D1 1F3FE 200D 1F430 200D 1F9D1 1F3FF	2
+1F9D1 1F3FF 200D 1F430 200D 1F9D1 1F3FB	2
+1F9D1 1F3FF 200D 1F430 200D 1F9D1 1F3FC	2
+1F9D1 1F3FF 200D 1F430 200D 1F9D1 1F3FD	2
+1F9D1 1F3FF 200D 1F430 200D 1F9D1 1F3FE	2
+1F468 1F3FB 200D 1F430 200D 1F468 1F3FC	2
+1F468 1F3FB 200D 1F430 200D 1F468 1F3FD	2
+1F468 1F3FB 200D 1F430 200D 1F468 1F3FE	2
+1F468 1F3FB 200D 1F430 200D 1F468 1F3FF	2
+1F468 1F3FC 200D 1F430 200D 1F468 1F3FB	2
+1F468 1F3FC 200D 1F430 200D 1F468 1F3FD	2
+1F468 1F3FC 200D 1F430 200D 1F468 1F3FE	2
+1F468 1F3FC 200D 1F430 200D 1F468 1F3FF	2
+1F468 1F3FD 200D 1F430 200D 1F468 1F3FB	2
+1F468 1F3FD 200D 1F430 200D 1F468 1F3FC	2
+1F468 1F3FD 200D 1F430 200D 1F468 1F3FE	2
+1F468 1F3FD 200D 1F430 200D 1F468 1F3FF	2
+1F468 1F3FE 200D 1F430 200D 1F468 1F3FB	2
+1F468 1F3FE 200D 1F430 200D 1F468 1F3FC	2
+1F468 1F3FE 200D 1F430 200D 1F468 1F3FD	2
+1F468 1F3FE 200D 1F430 200D 1F468 1F3FF	2
+1F468 1F3FF 200D 1F430 200D 1F468 1F3FB	2
+1F468 1F3FF 200D 1F430 200D 1F468 1F3FC	2
+1F468 1F3FF 200D 1F430 200D 1F468 1F3FD	2
+1F468 1F3FF 200D 1F430 200D 1F468 1F3FE	2
+1F469 1F3FB 200D 1F430 200D 1F469 1F3FC	2
+1F469 1F3FB 200D 1F430 200D 1F469 1F3FD	2
+1F469 1F3FB 200D 1F430 200D 1F469 1F3FE	2
+1F469 1F3FB 200D 1F430 200D 1F469 1F3FF	2
+1F469 1F3FC 200D 1F430 200D 1F469 1F3FB	2
+1F469 1F3FC 200D 1F430 200D 1F469 1F3FD	2
+1F469 1F3FC 200D 1F430 200D 1F469 1F3FE	2
+1F469 1F3FC 200D 1F430 200D 1F469 1F3FF	2
+1F469 1F3FD 200D 1F430 200D 1F469 1F3FB	2
+1F469 1F3FD 200D 1F430 200D 1F469 1F3FC	2
+1F469 1F3FD 200D 1F430 200D 1F469 1F3FE	2
+1F469 1F3FD 200D 1F430 200D 1F469 1F3FF	2
+1F469 1F3FE 200D 1F430 200D 1F469 1F3FB	2
+1F469 1F3FE 200D 1F430 200D 1F469 1F3FC	2
+1F469 1F3FE 200D 1F430 200D 1F469 1F3FD	2
+1F469 1F3FE 200D 1F430 200D 1F469 1F3FF	2
+1F469 1F3FF 200D 1F430 200D 1F469 1F3FB	2
+1F469 1F3FF 200D 1F430 200D 1F469 1F3FC	2
+1F469 1F3FF 200D 1F430 200D 1F469 1F3FD	2
+1F469 1F3FF 200D 1F430 200D 1F469 1F3FE	2
+1F9D6	2
+1F9D6 1F3FB	2
+1F9D6 1F3FC	2
+1F9D6 1F3FD	2
+1F9D6 1F3FE	2
+1F9D6 1F3FF	2
+1F9D6 200D 2642 FE0F	2
+1F9D6 200D 2642	2
+1F9D6 1F3FB 200D 2642 FE0F	2
+1F9D6 1F3FB 200D 2642	2
+1F9D6 1F3FC 200D 2642 FE0F	2
+1F9D6 1F3FC 200D 2642	2
+1F9D6 1F3FD 200D 2642 FE0F	2
+1F9D6 1F3FD 200D 2642	2
+1F9D6 1F3FE 200D 2642 FE0F	2
+1F9D6 1F3FE 200D 2642	2
+1F9D6 1F3FF 200D 2642 FE0F	2
+1F9D6 1F3FF 200D 2642	2
+1F9D6 200D 2640 FE0F	2
+1F9D6 200D 2640	2
+1F9D6 1F3FB 200D 2640 FE0F	2
+1F9D6 1F3FB 200D 2640	2
+1F9D6 1F3FC 200D 2640 FE0F	2
+1F9D6 1F3FC 200D 2640	2
+1F9D6 1F3FD 200D 2640 FE0F	2
+1F9D6 1F3FD 200D 2640	2
+1F9D6 1F3FE 200D 2640 FE0F	2
+1F9D6 1F3FE 200D 2640	2
+1F9D6 1F3FF 200D 2640 FE0F	2
+1F9D6 1F3FF 200D 2640	2
+1F9D7	2
+1F9D7 1F3FB	2
+1F9D7 1F3FC	2
+1F9D7 1F3FD	2
+1F9D7 1F3FE	2
+1F9D7 1F3FF	2
+1F9D7 200D 2642 FE0F	2
+1F9D7 200D 2642	2
+1F9D7 1F3FB 200D 2642 FE0F	2
+1F9D7 1F3FB 200D 2642	2
+1F9D7 1F3FC 200D 2642 FE0F	2
+1F9D7 1F3FC 200D 2642	2
+1F9D7 1F3FD 200D 2642 FE0F	2
+1F9D7 1F3FD 200D 2642	2
+1F9D7 1F3FE 200D 2642 FE0F	2
+1F9D7 1F3FE 200D 2642	2
+1F9D7 1F3FF 200D 2642 FE0F	2
+1F9D7 1F3FF 200D 2642	2
+1F9D7 200D 2640 FE0F	2
+1F9D7 200D 2640	2
+1F9D7 1F3FB 200D 2640 FE0F	2
+1F9D7 1F3FB 200D 2640	2
+1F9D7 1F3FC 200D 2640 FE0F	2
+1F9D7 1F3FC 200D 2640	2
+1F9D7 1F3FD 200D 2640 FE0F	2
+1F9D7 1F3FD 200D 2640	2
+1F9D7 1F3FE 200D 2640 FE0F	2
+1F9D7 1F3FE 200D 2640	2
+1F9D7 1F3FF 200D 2640 FE0F	2
+1F9D7 1F3FF 200D 2640	2
+1F93A	2
+1F3C7	2
+1F3C7 1F3FB	2
+1F3C7 1F3FC	2
+1F3C7 1F3FD	2
+1F3C7 1F3FE	2
+1F3C7 1F3FF	2
+26F7 FE0F	2
+26F7	1
+1F3C2	2
+1F3C2 1F3FB	2
+1F3C2 1F3FC	2
+1F3C2 1F3FD	2
+1F3C2 1F3FE	2
+1F3C2 1F3FF	2
+1F3CC FE0F	2
+1F3CC	1
+1F3CC 1F3FB	2
+1F3CC 1F3FC	2
+1F3CC 1F3FD	2
+1F3CC 1F3FE	2
+1F3CC 1F3FF	2
+1F3CC FE0F 200D 2642 FE0F	2
+1F3CC 200D 2642 FE0F	2
+1F3CC FE0F 200D 2642	2
+1F3CC 200D 2642	2
+1F3CC 1F3FB 200D 2642 FE0F	2
+1F3CC 1F3FB 200D 2642	2
+1F3CC 1F3FC 200D 2642 FE0F	2
+1F3CC 1F3FC 200D 2642	2
+1F3CC 1F3FD 200D 2642 FE0F	2
+1F3CC 1F3FD 200D 2642	2
+1F3CC 1F3FE 200D 2642 FE0F	2
+1F3CC 1F3FE 200D 2642	2
+1F3CC 1F3FF 200D 2642 FE0F	2
+1F3CC 1F3FF 200D 2642	2
+1F3CC FE0F 200D 2640 FE0F	2
+1F3CC 200D 2640 FE0F	2
+1F3CC FE0F 200D 2640	2
+1F3CC 200D 2640	2
+1F3CC 1F3FB 200D 2640 FE0F	2
+1F3CC 1F3FB 200D 2640	2
+1F3CC 1F3FC 200D 2640 FE0F	2
+1F3CC 1F3FC 200D 2640	2
+1F3CC 1F3FD 200D 2640 FE0F	2
+1F3CC 1F3FD 200D 2640	2
+1F3CC 1F3FE 200D 2640 FE0F	2
+1F3CC 1F3FE 200D 2640	2
+1F3CC 1F3FF 200D 2640 FE0F	2
+1F3CC 1F3FF 200D 2640	2
+1F3C4	2
+1F3C4 1F3FB	2
+1F3C4 1F3FC	2
+1F3C4 1F3FD	2
+1F3C4 1F3FE	2
+1F3C4 1F3FF	2
+1F3C4 200D 2642 FE0F	2
+1F3C4 200D 2642	2
+1F3C4 1F3FB 200D 2642 FE0F	2
+1F3C4 1F3FB 200D 2642	2
+1F3C4 1F3FC 200D 2642 FE0F	2
+1F3C4 1F3FC 200D 2642	2
+1F3C4 1F3FD 200D 2642 FE0F	2
+1F3C4 1F3FD 200D 2642	2
+1F3C4 1F3FE 200D 2642 FE0F	2
+1F3C4 1F3FE 200D 2642	2
+1F3C4 1F3FF 200D 2642 FE0F	2
+1F3C4 1F3FF 200D 2642	2
+1F3C4 200D 2640 FE0F	2
+1F3C4 200D 2640	2
+1F3C4 1F3FB 200D 2640 FE0F	2
+1F3C4 1F3FB 200D 2640	2
+1F3C4 1F3FC 200D 2640 FE0F	2
+1F3C4 1F3FC 200D 2640	2
+1F3C4 1F3FD 200D 2640 FE0F	2
+1F3C4 1F3FD 200D 2640	2
+1F3C4 1F3FE 200D 2640 FE0F	2
+1F3C4 1F3FE 200D 2640	2
+1F3C4 1F3FF 200D 2640 FE0F	2
+1F3C4 1F3FF 200D 2640	2
+1F6A3	2
+1F6A3 1F3FB	2
+1F6A3 1F3FC	2
+1F6A3 1F3FD	2
+1F6A3 1F3FE	2
+1F6A3 1F3FF	2
+1F6A3 200D 2642 FE0F	2
+1F6A3 200D 2642	2
+1F6A3 1F3FB 200D 2642 FE0F	2
+1F6A3 1F3FB 200D 2642	2
+1F6A3 1F3FC 200D 2642 FE0F	2
+1F6A3 1F3FC 200D 2642	2
+1F6A3 1F3FD 200D 2642 FE0F	2
+1F6A3 1F3FD 200D 2642	2
+1F6A3 1F3FE 200D 2642 FE0F	2
+1F6A3 1F3FE 200D 2642	2
+1F6A3 1F3FF 200D 2642 FE0F	2
+1F6A3 1F3FF 200D 2642	2
+1F6A3 200D 2640 FE0F	2
+1F6A3 200D 2640	2
+1F6A3 1F3FB 200D 2640 FE0F	2
+1F6A3 1F3FB 200D 2640	2
+1F6A3 1F3FC 200D 2640 FE0F	2
+1F6A3 1F3FC 200D 2640	2
+1F6A3 1F3FD 200D 2640 FE0F	2
+1F6A3 1F3FD 200D 2640	2
+1F6A3 1F3FE 200D 2640 FE0F	2
+1F6A3 1F3FE 200D 2640	2
+1F6A3 1F3FF 200D 2640 FE0F	2
+1F6A3 1F3FF 200D 2640	2
+1F3CA	2
+1F3CA 1F3FB	2
+1F3CA 1F3FC	2
+1F3CA 1F3FD	2
+1F3CA 1F3FE	2
+1F3CA 1F3FF	2
+1F3CA 200D 2642 FE0F	2
+1F3CA 200D 2642	2
+1F3CA 1F3FB 200D 2642 FE0F	2
+1F3CA 1F3FB 200D 2642	2
+1F3CA 1F3FC 200D 2642 FE0F	2
+1F3CA 1F3FC 200D 2642	2
+1F3CA 1F3FD 200D 2642 FE0F	2
+1F3CA 1F3FD 200D 2642	2
+1F3CA 1F3FE 200D 2642 FE0F	2
+1F3CA 1F3FE 200D 2642	2
+1F3CA 1F3FF 200D 2642 FE0F	2
+1F3CA 1F3FF 200D 2642	2
+1F3CA 200D 2640 FE0F	2
+1F3CA 200D 2640	2
+1F3CA 1F3FB 200D 2640 FE0F	2
+1F3CA 1F3FB 200D 2640	2
+1F3CA 1F3FC 200D 2640 FE0F	2
+1F3CA 1F3FC 200D 2640	2
+1F3CA 1F3FD 200D 2640 FE0F	2
+1F3CA 1F3FD 200D 2640	2
+1F3CA 1F3FE 200D 2640 FE0F	2
+1F3CA 1F3FE 200D 2640	2
+1F3CA 1F3FF 200D 2640 FE0F	2
+1F3CA 1F3FF 200D 2640	2
+26F9 FE0F	2
+26F9	1
+26F9 1F3FB	2
+26F9 1F3FC	2
+26F9 1F3FD	2
+26F9 1F3FE	2
+26F9 1F3FF	2
+26F9 FE0F 200D 2642 FE0F	2
+26F9 200D 2642 FE0F	2
+26F9 FE0F 200D 2642	2
+26F9 200D 2642	2
+26F9 1F3FB 200D 2642 FE0F	2
+26F9 1F3FB 200D 2642	2
+26F9 1F3FC 200D 2642 FE0F	2
+26F9 1F3FC 200D 2642	2
+26F9 1F3FD 200D 2642 FE0F	2
+26F9 1F3FD 200D 2642	2
+26F9 1F3FE 200D 2642 FE0F	2
+26F9 1F3FE 200D 2642	2
+26F9 1F3FF 200D 2642 FE0F	2
+26F9 1F3FF 200D 2642	2
+26F9 FE0F 200D 2640 FE0F	2
+26F9 200D 2640 FE0F	2
+26F9 FE0F 200D 2640	2
+26F9 200D 2640	2
+26F9 1F3FB 200D 2640 FE0F	2
+26F9 1F3FB 200D 2640	2
+26F9 1F3FC 200D 2640 FE0F	2
+26F9 1F3FC 200D 2640	2
+26F9 1F3FD 200D 2640 FE0F	2
+26F9 1F3FD 200D 2640	2
+26F9 1F3FE 200D 2640 FE0F	2
+26F9 1F3FE 200D 2640	2
+26F9 1F3FF 200D 2640 FE0F	2
+26F9 1F3FF 200D 2640	2
+1F3CB FE0F	2
+1F3CB	1
+1F3CB 1F3FB	2
+1F3CB 1F3FC	2
+1F3CB 1F3FD	2
+1F3CB 1F3FE	2
+1F3CB 1F3FF	2
+1F3CB FE0F 200D 2642 FE0F	2
+1F3CB 200D 2642 FE0F	2
+1F3CB FE0F 200D 2642	2
+1F3CB 200D 2642	2
+1F3CB 1F3FB 200D 2642 FE0F	2
+1F3CB 1F3FB 200D 2642	2
+1F3CB 1F3FC 200D 2642 FE0F	2
+1F3CB 1F3FC 200D 2642	2
+1F3CB 1F3FD 200D 2642 FE0F	2
+1F3CB 1F3FD 200D 2642	2
+1F3CB 1F3FE 200D 2642 FE0F	2
+1F3CB 1F3FE 200D 2642	2
+1F3CB 1F3FF 200D 2642 FE0F	2
+1F3CB 1F3FF 200D 2642	2
+1F3CB FE0F 200D 2640 FE0F	2
+1F3CB 200D 2640 FE0F	2
+1F3CB FE0F 200D 2640	2
+1F3CB 200D 2640	2
+1F3CB 1F3FB 200D 2640 FE0F	2
+1F3CB 1F3FB 200D 2640	2
+1F3CB 1F3FC 200D 2640 FE0F	2
+1F3CB 1F3FC 200D 2640	2
+1F3CB 1F3FD 200D 2640 FE0F	2
+1F3CB 1F3FD 200D 2640	2
+1F3CB 1F3FE 200D 2640 FE0F	2
+1F3CB 1F3FE 200D 2640	2
+1F3CB 1F3FF 200D 2640 FE0F	2
+1F3CB 1F3FF 200D 2640	2
+1F6B4	2
+1F6B4 1F3FB	2
+1F6B4 1F3FC	2
+1F6B4 1F3FD	2
+1F6B4 1F3FE	2
+1F6B4 1F3FF	2
+1F6B4 200D 2642 FE0F	2
+1F6B4 200D 2642	2
+1F6B4 1F3FB 200D 2642 FE0F	2
+1F6B4 1F3FB 200D 2642	2
+1F6B4 1F3FC 200D 2642 FE0F	2
+1F6B4 1F3FC 200D 2642	2
+1F6B4 1F3FD 200D 2642 FE0F	2
+1F6B4 1F3FD 200D 2642	2
+1F6B4 1F3FE 200D 2642 FE0F	2
+1F6B4 1F3FE 200D 2642	2
+1F6B4 1F3FF 200D 2642 FE0F	2
+1F6B4 1F3FF 200D 2642	2
+1F6B4 200D 2640 FE0F	2
+1F6B4 200D 2640	2
+1F6B4 1F3FB 200D 2640 FE0F	2
+1F6B4 1F3FB 200D 2640	2
+1F6B4 1F3FC 200D 2640 FE0F	2
+1F6B4 1F3FC 200D 2640	2
+1F6B4 1F3FD 200D 2640 FE0F	2
+1F6B4 1F3FD 200D 2640	2
+1F6B4 1F3FE 200D 2640 FE0F	2
+1F6B4 1F3FE 200D 2640	2
+1F6B4 1F3FF 200D 2640 FE0F	2
+1F6B4 1F3FF 200D 2640	2
+1F6B5	2
+1F6B5 1F3FB	2
+1F6B5 1F3FC	2
+1F6B5 1F3FD	2
+1F6B5 1F3FE	2
+1F6B5 1F3FF	2
+1F6B5 200D 2642 FE0F	2
+1F6B5 200D 2642	2
+1F6B5 1F3FB 200D 2642 FE0F	2
+1F6B5 1F3FB 200D 2642	2
+1F6B5 1F3FC 200D 2642 FE0F	2
+1F6B5 1F3FC 200D 2642	2
+1F6B5 1F3FD 200D 2642 FE0F	2
+1F6B5 1F3FD 200D 2642	2
+1F6B5 1F3FE 200D 2642 FE0F	2
+1F6B5 1F3FE 200D 2642	2
+1F6B5 1F3FF 200D 2642 FE0F	2
+1F6B5 1F3FF 200D 2642	2
+1F6B5 200D 2640 FE0F	2
+1F6B5 200D 2640	2
+1F6B5 1F3FB 200D 2640 FE0F	2
+1F6B5 1F3FB 200D 2640	2
+1F6B5 1F3FC 200D 2640 FE0F	2
+1F6B5 1F3FC 200D 2640	2
+1F6B5 1F3FD 200D 2640 FE0F	2
+1F6B5 1F3FD 200D 2640	2
+1F6B5 1F3FE 200D 2640 FE0F	2
+1F6B5 1F3FE 200D 2640	2
+1F6B5 1F3FF 200D 2640 FE0F	2
+1F6B5 1F3FF 200D 2640	2
+1F938	2
+1F938 1F3FB	2
+1F938 1F3FC	2
+1F938 1F3FD	2
+1F938 1F3FE	2
+1F938 1F3FF	2
+1F938 200D 2642 FE0F	2
+1F938 200D 2642	2
+1F938 1F3FB 200D 2642 FE0F	2
+1F938 1F3FB 200D 2642	2
+1F938 1F3FC 200D 2642 FE0F	2
+1F938 1F3FC 200D 2642	2
+1F938 1F3FD 200D 2642 FE0F	2
+1F938 1F3FD 200D 2642	2
+1F938 1F3FE 200D 2642 FE0F	2
+1F938 1F3FE 200D 2642	2
+1F938 1F3FF 200D 2642 FE0F	2
+1F938 1F3FF 200D 2642	2
+1F938 200D 2640 FE0F	2
+1F938 200D 2640	2
+1F938 1F3FB 200D 2640 FE0F	2
+1F938 1F3FB 200D 2640	2
+1F938 1F3FC 200D 2640 FE0F	2
+1F938 1F3FC 200D 2640	2
+1F938 1F3FD 200D 2640 FE0F	2
+1F938 1F3FD 200D 2640	2
+1F938 1F3FE 200D 2640 FE0F	2
+1F938 1F3FE 200D 2640	2
+1F938 1F3FF 200D 2640 FE0F	2
+1F938 1F3FF 200D 2640	2
+1F93C	2
+1F93C 1F3FB	2
+1F93C 1F3FC	2
+1F93C 1F3FD	2
+1F93C 1F3FE	2
+1F93C 1F3FF	2
+1F93C 200D 2642 FE0F	2
+1F93C 200D 2642	2
+1F93C 1F3FB 200D 2642 FE0F	2
+1F93C 1F3FB 200D 2642	2
+1F93C 1F3FC 200D 2642 FE0F	2
+1F93C 1F3FC 200D 2642	2
+1F93C 1F3FD 200D 2642 FE0F	2
+1F93C 1F3FD 200D 2642	2
+1F93C 1F3FE 200D 2642 FE0F	2
+1F93C 1F3FE 200D 2642	2
+1F93C 1F3FF 200D 2642 FE0F	2
+1F93C 1F3FF 200D 2642	2
+1F93C 200D 2640 FE0F	2
+1F93C 200D 2640	2
+1F93C 1F3FB 200D 2640 FE0F	2
+1F93C 1F3FB 200D 2640	2
+1F93C 1F3FC 200D 2640 FE0F	2
+1F93C 1F3FC 200D 2640	2
+1F93C 1F3FD 200D 2640 FE0F	2
+1F93C 1F3FD 200D 2640	2
+1F93C 1F3FE 200D 2640 FE0F	2
+1F93C 1F3FE 200D 2640	2
+1F93C 1F3FF 200D 2640 FE0F	2
+1F93C 1F3FF 200D 2640	2
+1F9D1 1F3FB 200D 1FAEF 200D 1F9D1 1F3FC	2
+1F9D1 1F3FB 200D 1FAEF 200D 1F9D1 1F3FD	2
+1F9D1 1F3FB 200D 1FAEF 200D 1F9D1 1F3FE	2
+1F9D1 1F3FB 200D 1FAEF 200D 1F9D1 1F3FF	2
+1F9D1 1F3FC 200D 1FAEF 200D 1F9D1 1F3FB	2
+1F9D1 1F3FC 200D 1FAEF 200D 1F9D1 1F3FD	2
+1F9D1 1F3FC 200D 1FAEF 200D 1F9D1 1F3FE	2
+1F9D1 1F3FC 200D 1FAEF 200D 1F9D1 1F3FF	2
+1F9D1 1F3FD 200D 1FAEF 200D 1F9D1 1F3FB	2
+1F9D1 1F3FD 200D 1FAEF 200D 1F9D1 1F3FC	2
+1F9D1 1F3FD 200D 1FAEF 200D 1F9D1 1F3FE	2
+1F9D1 1F3FD 200D 1FAEF 200D 1F9D1 1F3FF	2
+1F9D1 1F3FE 200D 1FAEF 200D 1F9D1 1F3FB	2
+1F9D1 1F3FE 200D 1FAEF 200D 1F9D1 1F3FC	2
+1F9D1 1F3FE 200D 1FAEF 200D 1F9D1 1F3FD	2
+1F9D1 1F3FE 200D 1FAEF 200D 1F9D1 1F3FF	2
+1F9D1 1F3FF 200D 1FAEF 200D 1F9D1 1F3FB	2
+1F9D1 1F3FF 200D 1FAEF 200D 1F9D1 1F3FC	2
+1F9D1 1F3FF 200D 1FAEF 200D 1F9D1 1F3FD	2
+1F9D1 1F3FF 200D 1FAEF 200D 1F9D1 1F3FE	2
+1F468 1F3FB 200D 1FAEF 200D 1F468 1F3FC	2
+1F468 1F3FB 200D 1FAEF 200D 1F468 1F3FD	2
+1F468 1F3FB 200D 1FAEF 200D 1F468 1F3FE	2
+1F468 1F3FB 200D 1FAEF 200D 1F468 1F3FF	2
+1F468 1F3FC 200D 1FAEF 200D 1F468 1F3FB	2
+1F468 1F3FC 200D 1FAEF 200D 1F468 1F3FD	2
+1F468 1F3FC 200D 1FAEF 200D 1F468 1F3FE	2
+1F468 1F3FC 200D 1FAEF 200D 1F468 1F3FF	2
+1F468 1F3FD 200D 1FAEF 200D 1F468 1F3FB	2
+1F468 1F3FD 200D 1FAEF 200D 1F468 1F3FC	2
+1F468 1F3FD 200D 1FAEF 200D 1F468 1F3FE	2
+1F468 1F3FD 200D 1FAEF 200D 1F468 1F3FF	2
+1F468 1F3FE 200D 1FAEF 200D 1F468 1F3FB	2
+1F468 1F3FE 200D 1FAEF 200D 1F468 1F3FC	2
+1F468 1F3FE 200D 1FAEF 200D 1F468 1F3FD	2
+1F468 1F3FE 200D 1FAEF 200D 1F468 1F3FF	2
+1F468 1F3FF 200D 1FAEF 200D 1F468 1F3FB	2
+1F468 1F3FF 200D 1FAEF 200D 1F468 1F3FC	2
+1F468 1F3FF 200D 1FAEF 200D 1F468 1F3FD	2
+1F468 1F3FF 200D 1FAEF 200D 1F468 1F3FE	2
+1F469 1F3FB 200D 1FAEF 200D 1F469 1F3FC	2
+1F469 1F3FB 200D 1FAEF 200D 1F469 1F3FD	2
+1F469 1F3FB 200D 1FAEF 200D 1F469 1F3FE	2
+1F469 1F3FB 200D 1FAEF 200D 1F469 1F3FF	2
+1F469 1F3FC 200D 1FAEF 200D 1F469 1F3FB	2
+1F469 1F3FC 200D 1FAEF 200D 1F469 1F3FD	2
+1F469 1F3FC 200D 1FAEF 200D 1F469 1F3FE	2
+1F469 1F3FC 200D 1FAEF 200D 1F469 1F3FF	2
+1F469 1F3FD 200D 1FAEF 200D 1F469 1F3FB	2
+1F469 1F3FD 200D 1FAEF 200D 1F469 1F3FC	2
+1F469 1F3FD 200D 1FAEF 200D 1F469 1F3FE	2
+1F469 1F3FD 200D 1FAEF 200D 1F469 1F3FF	2
+1F469 1F3FE 200D 1FAEF 200D 1F469 1F3FB	2
+1F469 1F3FE 200D 1FAEF 200D 1F469 1F3FC	2
+1F469 1F3FE 200D 1FAEF 200D 1F469 1F3FD	2
+1F469 1F3FE 200D 1FAEF 200D 1F469 1F3FF	2
+1F469 1F3FF 200D 1FAEF 200D 1F469 1F3FB	2
+1F469 1F3FF 200D 1FAEF 200D 1F469 1F3FC	2
+1F469 1F3FF 200D 1FAEF 200D 1F469 1F3FD	2
+1F469 1F3FF 200D 1FAEF 200D 1F469 1F3FE	2
+1F93D	2
+1F93D 1F3FB	2
+1F93D 1F3FC	2
+1F93D 1F3FD	2
+1F93D 1F3FE	2
+1F93D 1F3FF	2
+1F93D 200D 2642 FE0F	2
+1F93D 200D 2642	2
+1F93D 1F3FB 200D 2642 FE0F	2
+1F93D 1F3FB 200D 2642	2
+1F93D 1F3FC 200D 2642 FE0F	2
+1F93D 1F3FC 200D 2642	2
+1F93D 1F3FD 200D 2642 FE0F	2
+1F93D 1F3FD 200D 2642	2
+1F93D 1F3FE 200D 2642 FE0F	2
+1F93D 1F3FE 200D 2642	2
+1F93D 1F3FF 200D 2642 FE0F	2
+1F93D 1F3FF 200D 2642	2
+1F93D 200D 2640 FE0F	2
+1F93D 200D 2640	2
+1F93D 1F3FB 200D 2640 FE0F	2
+1F93D 1F3FB 200D 2640	2
+1F93D 1F3FC 200D 2640 FE0F	2
+1F93D 1F3FC 200D 2640	2
+1F93D 1F3FD 200D 2640 FE0F	2
+1F93D 1F3FD 200D 2640	2
+1F93D 1F3FE 200D 2640 FE0F	2
+1F93D 1F3FE 200D 2640	2
+1F93D 1F3FF 200D 2640 FE0F	2
+1F93D 1F3FF 200D 2640	2
+1F93E	2
+1F93E 1F3FB	2
+1F93E 1F3FC	2
+1F93E 1F3FD	2
+1F93E 1F3FE	2
+1F93E 1F3FF	2
+1F93E 200D 2642 FE0F	2
+1F93E 200D 2642	2
+1F93E 1F3FB 200D 2642 FE0F	2
+1F93E 1F3FB 200D 2642	2
+1F93E 1F3FC 200D 2642 FE0F	2
+1F93E 1F3FC 200D 2642	2
+1F93E 1F3FD 200D 2642 FE0F	2
+1F93E 1F3FD 200D 2642	2
+1F93E 1F3FE 200D 2642 FE0F	2
+1F93E 1F3FE 200D 2642	2
+1F93E 1F3FF 200D 2642 FE0F	2
+1F93E 1F3FF 200D 2642	2
+1F93E 200D 2640 FE0F	2
+1F93E 200D 2640	2
+1F93E 1F3FB 200D 2640 FE0F	2
+1F93E 1F3FB 200D 2640	2
+1F93E 1F3FC 200D 2640 FE0F	2
+1F93E 1F3FC 200D 2640	2
+1F93E 1F3FD 200D 2640 FE0F	2
+1F93E 1F3FD 200D 2640	2
+1F93E 1F3FE 200D 2640 FE0F	2
+1F93E 1F3FE 200D 2640	2
+1F93E 1F3FF 200D 2640 FE0F	2
+1F93E 1F3FF 200D 2640	2
+1F939	2
+1F939 1F3FB	2
+1F939 1F3FC	2
+1F939 1F3FD	2
+1F939 1F3FE	2
+1F939 1F3FF	2
+1F939 200D 2642 FE0F	2
+1F939 200D 2642	2
+1F939 1F3FB 200D 2642 FE0F	2
+1F939 1F3FB 200D 2642	2
+1F939 1F3FC 200D 2642 FE0F	2
+1F939 1F3FC 200D 2642	2
+1F939 1F3FD 200D 2642 FE0F	2
+1F939 1F3FD 200D 2642	2
+1F939 1F3FE 200D 2642 FE0F	2
+1F939 1F3FE 200D 2642	2
+1F939 1F3FF 200D 2642 FE0F	2
+1F939 1F3FF 200D 2642	2
+1F939 200D 2640 FE0F	2
+1F939 200D 2640	2
+1F939 1F3FB 200D 2640 FE0F	2
+1F939 1F3FB 200D 2640	2
+1F939 1F3FC 200D 2640 FE0F	2
+1F939 1F3FC 200D 2640	2
+1F939 1F3FD 200D 2640 FE0F	2
+1F939 1F3FD 200D 2640	2
+1F939 1F3FE 200D 2640 FE0F	2
+1F939 1F3FE 200D 2640	2
+1F939 1F3FF 200D 2640 FE0F	2
+1F939 1F3FF 200D 2640	2
+1F9D8	2
+1F9D8 1F3FB	2
+1F9D8 1F3FC	2
+1F9D8 1F3FD	2
+1F9D8 1F3FE	2
+1F9D8 1F3FF	2
+1F9D8 200D 2642 FE0F	2
+1F9D8 200D 2642	2
+1F9D8 1F3FB 200D 2642 FE0F	2
+1F9D8 1F3FB 200D 2642	2
+1F9D8 1F3FC 200D 2642 FE0F	2
+1F9D8 1F3FC 200D 2642	2
+1F9D8 1F3FD 200D 2642 FE0F	2
+1F9D8 1F3FD 200D 2642	2
+1F9D8 1F3FE 200D 2642 FE0F	2
+1F9D8 1F3FE 200D 2642	2
+1F9D8 1F3FF 200D 2642 FE0F	2
+1F9D8 1F3FF 200D 2642	2
+1F9D8 200D 2640 FE0F	2
+1F9D8 200D 2640	2
+1F9D8 1F3FB 200D 2640 FE0F	2
+1F9D8 1F3FB 200D 2640	2
+1F9D8 1F3FC 200D 2640 FE0F	2
+1F9D8 1F3FC 200D 2640	2
+1F9D8 1F3FD 200D 2640 FE0F	2
+1F9D8 1F3FD 200D 2640	2
+1F9D8 1F3FE 200D 2640 FE0F	2
+1F9D8 1F3FE 200D 2640	2
+1F9D8 1F3FF 200D 2640 FE0F	2
+1F9D8 1F3FF 200D 2640	2
+1F6C0	2
+1F6C0 1F3FB	2
+1F6C0 1F3FC	2
+1F6C0 1F3FD	2
+1F6C0 1F3FE	2
+1F6C0 1F3FF	2
+1F6CC	2
+1F6CC 1F3FB	2
+1F6CC 1F3FC	2
+1F6CC 1F3FD	2
+1F6CC 1F3FE	2
+1F6CC 1F3FF	2
+1F9D1 200D 1F91D 200D 1F9D1	2
+1F9D1 1F3FB 200D 1F91D 200D 1F9D1 1F3FB	2
+1F9D1 1F3FB 200D 1F91D 200D 1F9D1 1F3FC	2
+1F9D1 1F3FB 200D 1F91D 200D 1F9D1 1F3FD	2
+1F9D1 1F3FB 200D 1F91D 200D 1F9D1 1F3FE	2
+1F9D1 1F3FB 200D 1F91D 200D 1F9D1 1F3FF	2
+1F9D1 1F3FC 200D 1F91D 200D 1F9D1 1F3FB	2
+1F9D1 1F3FC 200D 1F91D 200D 1F9D1 1F3FC	2
+1F9D1 1F3FC 200D 1F91D 200D 1F9D1 1F3FD	2
+1F9D1 1F3FC 200D 1F91D 200D 1F9D1 1F3FE	2
+1F9D1 1F3FC 200D 1F91D 200D 1F9D1 1F3FF	2
+1F9D1 1F3FD 200D 1F91D 200D 1F9D1 1F3FB	2
+1F9D1 1F3FD 200D 1F91D 200D 1F9D1 1F3FC	2
+1F9D1 1F3FD 200D 1F91D 200D 1F9D1 1F3FD	2
+1F9D1 1F3FD 200D 1F91D 200D 1F9D1 1F3FE	2
+1F9D1 1F3FD 200D 1F91D 200D 1F9D1 1F3FF	2
+1F9D1 1F3FE 200D 1F91D 200D 1F9D1 1F3FB	2
+1F9D1 1F3FE 200D 1F91D 200D 1F9D1 1F3FC	2
+1F9D1 1F3FE 200D 1F91D 200D 1F9D1 1F3FD	2
+1F9D1 1F3FE 200D 1F91D 200D 1F9D1 1F3FE	2
+1F9D1 1F3FE 200D 1F91D 200D 1F9D1 1F3FF	2
+1F9D1 1F3FF 200D 1F91D 200D 1F9D1 1F3FB	2
+1F9D1 1F3FF 200D 1F91D 200D 1F9D1 1F3FC	2
+1F9D1 1F3FF 200D 1F91D 200D 1F9D1 1F3FD	2
+1F9D1 1F3FF 200D 1F91D 200D 1F9D1 1F3FE	2
+1F9D1 1F3FF 200D 1F91D 200D 1F9D1 1F3FF	2
+1F46D	2
+1F46D 1F3FB	2
+1F469 1F3FB 200D 1F91D 200D 1F469 1F3FC	2
+1F469 1F3FB 200D 1F91D 200D 1F469 1F3FD	2
+1F469 1F3FB 200D 1F91D 200D 1F469 1F3FE	2
+1F469 1F3FB 200D 1F91D 200D 1F469 1F3FF	2
+1F469 1F3FC 200D 1F91D 200D 1F469 1F3FB	2
+1F46D 1F3FC	2
+1F469 1F3FC 200D 1F91D 200D 1F469 1F3FD	2
+1F469 1F3FC 200D 1F91D 200D 1F469 1F3FE	2
+1F469 1F3FC 200D 1F91D 200D 1F469 1F3FF	2
+1F469 1F3FD 200D 1F91D 200D 1F469 1F3FB	2
+1F469 1F3FD 200D 1F91D 200D 1F469 1F3FC	2
+1F46D 1F3FD	2
+1F469 1F3FD 200D 1F91D 200D 1F469 1F3FE	2
+1F469 1F3FD 200D 1F91D 200D 1F469 1F3FF	2
+1F469 1F3FE 200D 1F91D 200D 1F469 1F3FB	2
+1F469 1F3FE 200D 1F91D 200D 1F469 1F3FC	2
+1F469 1F3FE 200D 1F91D 200D 1F469 1F3FD	2
+1F46D 1F3FE	2
+1F469 1F3FE 200D 1F91D 200D 1F469 1F3FF	2
+1F469 1F3FF 200D 1F91D 200D 1F469 1F3FB	2
+1F469 1F3FF 200D 1F91D 200D 1F469 1F3FC	2
+1F469 1F3FF 200D 1F91D 200D 1F469 1F3FD	2
+1F469 1F3FF 200D 1F91D 200D 1F469 1F3FE	2
+1F46D 1F3FF	2
+1F46B	2
+1F46B 1F3FB	2
+1F469 1F3FB 200D 1F91D 200D 1F468 1F3FC	2
+1F469 1F3FB 200D 1F91D 200D 1F468 1F3FD	2
+1F469 1F3FB 200D 1F91D 200D 1F468 1F3FE	2
+1F469 1F3FB 200D 1F91D 200D 1F468 1F3FF	2
+1F469 1F3FC 200D 1F91D 200D 1F468 1F3FB	2
+1F46B 1F3FC	2
+1F469 1F3FC 200D 1F91D 200D 1F468 1F3FD	2
+1F469 1F3FC 200D 1F91D 200D 1F468 1F3FE	2
+1F469 1F3FC 200D 1F91D 200D 1F468 1F3FF	2
+1F469 1F3FD 200D 1F91D 200D 1F468 1F3FB	2
+1F469 1F3FD 200D 1F91D 200D 1F468 1F3FC	2
+1F46B 1F3FD	2
+1F469 1F3FD 200D 1F91D 200D 1F468 1F3FE	2
+1F469 1F3FD 200D 1F91D 200D 1F468 1F3FF	2
+1F469 1F3FE 200D 1F91D 200D 1F468 1F3FB	2
+1F469 1F3FE 200D 1F91D 200D 1F468 1F3FC	2
+1F469 1F3FE 200D 1F91D 200D 1F468 1F3FD	2
+1F46B 1F3FE	2
+1F469 1F3FE 200D 1F91D 200D 1F468 1F3FF	2
+1F469 1F3FF 200D 1F91D 200D 1F468 1F3FB	2
+1F469 1F3FF 200D 1F91D 200D 1F468 1F3FC	2
+1F469 1F3FF 200D 1F91D 200D 1F468 1F3FD	2
+1F469 1F3FF 200D 1F91D 200D 1F468 1F3FE	2
+1F46B 1F3FF	2
+1F46C	2
+1F46C 1F3FB	2
+1F468 1F3FB 200D 1F91D 200D 1F468 1F3FC	2
+1F468 1F3FB 200D 1F91D 200D 1F468 1F3FD	2
+1F468 1F3FB 200D 1F91D 200D 1F468 1F3FE	2
+1F468 1F3FB 200D 1F91D 200D 1F468 1F3FF	2
+1F468 1F3FC 200D 1F91D 200D 1F468 1F3FB	2
+1F46C 1F3FC	2
+1F468 1F3FC 200D 1F91D 200D 1F468 1F3FD	2
+1F468 1F3FC 200D 1F91D 200D 1F468 1F3FE	2
+1F468 1F3FC 200D 1F91D 200D 1F468 1F3FF	2
+1F468 1F3FD 200D 1F91D 200D 1F468 1F3FB	2
+1F468 1F3FD 200D 1F91D 200D 1F468 1F3FC	2
+1F46C 1F3FD	2
+1F468 1F3FD 200D 1F91D 200D 1F468 1F3FE	2
+1F468 1F3FD 200D 1F91D 200D 1F468 1F3FF	2
+1F468 1F3FE 200D 1F91D 200D 1F468 1F3FB	2
+1F468 1F3FE 200D 1F91D 200D 1F468 1F3FC	2
+1F468 1F3FE 200D 1F91D 200D 1F468 1F3FD	2
+1F46C 1F3FE	2
+1F468 1F3FE 200D 1F91D 200D 1F468 1F3FF	2
+1F468 1F3FF 200D 1F91D 200D 1F468 1F3FB	2
+1F468 1F3FF 200D 1F91D 200D 1F468 1F3FC	2
+1F468 1F3FF 200D 1F91D 200D 1F468 1F3FD	2
+1F468 1F3FF 200D 1F91D 200D 1F468 1F3FE	2
+1F46C 1F3FF	2
+1F48F	2
+1F48F 1F3FB	2
+1F48F 1F3FC	2
+1F48F 1F3FD	2
+1F48F 1F3FE	2
+1F48F 1F3FF	2
+1F9D1 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FC	2
+1F9D1 1F3FB 200D 2764 200D 1F48B 200D 1F9D1 1F3FC	2
+1F9D1 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FD	2
+1F9D1 1F3FB 200D 2764 200D 1F48B 200D 1F9D1 1F3FD	2
+1F9D1 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FE	2
+1F9D1 1F3FB 200D 2764 200D 1F48B 200D 1F9D1 1F3FE	2
+1F9D1 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FF	2
+1F9D1 1F3FB 200D 2764 200D 1F48B 200D 1F9D1 1F3FF	2
+1F9D1 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FB	2
+1F9D1 1F3FC 200D 2764 200D 1F48B 200D 1F9D1 1F3FB	2
+1F9D1 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FD	2
+1F9D1 1F3FC 200D 2764 200D 1F48B 200D 1F9D1 1F3FD	2
+1F9D1 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FE	2
+1F9D1 1F3FC 200D 2764 200D 1F48B 200D 1F9D1 1F3FE	2
+1F9D1 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FF	2
+1F9D1 1F3FC 200D 2764 200D 1F48B 200D 1F9D1 1F3FF	2
+1F9D1 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FB	2
+1F9D1 1F3FD 200D 2764 200D 1F48B 200D 1F9D1 1F3FB	2
+1F9D1 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FC	2
+1F9D1 1F3FD 200D 2764 200D 1F48B 200D 1F9D1 1F3FC	2
+1F9D1 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FE	2
+1F9D1 1F3FD 200D 2764 200D 1F48B 200D 1F9D1 1F3FE	2
+1F9D1 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FF	2
+1F9D1 1F3FD 200D 2764 200D 1F48B 200D 1F9D1 1F3FF	2
+1F9D1 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FB	2
+1F9D1 1F3FE 200D 2764 200D 1F48B 200D 1F9D1 1F3FB	2
+1F9D1 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FC	2
+1F9D1 1F3FE 200D 2764 200D 1F48B 200D 1F9D1 1F3FC	2
+1F9D1 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FD	2
+1F9D1 1F3FE 200D 2764 200D 1F48B 200D 1F9D1 1F3FD	2
+1F9D1 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FF	2
+1F9D1 1F3FE 200D 2764 200D 1F48B 200D 1F9D1 1F3FF	2
+1F9D1 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FB	2
+1F9D1 1F3FF 200D 2764 200D 1F48B 200D 1F9D1 1F3FB	2
+1F9D1 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FC	2
+1F9D1 1F3FF 200D 2764 200D 1F48B 200D 1F9D1 1F3FC	2
+1F9D1 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FD	2
+1F9D1 1F3FF 200D 2764 200D 1F48B 200D 1F9D1 1F3FD	2
+1F9D1 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F9D1 1F3FE	2
+1F9D1 1F3FF 200D 2764 200D 1F48B 200D 1F9D1 1F3FE	2
+1F469 200D 2764 FE0F 200D 1F48B 200D 1F468	2
+1F469 200D 2764 200D 1F48B 200D 1F468	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FB	2
+1F469 1F3FB 200D 2764 200D 1F48B 200D 1F468 1F3FB	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FC	2
+1F469 1F3FB 200D 2764 200D 1F48B 200D 1F468 1F3FC	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FD	2
+1F469 1F3FB 200D 2764 200D 1F48B 200D 1F468 1F3FD	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FE	2
+1F469 1F3FB 200D 2764 200D 1F48B 200D 1F468 1F3FE	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FF	2
+1F469 1F3FB 200D 2764 200D 1F48B 200D 1F468 1F3FF	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FB	2
+1F469 1F3FC 200D 2764 200D 1F48B 200D 1F468 1F3FB	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FC	2
+1F469 1F3FC 200D 2764 200D 1F48B 200D 1F468 1F3FC	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FD	2
+1F469 1F3FC 200D 2764 200D 1F48B 200D 1F468 1F3FD	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FE	2
+1F469 1F3FC 200D 2764 200D 1F48B 200D 1F468 1F3FE	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FF	2
+1F469 1F3FC 200D 2764 200D 1F48B 200D 1F468 1F3FF	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FB	2
+1F469 1F3FD 200D 2764 200D 1F48B 200D 1F468 1F3FB	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FC	2
+1F469 1F3FD 200D 2764 200D 1F48B 200D 1F468 1F3FC	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FD	2
+1F469 1F3FD 200D 2764 200D 1F48B 200D 1F468 1F3FD	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FE	2
+1F469 1F3FD 200D 2764 200D 1F48B 200D 1F468 1F3FE	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FF	2
+1F469 1F3FD 200D 2764 200D 1F48B 200D 1F468 1F3FF	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FB	2
+1F469 1F3FE 200D 2764 200D 1F48B 200D 1F468 1F3FB	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FC	2
+1F469 1F3FE 200D 2764 200D 1F48B 200D 1F468 1F3FC	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FD	2
+1F469 1F3FE 200D 2764 200D 1F48B 200D 1F468 1F3FD	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FE	2
+1F469 1F3FE 200D 2764 200D 1F48B 200D 1F468 1F3FE	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FF	2
+1F469 1F3FE 200D 2764 200D 1F48B 200D 1F468 1F3FF	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FB	2
+1F469 1F3FF 200D 2764 200D 1F48B 200D 1F468 1F3FB	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FC	2
+1F469 1F3FF 200D 2764 200D 1F48B 200D 1F468 1F3FC	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FD	2
+1F469 1F3FF 200D 2764 200D 1F48B 200D 1F468 1F3FD	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FE	2
+1F469 1F3FF 200D 2764 200D 1F48B 200D 1F468 1F3FE	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FF	2
+1F469 1F3FF 200D 2764 200D 1F48B 200D 1F468 1F3FF	2
+1F468 200D 2764 FE0F 200D 1F48B 200D 1F468	2
+1F468 200D 2764 200D 1F48B 200D 1F468	2
+1F468 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FB	2
+1F468 1F3FB 200D 2764 200D 1F48B 200D 1F468 1F3FB	2
+1F468 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FC	2
+1F468 1F3FB 200D 2764 200D 1F48B 200D 1F468 1F3FC	2
+1F468 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FD	2
+1F468 1F3FB 200D 2764 200D 1F48B 200D 1F468 1F3FD	2
+1F468 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FE	2
+1F468 1F3FB 200D 2764 200D 1F48B 200D 1F468 1F3FE	2
+1F468 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FF	2
+1F468 1F3FB 200D 2764 200D 1F48B 200D 1F468 1F3FF	2
+1F468 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FB	2
+1F468 1F3FC 200D 2764 200D 1F48B 200D 1F468 1F3FB	2
+1F468 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FC	2
+1F468 1F3FC 200D 2764 200D 1F48B 200D 1F468 1F3FC	2
+1F468 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FD	2
+1F468 1F3FC 200D 2764 200D 1F48B 200D 1F468 1F3FD	2
+1F468 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FE	2
+1F468 1F3FC 200D 2764 200D 1F48B 200D 1F468 1F3FE	2
+1F468 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FF	2
+1F468 1F3FC 200D 2764 200D 1F48B 200D 1F468 1F3FF	2
+1F468 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FB	2
+1F468 1F3FD 200D 2764 200D 1F48B 200D 1F468 1F3FB	2
+1F468 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FC	2
+1F468 1F3FD 200D 2764 200D 1F48B 200D 1F468 1F3FC	2
+1F468 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FD	2
+1F468 1F3FD 200D 2764 200D 1F48B 200D 1F468 1F3FD	2
+1F468 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FE	2
+1F468 1F3FD 200D 2764 200D 1F48B 200D 1F468 1F3FE	2
+1F468 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FF	2
+1F468 1F3FD 200D 2764 200D 1F48B 200D 1F468 1F3FF	2
+1F468 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FB	2
+1F468 1F3FE 200D 2764 200D 1F48B 200D 1F468 1F3FB	2
+1F468 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FC	2
+1F468 1F3FE 200D 2764 200D 1F48B 200D 1F468 1F3FC	2
+1F468 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FD	2
+1F468 1F3FE 200D 2764 200D 1F48B 200D 1F468 1F3FD	2
+1F468 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FE	2
+1F468 1F3FE 200D 2764 200D 1F48B 200D 1F468 1F3FE	2
+1F468 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FF	2
+1F468 1F3FE 200D 2764 200D 1F48B 200D 1F468 1F3FF	2
+1F468 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FB	2
+1F468 1F3FF 200D 2764 200D 1F48B 200D 1F468 1F3FB	2
+1F468 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FC	2
+1F468 1F3FF 200D 2764 200D 1F48B 200D 1F468 1F3FC	2
+1F468 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FD	2
+1F468 1F3FF 200D 2764 200D 1F48B 200D 1F468 1F3FD	2
+1F468 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FE	2
+1F468 1F3FF 200D 2764 200D 1F48B 200D 1F468 1F3FE	2
+1F468 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F468 1F3FF	2
+1F468 1F3FF 200D 2764 200D 1F48B 200D 1F468 1F3FF	2
+1F469 200D 2764 FE0F 200D 1F48B 200D 1F469	2
+1F469 200D 2764 200D 1F48B 200D 1F469	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FB	2
+1F469 1F3FB 200D 2764 200D 1F48B 200D 1F469 1F3FB	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FC	2
+1F469 1F3FB 200D 2764 200D 1F48B 200D 1F469 1F3FC	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FD	2
+1F469 1F3FB 200D 2764 200D 1F48B 200D 1F469 1F3FD	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FE	2
+1F469 1F3FB 200D 2764 200D 1F48B 200D 1F469 1F3FE	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FF	2
+1F469 1F3FB 200D 2764 200D 1F48B 200D 1F469 1F3FF	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FB	2
+1F469 1F3FC 200D 2764 200D 1F48B 200D 1F469 1F3FB	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FC	2
+1F469 1F3FC 200D 2764 200D 1F48B 200D 1F469 1F3FC	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FD	2
+1F469 1F3FC 200D 2764 200D 1F48B 200D 1F469 1F3FD	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FE	2
+1F469 1F3FC 200D 2764 200D 1F48B 200D 1F469 1F3FE	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FF	2
+1F469 1F3FC 200D 2764 200D 1F48B 200D 1F469 1F3FF	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FB	2
+1F469 1F3FD 200D 2764 200D 1F48B 200D 1F469 1F3FB	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FC	2
+1F469 1F3FD 200D 2764 200D 1F48B 200D 1F469 1F3FC	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FD	2
+1F469 1F3FD 200D 2764 200D 1F48B 200D 1F469 1F3FD	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FE	2
+1F469 1F3FD 200D 2764 200D 1F48B 200D 1F469 1F3FE	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FF	2
+1F469 1F3FD 200D 2764 200D 1F48B 200D 1F469 1F3FF	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FB	2
+1F469 1F3FE 200D 2764 200D 1F48B 200D 1F469 1F3FB	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FC	2
+1F469 1F3FE 200D 2764 200D 1F48B 200D 1F469 1F3FC	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FD	2
+1F469 1F3FE 200D 2764 200D 1F48B 200D 1F469 1F3FD	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FE	2
+1F469 1F3FE 200D 2764 200D 1F48B 200D 1F469 1F3FE	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FF	2
+1F469 1F3FE 200D 2764 200D 1F48B 200D 1F469 1F3FF	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FB	2
+1F469 1F3FF 200D 2764 200D 1F48B 200D 1F469 1F3FB	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FC	2
+1F469 1F3FF 200D 2764 200D 1F48B 200D 1F469 1F3FC	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FD	2
+1F469 1F3FF 200D 2764 200D 1F48B 200D 1F469 1F3FD	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FE	2
+1F469 1F3FF 200D 2764 200D 1F48B 200D 1F469 1F3FE	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F48B 200D 1F469 1F3FF	2
+1F469 1F3FF 200D 2764 200D 1F48B 200D 1F469 1F3FF	2
+1F491	2
+1F491 1F3FB	2
+1F491 1F3FC	2
+1F491 1F3FD	2
+1F491 1F3FE	2
+1F491 1F3FF	2
+1F9D1 1F3FB 200D 2764 FE0F 200D 1F9D1 1F3FC	2
+1F9D1 1F3FB 200D 2764 200D 1F9D1 1F3FC	2
+1F9D1 1F3FB 200D 2764 FE0F 200D 1F9D1 1F3FD	2
+1F9D1 1F3FB 200D 2764 200D 1F9D1 1F3FD	2
+1F9D1 1F3FB 200D 2764 FE0F 200D 1F9D1 1F3FE	2
+1F9D1 1F3FB 200D 2764 200D 1F9D1 1F3FE	2
+1F9D1 1F3FB 200D 2764 FE0F 200D 1F9D1 1F3FF	2
+1F9D1 1F3FB 200D 2764 200D 1F9D1 1F3FF	2
+1F9D1 1F3FC 200D 2764 FE0F 200D 1F9D1 1F3FB	2
+1F9D1 1F3FC 200D 2764 200D 1F9D1 1F3FB	2
+1F9D1 1F3FC 200D 2764 FE0F 200D 1F9D1 1F3FD	2
+1F9D1 1F3FC 200D 2764 200D 1F9D1 1F3FD	2
+1F9D1 1F3FC 200D 2764 FE0F 200D 1F9D1 1F3FE	2
+1F9D1 1F3FC 200D 2764 200D 1F9D1 1F3FE	2
+1F9D1 1F3FC 200D 2764 FE0F 200D 1F9D1 1F3FF	2
+1F9D1 1F3FC 200D 2764 200D 1F9D1 1F3FF	2
+1F9D1 1F3FD 200D 2764 FE0F 200D 1F9D1 1F3FB	2
+1F9D1 1F3FD 200D 2764 200D 1F9D1 1F3FB	2
+1F9D1 1F3FD 200D 2764 FE0F 200D 1F9D1 1F3FC	2
+1F9D1 1F3FD 200D 2764 200D 1F9D1 1F3FC	2
+1F9D1 1F3FD 200D 2764 FE0F 200D 1F9D1 1F3FE	2
+1F9D1 1F3FD 200D 2764 200D 1F9D1 1F3FE	2
+1F9D1 1F3FD 200D 2764 FE0F 200D 1F9D1 1F3FF	2
+1F9D1 1F3FD 200D 2764 200D 1F9D1 1F3FF	2
+1F9D1 1F3FE 200D 2764 FE0F 200D 1F9D1 1F3FB	2
+1F9D1 1F3FE 200D 2764 200D 1F9D1 1F3FB	2
+1F9D1 1F3FE 200D 2764 FE0F 200D 1F9D1 1F3FC	2
+1F9D1 1F3FE 200D 2764 200D 1F9D1 1F3FC	2
+1F9D1 1F3FE 200D 2764 FE0F 200D 1F9D1 1F3FD	2
+1F9D1 1F3FE 200D 2764 200D 1F9D1 1F3FD	2
+1F9D1 1F3FE 200D 2764 FE0F 200D 1F9D1 1F3FF	2
+1F9D1 1F3FE 200D 2764 200D 1F9D1 1F3FF	2
+1F9D1 1F3FF 200D 2764 FE0F 200D 1F9D1 1F3FB	2
+1F9D1 1F3FF 200D 2764 200D 1F9D1 1F3FB	2
+1F9D1 1F3FF 200D 2764 FE0F 200D 1F9D1 1F3FC	2
+1F9D1 1F3FF 200D 2764 200D 1F9D1 1F3FC	2
+1F9D1 1F3FF 200D 2764 FE0F 200D 1F9D1 1F3FD	2
+1F9D1 1F3FF 200D 2764 200D 1F9D1 1F3FD	2
+1F9D1 1F3FF 200D 2764 FE0F 200D 1F9D1 1F3FE	2
+1F9D1 1F3FF 200D 2764 200D 1F9D1 1F3FE	2
+1F469 200D 2764 FE0F 200D 1F468	2
+1F469 200D 2764 200D 1F468	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F468 1F3FB	2
+1F469 1F3FB 200D 2764 200D 1F468 1F3FB	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F468 1F3FC	2
+1F469 1F3FB 200D 2764 200D 1F468 1F3FC	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F468 1F3FD	2
+1F469 1F3FB 200D 2764 200D 1F468 1F3FD	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F468 1F3FE	2
+1F469 1F3FB 200D 2764 200D 1F468 1F3FE	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F468 1F3FF	2
+1F469 1F3FB 200D 2764 200D 1F468 1F3FF	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F468 1F3FB	2
+1F469 1F3FC 200D 2764 200D 1F468 1F3FB	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F468 1F3FC	2
+1F469 1F3FC 200D 2764 200D 1F468 1F3FC	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F468 1F3FD	2
+1F469 1F3FC 200D 2764 200D 1F468 1F3FD	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F468 1F3FE	2
+1F469 1F3FC 200D 2764 200D 1F468 1F3FE	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F468 1F3FF	2
+1F469 1F3FC 200D 2764 200D 1F468 1F3FF	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F468 1F3FB	2
+1F469 1F3FD 200D 2764 200D 1F468 1F3FB	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F468 1F3FC	2
+1F469 1F3FD 200D 2764 200D 1F468 1F3FC	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F468 1F3FD	2
+1F469 1F3FD 200D 2764 200D 1F468 1F3FD	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F468 1F3FE	2
+1F469 1F3FD 200D 2764 200D 1F468 1F3FE	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F468 1F3FF	2
+1F469 1F3FD 200D 2764 200D 1F468 1F3FF	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F468 1F3FB	2
+1F469 1F3FE 200D 2764 200D 1F468 1F3FB	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F468 1F3FC	2
+1F469 1F3FE 200D 2764 200D 1F468 1F3FC	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F468 1F3FD	2
+1F469 1F3FE 200D 2764 200D 1F468 1F3FD	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F468 1F3FE	2
+1F469 1F3FE 200D 2764 200D 1F468 1F3FE	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F468 1F3FF	2
+1F469 1F3FE 200D 2764 200D 1F468 1F3FF	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F468 1F3FB	2
+1F469 1F3FF 200D 2764 200D 1F468 1F3FB	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F468 1F3FC	2
+1F469 1F3FF 200D 2764 200D 1F468 1F3FC	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F468 1F3FD	2
+1F469 1F3FF 200D 2764 200D 1F468 1F3FD	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F468 1F3FE	2
+1F469 1F3FF 200D 2764 200D 1F468 1F3FE	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F468 1F3FF	2
+1F469 1F3FF 200D 2764 200D 1F468 1F3FF	2
+1F468 200D 2764 FE0F 200D 1F468	2
+1F468 200D 2764 200D 1F468	2
+1F468 1F3FB 200D 2764 FE0F 200D 1F468 1F3FB	2
+1F468 1F3FB 200D 2764 200D 1F468 1F3FB	2
+1F468 1F3FB 200D 2764 FE0F 200D 1F468 1F3FC	2
+1F468 1F3FB 200D 2764 200D 1F468 1F3FC	2
+1F468 1F3FB 200D 2764 FE0F 200D 1F468 1F3FD	2
+1F468 1F3FB 200D 2764 200D 1F468 1F3FD	2
+1F468 1F3FB 200D 2764 FE0F 200D 1F468 1F3FE	2
+1F468 1F3FB 200D 2764 200D 1F468 1F3FE	2
+1F468 1F3FB 200D 2764 FE0F 200D 1F468 1F3FF	2
+1F468 1F3FB 200D 2764 200D 1F468 1F3FF	2
+1F468 1F3FC 200D 2764 FE0F 200D 1F468 1F3FB	2
+1F468 1F3FC 200D 2764 200D 1F468 1F3FB	2
+1F468 1F3FC 200D 2764 FE0F 200D 1F468 1F3FC	2
+1F468 1F3FC 200D 2764 200D 1F468 1F3FC	2
+1F468 1F3FC 200D 2764 FE0F 200D 1F468 1F3FD	2
+1F468 1F3FC 200D 2764 200D 1F468 1F3FD	2
+1F468 1F3FC 200D 2764 FE0F 200D 1F468 1F3FE	2
+1F468 1F3FC 200D 2764 200D 1F468 1F3FE	2
+1F468 1F3FC 200D 2764 FE0F 200D 1F468 1F3FF	2
+1F468 1F3FC 200D 2764 200D 1F468 1F3FF	2
+1F468 1F3FD 200D 2764 FE0F 200D 1F468 1F3FB	2
+1F468 1F3FD 200D 2764 200D 1F468 1F3FB	2
+1F468 1F3FD 200D 2764 FE0F 200D 1F468 1F3FC	2
+1F468 1F3FD 200D 2764 200D 1F468 1F3FC	2
+1F468 1F3FD 200D 2764 FE0F 200D 1F468 1F3FD	2
+1F468 1F3FD 200D 2764 200D 1F468 1F3FD	2
+1F468 1F3FD 200D 2764 FE0F 200D 1F468 1F3FE	2
+1F468 1F3FD 200D 2764 200D 1F468 1F3FE	2
+1F468 1F3FD 200D 2764 FE0F 200D 1F468 1F3FF	2
+1F468 1F3FD 200D 2764 200D 1F468 1F3FF	2
+1F468 1F3FE 200D 2764 FE0F 200D 1F468 1F3FB	2
+1F468 1F3FE 200D 2764 200D 1F468 1F3FB	2
+1F468 1F3FE 200D 2764 FE0F 200D 1F468 1F3FC	2
+1F468 1F3FE 200D 2764 200D 1F468 1F3FC	2
+1F468 1F3FE 200D 2764 FE0F 200D 1F468 1F3FD	2
+1F468 1F3FE 200D 2764 200D 1F468 1F3FD	2
+1F468 1F3FE 200D 2764 FE0F 200D 1F468 1F3FE	2
+1F468 1F3FE 200D 2764 200D 1F468 1F3FE	2
+1F468 1F3FE 200D 2764 FE0F 200D 1F468 1F3FF	2
+1F468 1F3FE 200D 2764 200D 1F468 1F3FF	2
+1F468 1F3FF 200D 2764 FE0F 200D 1F468 1F3FB	2
+1F468 1F3FF 200D 2764 200D 1F468 1F3FB	2
+1F468 1F3FF 200D 2764 FE0F 200D 1F468 1F3FC	2
+1F468 1F3FF 200D 2764 200D 1F468 1F3FC	2
+1F468 1F3FF 200D 2764 FE0F 200D 1F468 1F3FD	2
+1F468 1F3FF 200D 2764 200D 1F468 1F3FD	2
+1F468 1F3FF 200D 2764 FE0F 200D 1F468 1F3FE	2
+1F468 1F3FF 200D 2764 200D 1F468 1F3FE	2
+1F468 1F3FF 200D 2764 FE0F 200D 1F468 1F3FF	2
+1F468 1F3FF 200D 2764 200D 1F468 1F3FF	2
+1F469 200D 2764 FE0F 200D 1F469	2
+1F469 200D 2764 200D 1F469	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F469 1F3FB	2
+1F469 1F3FB 200D 2764 200D 1F469 1F3FB	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F469 1F3FC	2
+1F469 1F3FB 200D 2764 200D 1F469 1F3FC	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F469 1F3FD	2
+1F469 1F3FB 200D 2764 200D 1F469 1F3FD	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F469 1F3FE	2
+1F469 1F3FB 200D 2764 200D 1F469 1F3FE	2
+1F469 1F3FB 200D 2764 FE0F 200D 1F469 1F3FF	2
+1F469 1F3FB 200D 2764 200D 1F469 1F3FF	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F469 1F3FB	2
+1F469 1F3FC 200D 2764 200D 1F469 1F3FB	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F469 1F3FC	2
+1F469 1F3FC 200D 2764 200D 1F469 1F3FC	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F469 1F3FD	2
+1F469 1F3FC 200D 2764 200D 1F469 1F3FD	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F469 1F3FE	2
+1F469 1F3FC 200D 2764 200D 1F469 1F3FE	2
+1F469 1F3FC 200D 2764 FE0F 200D 1F469 1F3FF	2
+1F469 1F3FC 200D 2764 200D 1F469 1F3FF	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F469 1F3FB	2
+1F469 1F3FD 200D 2764 200D 1F469 1F3FB	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F469 1F3FC	2
+1F469 1F3FD 200D 2764 200D 1F469 1F3FC	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F469 1F3FD	2
+1F469 1F3FD 200D 2764 200D 1F469 1F3FD	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F469 1F3FE	2
+1F469 1F3FD 200D 2764 200D 1F469 1F3FE	2
+1F469 1F3FD 200D 2764 FE0F 200D 1F469 1F3FF	2
+1F469 1F3FD 200D 2764 200D 1F469 1F3FF	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F469 1F3FB	2
+1F469 1F3FE 200D 2764 200D 1F469 1F3FB	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F469 1F3FC	2
+1F469 1F3FE 200D 2764 200D 1F469 1F3FC	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F469 1F3FD	2
+1F469 1F3FE 200D 2764 200D 1F469 1F3FD	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F469 1F3FE	2
+1F469 1F3FE 200D 2764 200D 1F469 1F3FE	2
+1F469 1F3FE 200D 2764 FE0F 200D 1F469 1F3FF	2
+1F469 1F3FE 200D 2764 200D 1F469 1F3FF	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F469 1F3FB	2
+1F469 1F3FF 200D 2764 200D 1F469 1F3FB	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F469 1F3FC	2
+1F469 1F3FF 200D 2764 200D 1F469 1F3FC	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F469 1F3FD	2
+1F469 1F3FF 200D 2764 200D 1F469 1F3FD	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F469 1F3FE	2
+1F469 1F3FF 200D 2764 200D 1F469 1F3FE	2
+1F469 1F3FF 200D 2764 FE0F 200D 1F469 1F3FF	2
+1F469 1F3FF 200D 2764 200D 1F469 1F3FF	2
+1F468 200D 1F469 200D 1F466	2
+1F468 200D 1F469 200D 1F467	2
+1F468 200D 1F469 200D 1F467 200D 1F466	2
+1F468 200D 1F469 200D 1F466 200D 1F466	2
+1F468 200D 1F469 200D 1F467 200D 1F467	2
+1F468 200D 1F468 200D 1F466	2
+1F468 200D 1F468 200D 1F467	2
+1F468 200D 1F468 200D 1F467 200D 1F466	2
+1F468 200D 1F468 200D 1F466 200D 1F466	2
+1F468 200D 1F468 200D 1F467 200D 1F467	2
+1F469 200D 1F469 200D 1F466	2
+1F469 200D 1F469 200D 1F467	2
+1F469 200D 1F469 200D 1F467 200D 1F466	2
+1F469 200D 1F469 200D 1F466 200D 1F466	2
+1F469 200D 1F469 200D 1F467 200D 1F467	2
+1F468 200D 1F466	2
+1F468 200D 1F466 200D 1F466	2
+1F468 200D 1F467	2
+1F468 200D 1F467 200D 1F466	2
+1F468 200D 1F467 200D 1F467	2
+1F469 200D 1F466	2
+1F469 200D 1F466 200D 1F466	2
+1F469 200D 1F467	2
+1F469 200D 1F467 200D 1F466	2
+1F469 200D 1F467 200D 1F467	2
+1F5E3 FE0F	2
+1F5E3	1
+1F464	2
+1F465	2
+1FAC2	2
+1F46A	2
+1F9D1 200D 1F9D1 200D 1F9D2	2
+1F9D1 200D 1F9D1 200D 1F9D2 200D 1F9D2	2
+1F9D1 200D 1F9D2	2
+1F9D1 200D 1F9D2 200D 1F9D2	2
+1F463	2
+1FAC6	2
+1F3FB	2
+1F3FC	2
+1F3FD	2
+1F3FE	2
+1F3FF	2
+1F9B0	2
+1F9B1	2
+1F9B3	2
+1F9B2	2
+1F435	2
+1F412	2
+1F98D	2
+1F9A7	2
+1F436	2
+1F415	2
+1F9AE	2
+1F415 200D 1F9BA	2
+1F429	2
+1F43A	2
+1F98A	2
+1F99D	2
+1F431	2
+1F408	2
+1F408 200D 2B1B	2
+1F981	2
+1F42F	2
+1F405	2
+1F406	2
+1F434	2
+1FACE	2
+1FACF	2
+1F40E	2
+1F984	2
+1F993	2
+1F98C	2
+1F9AC	2
+1F42E	2
+1F402	2
+1F403	2
+1F404	2
+1F437	2
+1F416	2
+1F417	2
+1F43D	2
+1F40F	2
+1F411	2
+1F410	2
+1F42A	2
+1F42B	2
+1F999	2
+1F992	2
+1F418	2
+1F9A3	2
+1F98F	2
+1F99B	2
+1F42D	2
+1F401	2
+1F400	2
+1F439	2
+1F430	2
+1F407	2
+1F43F FE0F	2
+1F43F	1
+1F9AB	2
+1F994	2
+1F987	2
+1F43B	2
+1F43B 200D 2744 FE0F	2
+1F43B 200D 2744	2
+1F428	2
+1F43C	2
+1F9A5	2
+1F9A6	2
+1F9A8	2
+1F998	2
+1F9A1	2
+1F43E	2
+1F983	2
+1F414	2
+1F413	2
+1F423	2
+1F424	2
+1F425	2
+1F426	2
+1F427	2
+1F54A FE0F	2
+1F54A	1
+1F985	2
+1F986	2
+1F9A2	2
+1F989	2
+1F9A4	2
+1FAB6	2
+1F9A9	2
+1F99A	2
+1F99C	2
+1FABD	2
+1F426 200D 2B1B	2
+1FABF	2
+1F426 200D 1F525	2
+1F438	2
+1F40A	2
+1F422	2
+1F98E	2
+1F40D	2
+1F432	2
+1F409	2
+1F995	2
+1F996	2
+1F433	2
+1F40B	2
+1F42C	2
+1FACD	2
+1F9AD	2
+1F41F	2
+1F420	2
+1F421	2
+1F988	2
+1F419	2
+1F41A	2
+1FAB8	2
+1FABC	2
+1F980	2
+1F99E	2
+1F990	2
+1F991	2
+1F9AA	2
+1F40C	2
+1F98B	2
+1FACC	2
+1F41B	2
+1F41C	2
+1F41D	2
+1FAB2	2
+1F41E	2
+1F997	2
+1FAB3	2
+1F577 FE0F	2
+1F577	1
+1F578 FE0F	2
+1F578	1
+1F982	2
+1F99F	2
+1FAB0	2
+1FAB1	2
+1F9A0	2
+1F490	2
+1F338	2
+1F4AE	2
+1FAB7	2
+1F3F5 FE0F	2
+1F3F5	1
+1F339	2
+1F940	2
+1F33A	2
+1F33B	2
+1F33C	2
+1F337	2
+1FABB	2
+1F331	2
+1FAB4	2
+1F332	2
+1F333	2
+1F334	2
+1F335	2
+1F33E	2
+1F33F	2
+2618 FE0F	2
+2618	1
+1F340	2
+1F341	2
+1F342	2
+1F343	2
+1FAB9	2
+1FABA	2
+1F344	2
+1FABE	2
+1F347	2
+1F348	2
+1F349	2
+1F34A	2
+1F34B	2
+1F34B 200D 1F7E9	2
+1F34C	2
+1F34D	2
+1F96D	2
+1F34E	2
+1F34F	2
+1F350	2
+1F351	2
+1F352	2
+1F353	2
+1FAD0	2
+1F95D	2
+1F345	2
+1FAD2	2
+1F965	2
+1F951	2
+1F346	2
+1F954	2
+1F955	2
+1F33D	2
+1F336 FE0F	2
+1F336	1
+1FAD1	2
+1F952	2
+1FADD	2
+1F96C	2
+1F966	2
+1F9C4	2
+1F9C5	2
+1F95C	2
+1FAD8	2
+1F330	2
+1FADA	2
+1FADB	2
+1F344 200D 1F7EB	2
+1FADC	2
+1F35E	2
+1F950	2
+1F956	2
+1FAD3	2
+1F968	2
+1F96F	2
+1F95E	2
+1F9C7	2
+1F9C0	2
+1F356	2
+1F357	2
+1F969	2
+1F953	2
+1F354	2
+1F35F	2
+1F355	2
+1F32D	2
+1F96A	2
+1F32E	2
+1F32F	2
+1FAD4	2
+1F959	2
+1F9C6	2
+1F95A	2
+1F373	2
+1F958	2
+1F372	2
+1FAD5	2
+1F963	2
+1F957	2
+1F37F	2
+1F9C8	2
+1F9C2	2
+1F96B	2
+1F371	2
+1F358	2
+1F359	2
+1F35A	2
+1F35B	2
+1F35C	2
+1F35D	2
+1F360	2
+1F362	2
+1F363	2
+1F364	2
+1F365	2
+1F96E	2
+1F361	2
+1F95F	2
+1F960	2
+1F961	2
+1F366	2
+1F367	2
+1F368	2
+1F369	2
+1F36A	2
+1F382	2
+1F370	2
+1F9C1	2
+1F967	2
+1F36B	2
+1F36C	2
+1F36D	2
+1F36E	2
+1F36F	2
+1F37C	2
+1F95B	2
+2615	2
+1FAD6	2
+1F375	2
+1F376	2
+1F37E	2
+1F377	2
+1F378	2
+1F379	2
+1F37A	2
+1F37B	2
+1F942	2
+1F943	2
+1FAD7	2
+1F964	2
+1F9CB	2
+1F9C3	2
+1F9C9	2
+1F9CA	2
+1F962	2
+1F37D FE0F	2
+1F37D	1
+1F374	2
+1F944	2
+1F52A	2
+1FAD9	2
+1F3FA	2
+1F30D	2
+1F30E	2
+1F30F	2
+1F310	2
+1F5FA FE0F	2
+1F5FA	1
+1F5FE	2
+1F9ED	2
+1F3D4 FE0F	2
+1F3D4	1
+26F0 FE0F	2
+26F0	1
+1F6D8	2
+1F30B	2
+1F5FB	2
+1F3D5 FE0F	2
+1F3D5	1
+1F3D6 FE0F	2
+1F3D6	1
+1F3DC FE0F	2
+1F3DC	1
+1F3DD FE0F	2
+1F3DD	1
+1F3DE FE0F	2
+1F3DE	1
+1F3DF FE0F	2
+1F3DF	1
+1F3DB FE0F	2
+1F3DB	1
+1F3D7 FE0F	2
+1F3D7	1
+1F9F1	2
+1FAA8	2
+1FAB5	2
+1F6D6	2
+1F3D8 FE0F	2
+1F3D8	1
+1F3DA FE0F	2
+1F3DA	1
+1F3E0	2
+1F3E1	2
+1F3E2	2
+1F3E3	2
+1F3E4	2
+1F3E5	2
+1F3E6	2
+1F3E8	2
+1F3E9	2
+1F3EA	2
+1F3EB	2
+1F3EC	2
+1F3ED	2
+1F3EF	2
+1F3F0	2
+1F492	2
+1F5FC	2
+1F5FD	2
+26EA	2
+1F54C	2
+1F6D5	2
+1F54D	2
+26E9 FE0F	2
+26E9	1
+1F54B	2
+26F2	2
+26FA	2
+1F301	2
+1F303	2
+1F3D9 FE0F	2
+1F3D9	1
+1F304	2
+1F305	2
+1F306	2
+1F307	2
+1F309	2
+2668 FE0F	2
+2668	1
+1F3A0	2
+1F6DD	2
+1F3A1	2
+1F3A2	2
+1F488	2
+1F3AA	2
+1F682	2
+1F683	2
+1F684	2
+1F685	2
+1F686	2
+1F687	2
+1F688	2
+1F689	2
+1F68A	2
+1F69D	2
+1F69E	2
+1F68B	2
+1F68C	2
+1F68D	2
+1F68E	2
+1F690	2
+1F691	2
+1F692	2
+1F693	2
+1F694	2
+1F695	2
+1F696	2
+1F697	2
+1F698	2
+1F699	2
+1F6FB	2
+1F69A	2
+1F69B	2
+1F69C	2
+1F3CE FE0F	2
+1F3CE	1
+1F3CD FE0F	2
+1F3CD	1
+1F6F5	2
+1F9BD	2
+1F9BC	2
+1F6FA	2
+1F6B2	2
+1F6F4	2
+1F6F9	2
+1F6FC	2
+1F68F	2
+1F6E3 FE0F	2
+1F6E3	1
+1F6E4 FE0F	2
+1F6E4	1
+1F6E2 FE0F	2
+1F6E2	1
+26FD	2
+1F6DE	2
+1F6A8	2
+1F6A5	2
+1F6A6	2
+1F6D1	2
+1F6A7	2
+1F6D9	2
+2693	2
+1F6DF	2
+26F5	2
+1F6F6	2
+1F6A4	2
+1F6F3 FE0F	2
+1F6F3	1
+26F4 FE0F	2
+26F4	1
+1F6E5 FE0F	2
+1F6E5	1
+1F6A2	2
+2708 FE0F	2
+2708	1
+1F6E9 FE0F	2
+1F6E9	1
+1F6EB	2
+1F6EC	2
+1FA82	2
+1F4BA	2
+1F681	2
+1F69F	2
+1F6A0	2
+1F6A1	2
+1F6F0 FE0F	2
+1F6F0	1
+1F680	2
+1F6F8	2
+1F6CE FE0F	2
+1F6CE	1
+1F9F3	2
+231B	2
+23F3	2
+231A	2
+23F0	2
+23F1 FE0F	2
+23F1	1
+23F2 FE0F	2
+23F2	1
+1F570 FE0F	2
+1F570	1
+1F55B	2
+1F567	2
+1F550	2
+1F55C	2
+1F551	2
+1F55D	2
+1F552	2
+1F55E	2
+1F553	2
+1F55F	2
+1F554	2
+1F560	2
+1F555	2
+1F561	2
+1F556	2
+1F562	2
+1F557	2
+1F563	2
+1F558	2
+1F564	2
+1F559	2
+1F565	2
+1F55A	2
+1F566	2
+1F311	2
+1F312	2
+1F313	2
+1F314	2
+1F315	2
+1F316	2
+1F317	2
+1F318	2
+1F319	2
+1F31A	2
+1F31B	2
+1F31C	2
+1F321 FE0F	2
+1F321	1
+2600 FE0F	2
+2600	1
+1F31D	2
+1F31E	2
+1FA90	2
+2B50	2
+1F31F	2
+1F320	2
+1F30C	2
+2601 FE0F	2
+2601	1
+26C5	2
+26C8 FE0F	2
+26C8	1
+1F324 FE0F	2
+1F324	1
+1F325 FE0F	2
+1F325	1
+1F326 FE0F	2
+1F326	1
+1F327 FE0F	2
+1F327	1
+1F328 FE0F	2
+1F328	1
+1F329 FE0F	2
+1F329	1
+1F32A FE0F	2
+1F32A	1
+1F32B FE0F	2
+1F32B	1
+1F32C FE0F	2
+1F32C	1
+1F300	2
+1F308	2
+1F302	2
+2602 FE0F	2
+2602	1
+2614	2
+26F1 FE0F	2
+26F1	1
+26A1	2
+2744 FE0F	2
+2744	1
+2603 FE0F	2
+2603	1
+26C4	2
+2604 FE0F	2
+2604	1
+1FA8B	2
+1F525	2
+1F4A7	2
+1F30A	2
+1F383	2
+1F384	2
+1F386	2
+1F387	2
+1F9E8	2
+2728	2
+1F388	2
+1F389	2
+1F38A	2
+1F38B	2
+1F38D	2
+1F38E	2
+1F38F	2
+1F390	2
+1F391	2
+1F9E7	2
+1F380	2
+1F381	2
+1F397 FE0F	2
+1F397	1
+1F39F FE0F	2
+1F39F	1
+1F3AB	2
+1F396 FE0F	2
+1F396	1
+1F3C6	2
+1F3C5	2
+1F947	2
+1F948	2
+1F949	2
+26BD	2
+26BE	2
+1F94E	2
+1F3C0	2
+1F3D0	2
+1F3C8	2
+1F3C9	2
+1F3BE	2
+1F94F	2
+1F3B3	2
+1F3CF	2
+1F3D1	2
+1F3D2	2
+1F94D	2
+1F3D3	2
+1F3F8	2
+1F94A	2
+1F94B	2
+1F945	2
+26F3	2
+26F8 FE0F	2
+26F8	1
+1F3A3	2
+1F93F	2
+1F3BD	2
+1F3BF	2
+1F6F7	2
+1F94C	2
+1F3AF	2
+1FA80	2
+1FA81	2
+1F52B	2
+1F3B1	2
+1F52E	2
+1FA84	2
+1F3AE	2
+1F579 FE0F	2
+1F579	1
+1F3B0	2
+1F3B2	2
+1F9E9	2
+1F9F8	2
+1FA85	2
+1FAA9	2
+1FA86	2
+2660 FE0F	2
+2660	1
+2665 FE0F	2
+2665	1
+2666 FE0F	2
+2666	1
+2663 FE0F	2
+2663	1
+265F FE0F	2
+265F	1
+1F0CF	2
+1F004	2
+1F3B4	2
+1F3AD	2
+1F5BC FE0F	2
+1F5BC	1
+1F3A8	2
+1F9F5	2
+1FAA1	2
+1F9F6	2
+1FAA2	2
+1F453	2
+1F576 FE0F	2
+1F576	1
+1F97D	2
+1F97C	2
+1F9BA	2
+1F454	2
+1F455	2
+1F456	2
+1F9E3	2
+1F9E4	2
+1F9E5	2
+1F9E6	2
+1F457	2
+1F458	2
+1F97B	2
+1FA71	2
+1FA72	2
+1FA73	2
+1F459	2
+1F45A	2
+1FAAD	2
+1F45B	2
+1F45C	2
+1F45D	2
+1F6CD FE0F	2
+1F6CD	1
+1F392	2
+1FA74	2
+1F45E	2
+1F45F	2
+1F97E	2
+1F97F	2
+1F460	2
+1F461	2
+1FA70	2
+1F462	2
+1FAAE	2
+1F451	2
+1F452	2
+1F3A9	2
+1F393	2
+1F9E2	2
+1FA96	2
+26D1 FE0F	2
+26D1	1
+1F4FF	2
+1F484	2
+1F48D	2
+1F48E	2
+1F507	2
+1F508	2
+1F509	2
+1F50A	2
+1F4E2	2
+1F4E3	2
+1F4EF	2
+1F514	2
+1F515	2
+1F3BC	2
+1F3B5	2
+1F3B6	2
+1F399 FE0F	2
+1F399	1
+1F39A FE0F	2
+1F39A	1
+1F39B FE0F	2
+1F39B	1
+1F3A4	2
+1F3A7	2
+1F4FB	2
+1F3B7	2
+1F3BA	2
+1FA8A	2
+1FA97	2
+1F3B8	2
+1F3B9	2
+1F3BB	2
+1FA95	2
+1F941	2
+1FA98	2
+1FA87	2
+1FA88	2
+1FA89	2
+1F4F1	2
+1F4F2	2
+260E FE0F	2
+260E	1
+1F4DE	2
+1F4DF	2
+1F4E0	2
+1F50B	2
+1FAAB	2
+1F50C	2
+1F4BB	2
+1F5A5 FE0F	2
+1F5A5	1
+1F5A8 FE0F	2
+1F5A8	1
+2328 FE0F	2
+2328	1
+1F5B1 FE0F	2
+1F5B1	1
+1F5B2 FE0F	2
+1F5B2	1
+1F4BD	2
+1F4BE	2
+1F4BF	2
+1F4C0	2
+1F9EE	2
+1F3A5	2
+1F39E FE0F	2
+1F39E	1
+1F4FD FE0F	2
+1F4FD	1
+1F3AC	2
+1F4FA	2
+1F4F7	2
+1F4F8	2
+1F4F9	2
+1F4FC	2
+1F50D	2
+1F50E	2
+1F56F FE0F	2
+1F56F	1
+1F4A1	2
+1F526	2
+1F3EE	2
+1FA94	2
+1F4D4	2
+1F4D5	2
+1F4D6	2
+1F4D7	2
+1F4D8	2
+1F4D9	2
+1F4DA	2
+1F4D3	2
+1F4D2	2
+1F4C3	2
+1F4DC	2
+1F4C4	2
+1F4F0	2
+1F5DE FE0F	2
+1F5DE	1
+1F4D1	2
+1F516	2
+1F3F7 FE0F	2
+1F3F7	1
+1FA99	2
+1F4B0	2
+1FA8E	2
+1F4B4	2
+1F4B5	2
+1F4B6	2
+1F4B7	2
+1F4B8	2
+1F4B3	2
+1F9FE	2
+1F4B9	2
+2709 FE0F	2
+2709	1
+1F4E7	2
+1F4E8	2
+1F4E9	2
+1F4E4	2
+1F4E5	2
+1F4E6	2
+1F4EB	2
+1F4EA	2
+1F4EC	2
+1F4ED	2
+1F4EE	2
+1F5F3 FE0F	2
+1F5F3	1
+270F FE0F	2
+270F	1
+2712 FE0F	2
+2712	1
+1F58B FE0F	2
+1F58B	1
+1F58A FE0F	2
+1F58A	1
+1F58C FE0F	2
+1F58C	1
+1F58D FE0F	2
+1F58D	1
+1F4DD	2
+1FA8C	2
+1F4BC	2
+1F4C1	2
+1F4C2	2
+1F5C2 FE0F	2
+1F5C2	1
+1F4C5	2
+1F4C6	2
+1F5D2 FE0F	2
+1F5D2	1
+1F5D3 FE0F	2
+1F5D3	1
+1F4C7	2
+1F4C8	2
+1F4C9	2
+1F4CA	2
+1F4CB	2
+1F4CC	2
+1F4CD	2
+1F4CE	2
+1F587 FE0F	2
+1F587	1
+1F4CF	2
+1F4D0	2
+2702 FE0F	2
+2702	1
+1F5C3 FE0F	2
+1F5C3	1
+1F5C4 FE0F	2
+1F5C4	1
+1F5D1 FE0F	2
+1F5D1	1
+1F512	2
+1F513	2
+1F50F	2
+1F510	2
+1F511	2
+1F5DD FE0F	2
+1F5DD	1
+1FA8D	2
+1F528	2
+1FA93	2
+26CF FE0F	2
+26CF	1
+2692 FE0F	2
+2692	1
+1F6E0 FE0F	2
+1F6E0	1
+1F5E1 FE0F	2
+1F5E1	1
+2694 FE0F	2
+2694	1
+1F4A3	2
+1FA83	2
+1F3F9	2
+1F6E1 FE0F	2
+1F6E1	1
+1FA9A	2
+1F527	2
+1FA9B	2
+1F529	2
+2699 FE0F	2
+2699	1
+1F5DC FE0F	2
+1F5DC	1
+2696 FE0F	2
+2696	1
+1F9AF	2
+1F517	2
+26D3 FE0F 200D 1F4A5	2
+26D3 200D 1F4A5	2
+26D3 FE0F	2
+26D3	1
+1FA9D	2
+1F9F0	2
+1F9F2	2
+1FA9C	2
+1FA8F	2
+2697 FE0F	2
+2697	1
+1F9EA	2
+1F9EB	2
+1F9EC	2
+1F52C	2
+1F52D	2
+1F4E1	2
+1F489	2
+1FA78	2
+1F48A	2
+1FA79	2
+1FA7C	2
+1FA7A	2
+1FA7B	2
+1F6AA	2
+1F6D7	2
+1FA9E	2
+1FA9F	2
+1F6CF FE0F	2
+1F6CF	1
+1F6CB FE0F	2
+1F6CB	1
+1FA91	2
+1F6BD	2
+1FAA0	2
+1F6BF	2
+1F6C1	2
+1FAA4	2
+1FA92	2
+1F9F4	2
+1F9F7	2
+1F9F9	2
+1F9FA	2
+1F9FB	2
+1FAA3	2
+1F9FC	2
+1FAE7	2
+1FAA5	2
+1F9FD	2
+1F9EF	2
+1F6D2	2
+1F6AC	2
+26B0 FE0F	2
+26B0	1
+1FAA6	2
+26B1 FE0F	2
+26B1	1
+1F9FF	2
+1FAAC	2
+1F5FF	2
+1FAA7	2
+1FAAA	2
+1F3E7	2
+1F6AE	2
+1F6B0	2
+267F	2
+1F6B9	2
+1F6BA	2
+1F6BB	2
+1F6BC	2
+1F6BE	2
+1F6C2	2
+1F6C3	2
+1F6C4	2
+1F6C5	2
+26A0 FE0F	2
+26A0	1
+1F6B8	2
+26D4	2
+1F6AB	2
+1F6B3	2
+1F6AD	2
+1F6AF	2
+1F6B1	2
+1F6B7	2
+1F4F5	2
+1F51E	2
+2622 FE0F	2
+2622	1
+2623 FE0F	2
+2623	1
+2B06 FE0F	2
+2B06	1
+2197 FE0F	2
+2197	1
+27A1 FE0F	2
+27A1	1
+2198 FE0F	2
+2198	1
+2B07 FE0F	2
+2B07	1
+2199 FE0F	2
+2199	1
+2B05 FE0F	2
+2B05	1
+2196 FE0F	2
+2196	1
+2195 FE0F	2
+2195	1
+2194 FE0F	2
+2194	1
+21A9 FE0F	2
+21A9	1
+21AA FE0F	2
+21AA	1
+2934 FE0F	2
+2934	1
+2935 FE0F	2
+2935	1
+1F503	2
+1F504	2
+1F519	2
+1F51A	2
+1F51B	2
+1F51C	2
+1F51D	2
+1F6D0	2
+269B FE0F	2
+269B	1
+1F549 FE0F	2
+1F549	1
+2721 FE0F	2
+2721	1
+2638 FE0F	2
+2638	1
+262F FE0F	2
+262F	1
+271D FE0F	2
+271D	1
+2626 FE0F	2
+2626	1
+262A FE0F	2
+262A	1
+262E FE0F	2
+262E	1
+1F54E	2
+1F52F	2
+1FAAF	2
+2648	2
+2649	2
+264A	2
+264B	2
+264C	2
+264D	2
+264E	2
+264F	2
+2650	2
+2651	2
+2652	2
+2653	2
+26CE	2
+1F500	2
+1F501	2
+1F502	2
+25B6 FE0F	2
+25B6	1
+23E9	2
+23ED FE0F	2
+23ED	1
+23EF FE0F	2
+23EF	1
+25C0 FE0F	2
+25C0	1
+23EA	2
+23EE FE0F	2
+23EE	1
+1F53C	2
+23EB	2
+1F53D	2
+23EC	2
+23F8 FE0F	2
+23F8	1
+23F9 FE0F	2
+23F9	1
+23FA FE0F	2
+23FA	1
+23CF FE0F	2
+23CF	1
+1F3A6	2
+1F505	2
+1F506	2
+1F4F6	2
+1F6DC	2
+1F4F3	2
+1F4F4	2
+2640 FE0F	2
+2640	1
+2642 FE0F	2
+2642	1
+26A7 FE0F	2
+26A7	1
+2716 FE0F	2
+2716	1
+2795	2
+2796	2
+2797	2
+1F7F0	2
+267E FE0F	2
+267E	1
+203C FE0F	2
+203C	1
+2049 FE0F	2
+2049	1
+2753	2
+2754	2
+2755	2
+2757	2
+3030 FE0F	2
+3030	2
+1F4B1	2
+1F4B2	2
+2695 FE0F	2
+2695	1
+267B FE0F	2
+267B	1
+269C FE0F	2
+269C	1
+1F531	2
+1F4DB	2
+1F530	2
+2B55	2
+2705	2
+2611 FE0F	2
+2611	1
+2714 FE0F	2
+2714	1
+274C	2
+274E	2
+27B0	2
+27BF	2
+303D FE0F	2
+303D	2
+2733 FE0F	2
+2733	1
+2734 FE0F	2
+2734	1
+2747 FE0F	2
+2747	1
+A9 FE0F	2
+A9	1
+AE FE0F	2
+AE	1
+2122 FE0F	2
+2122	1
+1FADF	2
+23 FE0F 20E3	2
+23 20E3	1
+2A FE0F 20E3	2
+2A 20E3	1
+30 FE0F 20E3	2
+30 20E3	1
+31 FE0F 20E3	2
+31 20E3	1
+32 FE0F 20E3	2
+32 20E3	1
+33 FE0F 20E3	2
+33 20E3	1
+34 FE0F 20E3	2
+34 20E3	1
+35 FE0F 20E3	2
+35 20E3	1
+36 FE0F 20E3	2
+36 20E3	1
+37 FE0F 20E3	2
+37 20E3	1
+38 FE0F 20E3	2
+38 20E3	1
+39 FE0F 20E3	2
+39 20E3	1
+1F51F	2
+1F520	2
+1F521	2
+1F522	2
+1F523	2
+1F524	2
+1F170 FE0F	2
+1F170	1
+1F18E	2
+1F171 FE0F	2
+1F171	1
+1F191	2
+1F192	2
+1F193	2
+2139 FE0F	2
+2139	1
+1F194	2
+24C2 FE0F	2
+24C2	1
+1F195	2
+1F196	2
+1F17E FE0F	2
+1F17E	1
+1F197	2
+1F17F FE0F	2
+1F17F	1
+1F198	2
+1F199	2
+1F19A	2
+1F201	2
+1F202 FE0F	2
+1F202	2
+1F237 FE0F	2
+1F237	2
+1F236	2
+1F22F	2
+1F250	2
+1F239	2
+1F21A	2
+1F232	2
+1F251	2
+1F238	2
+1F234	2
+1F233	2
+3297 FE0F	2
+3297	2
+3299 FE0F	2
+3299	2
+1F23A	2
+1F235	2
+1F534	2
+1F7E0	2
+1F7E1	2
+1F7E2	2
+1F535	2
+1F7E3	2
+1F7E4	2
+26AB	2
+26AA	2
+1F7E5	2
+1F7E7	2
+1F7E8	2
+1F7E9	2
+1F7E6	2
+1F7EA	2
+1F7EB	2
+2B1B	2
+2B1C	2
+25FC FE0F	2
+25FC	1
+25FB FE0F	2
+25FB	1
+25FE	2
+25FD	2
+25AA FE0F	2
+25AA	1
+25AB FE0F	2
+25AB	1
+1F536	2
+1F537	2
+1F538	2
+1F539	2
+1F53A	2
+1F53B	2
+1F4A0	2
+1F518	2
+1F533	2
+1F532	2
+1F3C1	2
+1F6A9	2
+1F38C	2
+1F3F4	2
+1F3F3 FE0F	2
+1F3F3	1
+1F3F3 FE0F 200D 1F308	2
+1F3F3 200D 1F308	2
+1F3F3 FE0F 200D 26A7 FE0F	2
+1F3F3 200D 26A7 FE0F	2
+1F3F3 FE0F 200D 26A7	2
+1F3F3 200D 26A7	2
+1F3F4 200D 2620 FE0F	2
+1F3F4 200D 2620	2
+1F1E6 1F1E8	2
+1F1E6 1F1E9	2
+1F1E6 1F1EA	2
+1F1E6 1F1EB	2
+1F1E6 1F1EC	2
+1F1E6 1F1EE	2
+1F1E6 1F1F1	2
+1F1E6 1F1F2	2
+1F1E6 1F1F4	2
+1F1E6 1F1F6	2
+1F1E6 1F1F7	2
+1F1E6 1F1F8	2
+1F1E6 1F1F9	2
+1F1E6 1F1FA	2
+1F1E6 1F1FC	2
+1F1E6 1F1FD	2
+1F1E6 1F1FF	2
+1F1E7 1F1E6	2
+1F1E7 1F1E7	2
+1F1E7 1F1E9	2
+1F1E7 1F1EA	2
+1F1E7 1F1EB	2
+1F1E7 1F1EC	2
+1F1E7 1F1ED	2
+1F1E7 1F1EE	2
+1F1E7 1F1EF	2
+1F1E7 1F1F1	2
+1F1E7 1F1F2	2
+1F1E7 1F1F3	2
+1F1E7 1F1F4	2
+1F1E7 1F1F6	2
+1F1E7 1F1F7	2
+1F1E7 1F1F8	2
+1F1E7 1F1F9	2
+1F1E7 1F1FB	2
+1F1E7 1F1FC	2
+1F1E7 1F1FE	2
+1F1E7 1F1FF	2
+1F1E8 1F1E6	2
+1F1E8 1F1E8	2
+1F1E8 1F1E9	2
+1F1E8 1F1EB	2
+1F1E8 1F1EC	2
+1F1E8 1F1ED	2
+1F1E8 1F1EE	2
+1F1E8 1F1F0	2
+1F1E8 1F1F1	2
+1F1E8 1F1F2	2
+1F1E8 1F1F3	2
+1F1E8 1F1F4	2
+1F1E8 1F1F5	2
+1F1E8 1F1F6	2
+1F1E8 1F1F7	2
+1F1E8 1F1FA	2
+1F1E8 1F1FB	2
+1F1E8 1F1FC	2
+1F1E8 1F1FD	2
+1F1E8 1F1FE	2
+1F1E8 1F1FF	2
+1F1E9 1F1EA	2
+1F1E9 1F1EC	2
+1F1E9 1F1EF	2
+1F1E9 1F1F0	2
+1F1E9 1F1F2	2
+1F1E9 1F1F4	2
+1F1E9 1F1FF	2
+1F1EA 1F1E6	2
+1F1EA 1F1E8	2
+1F1EA 1F1EA	2
+1F1EA 1F1EC	2
+1F1EA 1F1ED	2
+1F1EA 1F1F7	2
+1F1EA 1F1F8	2
+1F1EA 1F1F9	2
+1F1EA 1F1FA	2
+1F1EB 1F1EE	2
+1F1EB 1F1EF	2
+1F1EB 1F1F0	2
+1F1EB 1F1F2	2
+1F1EB 1F1F4	2
+1F1EB 1F1F7	2
+1F1EC 1F1E6	2
+1F1EC 1F1E7	2
+1F1EC 1F1E9	2
+1F1EC 1F1EA	2
+1F1EC 1F1EB	2
+1F1EC 1F1EC	2
+1F1EC 1F1ED	2
+1F1EC 1F1EE	2
+1F1EC 1F1F1	2
+1F1EC 1F1F2	2
+1F1EC 1F1F3	2
+1F1EC 1F1F5	2
+1F1EC 1F1F6	2
+1F1EC 1F1F7	2
+1F1EC 1F1F8	2
+1F1EC 1F1F9	2
+1F1EC 1F1FA	2
+1F1EC 1F1FC	2
+1F1EC 1F1FE	2
+1F1ED 1F1F0	2
+1F1ED 1F1F2	2
+1F1ED 1F1F3	2
+1F1ED 1F1F7	2
+1F1ED 1F1F9	2
+1F1ED 1F1FA	2
+1F1EE 1F1E8	2
+1F1EE 1F1E9	2
+1F1EE 1F1EA	2
+1F1EE 1F1F1	2
+1F1EE 1F1F2	2
+1F1EE 1F1F3	2
+1F1EE 1F1F4	2
+1F1EE 1F1F6	2
+1F1EE 1F1F7	2
+1F1EE 1F1F8	2
+1F1EE 1F1F9	2
+1F1EF 1F1EA	2
+1F1EF 1F1F2	2
+1F1EF 1F1F4	2
+1F1EF 1F1F5	2
+1F1F0 1F1EA	2
+1F1F0 1F1EC	2
+1F1F0 1F1ED	2
+1F1F0 1F1EE	2
+1F1F0 1F1F2	2
+1F1F0 1F1F3	2
+1F1F0 1F1F5	2
+1F1F0 1F1F7	2
+1F1F0 1F1FC	2
+1F1F0 1F1FE	2
+1F1F0 1F1FF	2
+1F1F1 1F1E6	2
+1F1F1 1F1E7	2
+1F1F1 1F1E8	2
+1F1F1 1F1EE	2
+1F1F1 1F1F0	2
+1F1F1 1F1F7	2
+1F1F1 1F1F8	2
+1F1F1 1F1F9	2
+1F1F1 1F1FA	2
+1F1F1 1F1FB	2
+1F1F1 1F1FE	2
+1F1F2 1F1E6	2
+1F1F2 1F1E8	2
+1F1F2 1F1E9	2
+1F1F2 1F1EA	2
+1F1F2 1F1EB	2
+1F1F2 1F1EC	2
+1F1F2 1F1ED	2
+1F1F2 1F1F0	2
+1F1F2 1F1F1	2
+1F1F2 1F1F2	2
+1F1F2 1F1F3	2
+1F1F2 1F1F4	2
+1F1F2 1F1F5	2
+1F1F2 1F1F6	2
+1F1F2 1F1F7	2
+1F1F2 1F1F8	2
+1F1F2 1F1F9	2
+1F1F2 1F1FA	2
+1F1F2 1F1FB	2
+1F1F2 1F1FC	2
+1F1F2 1F1FD	2
+1F1F2 1F1FE	2
+1F1F2 1F1FF	2
+1F1F3 1F1E6	2
+1F1F3 1F1E8	2
+1F1F3 1F1EA	2
+1F1F3 1F1EB	2
+1F1F3 1F1EC	2
+1F1F3 1F1EE	2
+1F1F3 1F1F1	2
+1F1F3 1F1F4	2
+1F1F3 1F1F5	2
+1F1F3 1F1F7	2
+1F1F3 1F1FA	2
+1F1F3 1F1FF	2
+1F1F4 1F1F2	2
+1F1F5 1F1E6	2
+1F1F5 1F1EA	2
+1F1F5 1F1EB	2
+1F1F5 1F1EC	2
+1F1F5 1F1ED	2
+1F1F5 1F1F0	2
+1F1F5 1F1F1	2
+1F1F5 1F1F2	2
+1F1F5 1F1F3	2
+1F1F5 1F1F7	2
+1F1F5 1F1F8	2
+1F1F5 1F1F9	2
+1F1F5 1F1FC	2
+1F1F5 1F1FE	2
+1F1F6 1F1E6	2
+1F1F7 1F1EA	2
+1F1F7 1F1F4	2
+1F1F7 1F1F8	2
+1F1F7 1F1FA	2
+1F1F7 1F1FC	2
+1F1F8 1F1E6	2
+1F1F8 1F1E7	2
+1F1F8 1F1E8	2
+1F1F8 1F1E9	2
+1F1F8 1F1EA	2
+1F1F8 1F1EC	2
+1F1F8 1F1ED	2
+1F1F8 1F1EE	2
+1F1F8 1F1EF	2
+1F1F8 1F1F0	2
+1F1F8 1F1F1	2
+1F1F8 1F1F2	2
+1F1F8 1F1F3	2
+1F1F8 1F1F4	2
+1F1F8 1F1F7	2
+1F1F8 1F1F8	2
+1F1F8 1F1F9	2
+1F1F8 1F1FB	2
+1F1F8 1F1FD	2
+1F1F8 1F1FE	2
+1F1F8 1F1FF	2
+1F1F9 1F1E6	2
+1F1F9 1F1E8	2
+1F1F9 1F1E9	2
+1F1F9 1F1EB	2
+1F1F9 1F1EC	2
+1F1F9 1F1ED	2
+1F1F9 1F1EF	2
+1F1F9 1F1F0	2
+1F1F9 1F1F1	2
+1F1F9 1F1F2	2
+1F1F9 1F1F3	2
+1F1F9 1F1F4	2
+1F1F9 1F1F7	2
+1F1F9 1F1F9	2
+1F1F9 1F1FB	2
+1F1F9 1F1FC	2
+1F1F9 1F1FF	2
+1F1FA 1F1E6	2
+1F1FA 1F1EC	2
+1F1FA 1F1F2	2
+1F1FA 1F1F3	2
+1F1FA 1F1F8	2
+1F1FA 1F1FE	2
+1F1FA 1F1FF	2
+1F1FB 1F1E6	2
+1F1FB 1F1E8	2
+1F1FB 1F1EA	2
+1F1FB 1F1EC	2
+1F1FB 1F1EE	2
+1F1FB 1F1F3	2
+1F1FB 1F1FA	2
+1F1FC 1F1EB	2
+1F1FC 1F1F8	2
+1F1FD 1F1F0	2
+1F1FE 1F1EA	2
+1F1FE 1F1F9	2
+1F1FF 1F1E6	2
+1F1FF 1F1F2	2
+1F1FF 1F1FC	2
+1F3F4 E0067 E0062 E0065 E006E E0067 E007F	2
+1F3F4 E0067 E0062 E0073 E0063 E0074 E007F	2
+1F3F4 E0067 E0062 E0077 E006C E0073 E007F	2
+"""
+
+fn width_is_surrogate(cp: u64) -> bool {
+    cp >= 55296 && cp <= 57343
+}
+
+fn width_shown(raw: u64) -> u64 {
+    if raw == 0 { 1 } else { raw }
+}
+
+fn width_parse_hex(text: str) -> Option<u64> {
+    let parsed = std.num.parse_u64_radix(text, 16) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    .Some(parsed)
+}
+
+fn width_parse_u64(text: str) -> Option<u64> {
+    let parsed = std.num.parse_u64(text) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    .Some(parsed)
+}
+
+fn width_char_text(cp: u64) -> str {
+    let text = ""
+    std.text.push_char(mut text, std.text.Char(cp.to_u32()))
+    text
+}
+
+fn width_hex_text(codes: str) -> Option<str> {
+    let text = ""
+    for part in codes.split(" ") {
+        if part.is_empty() { continue }
+        let .Some(cp) = width_parse_hex(part) else { return .None }
+        if cp > 1114111 || width_is_surrogate(cp) { return .None }
+        std.text.push_char(mut text, std.text.Char(cp.to_u32()))
+    }
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+fn width_cluster_matches(text: str, want: u64) -> bool {
+    if text.is_empty() { return false }
+    if std.text.next_grapheme(text, 0) != text.len() { return false }
+    if std.text.grapheme_width(text) != want { return false }
+    cluster_width(text).to_u64() == width_shown(want)
+}
+
+fn width_scalars_match(table: str) -> bool {
+    let next: u64 = 0
+    let seen: u64 = 0
+    for line in table.lines() {
+        if line.is_empty() || line.starts_with("#") { continue }
+        let parts = line.split("\t")
+        if parts.len() != 3 { return false }
+        let .Some(start) = width_parse_hex(parts[0]) else { return false }
+        let .Some(stop) = width_parse_hex(parts[1]) else { return false }
+        let .Some(width) = width_parse_u64(parts[2]) else { return false }
+        if start != next || start > stop || width > 2 { return false }
+        for cp in start..=stop {
+            if width_is_surrogate(cp) { continue }
+            if std.text.char_width(std.text.Char(cp.to_u32())) != width { return false }
+            if !width_cluster_matches(width_char_text(cp), width) { return false }
+            seen += 1
+        }
+        next = stop + 1
+    }
+    next == 1114112 && seen == 1112064
+}
+
+fn width_golden_matches(golden: str) -> bool {
+    let ranges: u64 = 0
+    let clusters: u64 = 0
+    for raw in golden.lines() {
+        let line = raw.clone()
+        if line.is_empty() { continue }
+        let bytes = std.bytes.of_str(line)
+        let cur = std.json.Cursor.new(bytes.view_of())
+        if line.contains("\"text\"") {
+            let text = cur.field("text").as_str() catch { std.json.Bad { .. } => return false }
+            let want = cur.field("width").as_u64() catch { std.json.Bad { .. } => return false }
+            if !width_cluster_matches(text, want) { return false }
+            clusters += 1
+        } else {
+            let start = cur.field("start").as_u64() catch { std.json.Bad { .. } => return false }
+            let stop = cur.field("stop").as_u64() catch { std.json.Bad { .. } => return false }
+            let width = cur.field("width").as_u64() catch { std.json.Bad { .. } => return false }
+            if start > stop || width > 2 { return false }
+            for cp in start..=stop {
+                if width_is_surrogate(cp) { continue }
+                if std.text.char_width(std.text.Char(cp.to_u32())) != width { return false }
+            }
+            ranges += 1
+        }
+    }
+    ranges == 1001 && clusters == 26
+}
+
+fn width_emoji_matches(table: str) -> bool {
+    let n: u64 = 0
+    for line in table.lines() {
+        if line.is_empty() { continue }
+        let parts = line.split("\t")
+        if parts.len() != 2 { return false }
+        let .Some(text) = width_hex_text(parts[0]) else { return false }
+        let .Some(want) = width_parse_u64(parts[1]) else { return false }
+        if !width_cluster_matches(text, want) { return false }
+        n += 1
+    }
+    n == 5244
+}
+
+test "width every scalar matches width.tsv" {
+    assert width_scalars_match(WIDTH_TSV)
+}
+
+test "width changed range in a copy of the file fails" {
+    assert width_scalars_match(WIDTH_TSV)
+    let copy = WIDTH_TSV.replace("0020\t007E\t1", "0020\t007E\t2")
+    assert copy != WIDTH_TSV
+    assert !width_scalars_match(copy)
+}
+
+test "width golden file matches cluster_width" {
+    assert width_golden_matches(WIDTH_GOLDEN)
+}
+
+test "width emoji-test.txt cluster widths" {
+    assert width_emoji_matches(EMOJI_WIDTHS)
+}

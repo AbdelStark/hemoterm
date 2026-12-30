@@ -1,0 +1,31 @@
+/// Exports the renderer prototype for the project page.
+///
+/// The page sends two grids of the same size. Each cell is 8 bytes: glyph (u32), style (u16),
+/// kind (u8) and one unused byte, in little-endian order.
+namespace hemoterm_site
+
+const CELL: u64 = 8
+
+fn cells(bytes: [u8]) -> Vec<grid.Cell> {
+    let out: Vec<grid.Cell> = []
+    for i in 0..bytes.len() / CELL {
+        let at = i * CELL
+        out.push(grid.Cell {
+            glyph: std.bytes.load_u32_le(bytes, at), style: std.bytes.load_u16_le(bytes, at + 4), kind: bytes[at + 6]
+        })
+    }
+    out
+}
+
+/// Writes the bytes that turn `prev` into `next` to `out` and returns their number. Returns
+/// 0xFFFFFFFF if a grid has the wrong size or `out` is too short.
+@export("htsite_diff")
+pub fn diff(prev: [u8], next: [u8], rows: u32, cols: u32, mut out: [u8]) -> u32 {
+    let size = rows.to_u64() * cols.to_u64() * CELL
+    if prev.len() != size || next.len() != size { return 0xFFFFFFFF }
+    let bytes: Vec<u8> = []
+    grid.diff(cells(prev), cells(next), rows.to_u64(), cols.to_u64(), mut bytes)
+    if bytes.len() > out.len() { return 0xFFFFFFFF }
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_u32()
+}

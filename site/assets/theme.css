@@ -1,0 +1,6 @@
+/* hemoterm: the counting chamber. Everything sits on a grid of cells. */
+::selection { background: var(--structure); color: var(--ground); }
+.menu li { border-top: 1px solid var(--rule); }
+.menu li a { line-height: 2rem; padding-block: 0; }
+.menu li a[aria-current] { background: var(--structure); color: var(--ground); }
+article h1 { font-family: var(--font-mono); font-stretch: 100%; letter-spacing: -.04em; }

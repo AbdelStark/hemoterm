@@ -1,0 +1,6 @@
+Package {
+    name: "hemoterm_site"
+    deps: [Dep { name: "grid" }]
+    caps: []
+    ffi: Ffi { symbols: ["htsite_*"] }
+}

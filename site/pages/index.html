@@ -1,0 +1,71 @@
+<section class="chamber" id="chamber" aria-labelledby="title">
+<h1 id="title" class="unseen">hemoterm. Only the cells that changed.</h1>
+<div class="plate">
+<div id="screen" class="screen" aria-hidden="true"><p>Only the cells</p><p>that changed.</p></div>
+<textarea id="field" class="field" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" disabled aria-label="Text on the grid" aria-describedby="hint">Only the cells
+that changed.
+
+Type here.</textarea>
+</div>
+<div class="wire">
+<p class="count"><strong id="count" aria-live="polite">The grid needs JavaScript and WebAssembly.</strong> <span id="whole"></span></p>
+<p class="bytes" id="bytes" aria-label="Bytes of the last frame"></p>
+<p class="tries"><button type="button" data-do="stream" disabled>Stream a reply</button> <button type="button" data-do="wide" disabled>Write wide characters</button> <button type="button" data-do="reset" disabled>Start over</button></p>
+</div>
+</section>
+
+<section class="band" aria-labelledby="run-title">
+<h2 id="run-title">You just ran the renderer prototype</h2>
+<div>
+<p>hemoterm will be a terminal interface and a small coding agent, written in Blood. The program does not exist yet. What runs above is the prototype of its renderer, which was written to test the design.</p>
+<p>It compares two grids and returns the bytes that turn one into the other. A small terminal in this page draws the grid from these bytes and from nothing else. The green cells are the ones that changed in the last frame. The red cell is the cursor.</p>
+<p id="hint">Type in the grid. A line that starts with <code>+</code> turns green.</p>
+<p><a href="docs/demo.html">How the demo works</a></p>
+</div>
+</section>
+
+<section class="tools" aria-labelledby="tools-title">
+<h2 id="tools-title">Four tools: read, write, edit, bash.</h2>
+<p class="planned">Planned. The design is written, the code is not.</p>
+<dl>
+<div><dt>read</dt><dd>Returns a file from the workspace. It never asks.</dd></div>
+<div><dt>write</dt><dd>Shows the change first. It refuses to overwrite a file the agent has not read.</dd></div>
+<div><dt>edit</dt><dd>Replaces an exact match. If the file changed in the meantime, it stops.</dd></div>
+<div><dt>bash</dt><dd>Runs a command after you approve it. It is not sandboxed, and its effects cannot be undone.</dd></div>
+</dl>
+<p><a href="docs/rfcs/RFC-0009-built-in-tools.html">The design of the tools</a></p>
+</section>
+
+<section class="band" aria-labelledby="back-title">
+<h2 id="back-title">Every edit has a way back.</h2>
+<div>
+<p class="planned">Planned. The design is written, the code is not.</p>
+<p>An edit starts as a value that the compiler does not let you forget. It must be discarded or logged, and only a logged edit can reach the disk. The log holds the edit that reverses it, so <code>/undo</code> can restore the exact bytes.</p>
+{{patch}}
+<p class="small quiet">From the design of patches. It is a specification, not running code.</p>
+<p><a href="docs/rfcs/RFC-0007-linear-patches-and-commit.html">Patches, commit and undo</a></p>
+</div>
+</section>
+
+<section class="band" aria-labelledby="proof-title">
+<h2 id="proof-title">The model comes first</h2>
+<div>
+<p>Cells, grids, the terminal and the renderer have a model in Lean 4. The Blood code will have to send the same bytes.</p>
+<table><thead><tr><th>Claim about the model</th><th>State</th></tr></thead><tbody>
+<tr><td>Writing text or filling an area never cuts a wide character in half</td><td>Proved</td></tr>
+<tr><td>Decoding the bytes gives back the terminal operations that were encoded</td><td>Proved</td></tr>
+<tr><td>The bytes lead a terminal from one grid to the next</td><td>Not yet</td></tr>
+<tr><td>Undoing an edit restores the file</td><td>Not yet</td></tr>
+<tr><td>Adding to a session keeps every older message</td><td>Not yet</td></tr>
+</tbody></table>
+<p><a href="docs/lean-specification.html">The Lean specification</a></p>
+</div>
+</section>
+
+<section class="band" aria-labelledby="state-title">
+<h2 id="state-title">Where it stands</h2>
+<div>
+<p>The specification is complete, the workspace builds, and the first part of the model is there. The packages for the interface, the agent and the command line are still empty. There is nothing to install.</p>
+<p><a class="button main" href="docs/index.html">Read the docs</a> <a class="button" href="docs/status.html">Full status</a></p>
+</div>
+</section>

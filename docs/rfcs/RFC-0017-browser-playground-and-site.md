@@ -85,6 +85,10 @@ Documentation pages: getting started; keys and commands; services and layers; wr
 
 Pages meet WCAG 2.2 AA contrast, work with the keyboard and respect reduced motion. The terminal does not trap Tab: Esc followed by Tab leaves it.
 
+### Interim site
+
+Until M5 a smaller site is published. It has a landing page, guides, and every page of the specification and the RFCs. `site/build.mjs` renders them with a small renderer of its own and no dependency, and it fails on a broken link. It writes to `site/dist`. The front page runs the renderer prototype of `docs/spec/evidence` and says so. There is no agent, no scenario and no share link. The site is published after the jobs that exist. The design here replaces it.
+
 ### Deployment
 
 The deploy job runs on the default branch after every required job of [RFC-0019](RFC-0019-ci-and-release.md#jobs). It uses the tested artifact. The footer shows the commit and the module's SHA-256.

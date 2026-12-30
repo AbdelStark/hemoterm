@@ -1,0 +1,107 @@
+namespace hemoterm.tui
+
+@derive(Eq, Show) pub enum ExtOp { Load { dir: str }, Reload { name: str }, Unload { name: str }, List }
+
+@derive(Eq, Show) pub enum CommandError { Unknown { name: str }, MissingArgument, BadNumber }
+
+@derive(Eq, Show) pub enum Command {
+    Tree, Fork { node: Option<u64> }, Undo, Model { name: Option<str> }
+    Ext { op: ExtOp }, Replay { path: str }, Help, Quit
+}
+
+/// Parses a slash command. A line that is not a command fails with `Unknown`.
+pub fn Command.parse(line: str) -> Command fails { CommandError } {
+    if !line.starts_with("/") { fail .Unknown { name: line.clone() } }
+    let body = line[1..line.len()]
+    let name = command_head(body)
+    let arg = command_tail(body)
+    if name == "tree" { return command_none(arg, move Command.Tree)? }
+    if name == "fork" { return command_fork(arg)? }
+    if name == "undo" { return command_none(arg, move Command.Undo)? }
+    if name == "model" { return command_model(arg) }
+    if name == "ext" { return command_ext(arg)? }
+    if name == "replay" { return command_replay(arg)? }
+    if name == "help" { return command_none(arg, move Command.Help)? }
+    if name == "quit" { return command_none(arg, move Command.Quit)? }
+    fail .Unknown { name: name.clone() }
+}
+
+/// `None` when the line is sent to the model. A slash line that is not a command fails.
+pub fn Command.from_line(line: str) -> Option<Command> fails { CommandError } {
+    if !line.starts_with("/") { return Option.None }
+    Option.Some(Command.parse(line)?)
+}
+
+priv fn command_none(arg: str, move command: Command) -> Command fails { CommandError } {
+    if !arg.is_empty() { fail .MissingArgument }
+    command
+}
+
+priv fn command_fork(arg: str) -> Command fails { CommandError } {
+    if arg.is_empty() { return Command.Fork { node: Option.None } }
+    let node = std.num.parse_u64(arg) catch {
+        std.Malformed { .. } => fail .BadNumber
+        std.Overflow { .. } => fail .BadNumber
+    }
+    Command.Fork { node: Option.Some(node) }
+}
+
+priv fn command_model(arg: str) -> Command {
+    if arg.is_empty() { return Command.Model { name: Option.None } }
+    Command.Model { name: Option.Some(arg.clone()) }
+}
+
+priv fn command_replay(arg: str) -> Command fails { CommandError } {
+    if arg.is_empty() { fail .MissingArgument }
+    Command.Replay { path: arg.clone() }
+}
+
+priv fn command_ext(arg: str) -> Command fails { CommandError } {
+    if arg.is_empty() { fail .MissingArgument }
+    let op = command_head(arg)
+    let rest = command_tail(arg)
+    if op == "list" {
+        if !rest.is_empty() { fail .MissingArgument }
+        return Command.Ext { op: ExtOp.List }
+    }
+    if op == "load" {
+        if rest.is_empty() { fail .MissingArgument }
+        return Command.Ext { op: ExtOp.Load { dir: rest.clone() } }
+    }
+    if op == "reload" {
+        if rest.is_empty() { fail .MissingArgument }
+        return Command.Ext { op: ExtOp.Reload { name: rest.clone() } }
+    }
+    if op == "unload" {
+        if rest.is_empty() { fail .MissingArgument }
+        return Command.Ext { op: ExtOp.Unload { name: rest.clone() } }
+    }
+    let name = "ext $op"
+    fail .Unknown { name }
+}
+
+priv fn command_head(text: str) -> str {
+    let start = command_skip_spaces(text, 0)
+    let end = command_word_end(text, start)
+    text[start..end].clone()
+}
+
+priv fn command_tail(text: str) -> str {
+    let start = command_skip_spaces(text, 0)
+    let end = command_word_end(text, start)
+    let tail = command_skip_spaces(text, end)
+    if tail >= text.len() { return "" }
+    text[tail..text.len()].clone()
+}
+
+priv fn command_skip_spaces(text: str, from: u64) -> u64 {
+    let at = from
+    while at < text.len() && text.byte(at) == 32 { at = at + 1 }
+    at
+}
+
+priv fn command_word_end(text: str, from: u64) -> u64 {
+    let at = from
+    while at < text.len() && text.byte(at) != 32 { at = at + 1 }
+    at
+}

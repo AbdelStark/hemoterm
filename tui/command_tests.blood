@@ -1,0 +1,137 @@
+namespace hemoterm.tui
+
+fn command_ok(line: str) -> Command {
+    let parsed = Command.parse(line) catch {
+        CommandError.Unknown { .. } => {
+            assert false
+            return Command.Help
+        }
+        CommandError.MissingArgument => {
+            assert false
+            return Command.Help
+        }
+        CommandError.BadNumber => {
+            assert false
+            return Command.Help
+        }
+    }
+    parsed
+}
+
+fn command_error(line: str) -> CommandError {
+    let parsed = Command.parse(line) catch { err => return err }
+    assert parsed == Command.Help
+    CommandError.MissingArgument
+}
+
+fn command_from(line: str) -> Option<Command> {
+    let parsed = Command.from_line(line) catch {
+        CommandError.Unknown { .. } => {
+            assert false
+            return Option.None
+        }
+        CommandError.MissingArgument => {
+            assert false
+            return Option.None
+        }
+        CommandError.BadNumber => {
+            assert false
+            return Option.None
+        }
+    }
+    parsed
+}
+
+test "command parse tree undo help quit" {
+    assert command_ok("/tree") == Command.Tree
+    assert command_ok("/undo") == Command.Undo
+    assert command_ok("/help") == Command.Help
+    assert command_ok("/quit") == Command.Quit
+}
+
+test "command parse fork with and without node" {
+    assert command_ok("/fork") == Command.Fork { node: Option.None }
+    assert command_ok("/fork 12") == Command.Fork { node: Option.Some(12) }
+}
+
+test "command parse model with and without name" {
+    assert command_ok("/model") == Command.Model { name: Option.None }
+    assert command_ok("/model alpha") == Command.Model { name: Option.Some("alpha") }
+}
+
+test "command parse ext operations" {
+    assert command_ok("/ext list") == Command.Ext { op: ExtOp.List }
+    assert command_ok("/ext load dir") == Command.Ext { op: ExtOp.Load { dir: "dir" } }
+    assert command_ok("/ext reload core") == Command.Ext { op: ExtOp.Reload { name: "core" } }
+    assert command_ok("/ext unload core") == Command.Ext { op: ExtOp.Unload { name: "core" } }
+}
+
+test "command parse replay path" {
+    assert command_ok("/replay run.jsonl") == Command.Replay { path: "run.jsonl" }
+}
+
+test "command missing arguments" {
+    assert command_error("/replay") == CommandError.MissingArgument
+    assert command_error("/ext") == CommandError.MissingArgument
+    assert command_error("/ext load") == CommandError.MissingArgument
+    assert command_error("/ext reload") == CommandError.MissingArgument
+    assert command_error("/ext unload") == CommandError.MissingArgument
+    assert command_error("/tree extra") == CommandError.MissingArgument
+}
+
+test "command unknown name" {
+    assert command_error("/nope") == CommandError.Unknown { name: "nope" }
+    assert command_error("/ext foo") == CommandError.Unknown { name: "ext foo" }
+}
+
+test "command bad fork number" {
+    assert command_error("/fork node") == CommandError.BadNumber
+    assert command_error("/fork -1") == CommandError.BadNumber
+}
+
+test "command leading space sends the text to the model" {
+    let parsed = command_from(" /undo")
+    assert parsed is .None
+    let slash = command_from("/undo")
+    assert slash is .Some(Command.Undo)
+}
+
+test "command INV-KEY over the table" {
+    let reserved = keymap_reserved()
+    let modes = Vec.new<Mode>()
+    modes.push(Mode.Idle)
+    modes.push(Mode.Streaming)
+    modes.push(Mode.Picker)
+    modes.push(Mode.Approval)
+    for i in 0u64..reserved.len() {
+        let .Some(key) = reserved.get_cloned(i) else { assert false; return }
+        for j in 0u64..modes.len() {
+            let .Some(mode) = modes.get_cloned(j) else { assert false; return }
+            assert keymap(mode, key) is .None
+        }
+    }
+}
+
+test "command keymap idle picker and approval" {
+    assert keymap(Mode.Idle, Key.Enter) is .Some(Action.Submit)
+    assert keymap(Mode.Streaming, Key.Enter) is .Some(Action.Submit)
+    assert keymap(Mode.Picker, Key.Enter) is .Some(Action.Choose)
+    assert keymap(Mode.Approval, Key.Enter) is .None
+    assert keymap(Mode.Idle, Key.Char { c: 121 }) is .Some(Action.Insert)
+    assert keymap(Mode.Picker, Key.Char { c: 121 }) is .Some(Action.Filter)
+    assert keymap(Mode.Approval, Key.Char { c: 121 }) is .Some(Action.Approve)
+    assert keymap(Mode.Approval, Key.Char { c: 97 }) is .Some(Action.ApproveSession)
+    assert keymap(Mode.Idle, Key.Ctrl { c: 3 }) is .Some(Action.Interrupt)
+    assert keymap(Mode.Idle, Key.AltEnter) is .Some(Action.NewLine)
+    assert keymap(Mode.Idle, Key.Ctrl { c: 10 }) is .Some(Action.NewLine)
+}
+
+test "command help text comes from both tables" {
+    let text = help_text()
+    assert text.contains("/undo")
+    assert text.contains("/ext load DIR")
+    assert text.contains("Ctrl+C")
+    assert text.contains("Ctrl+W")
+    assert text.contains("starts with a space")
+    assert keys_markdown() == text
+}

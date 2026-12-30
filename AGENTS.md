@@ -4,7 +4,7 @@ For coding agents, and for people in a hurry. [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## What this is
 
-The design of a small coding agent for the terminal, a Lean 4 model of its renderer, and prototypes. **The agent does not exist yet**. The `tui` package holds the cell grid, the row emitter, the frame envelope and the input decoder. Do not write documentation that describes the agent as if it ran.
+The design of a small coding agent for the terminal, a Lean 4 model of its renderer, and prototypes. **The agent does not exist yet**. The `tui` package holds the cell grid, the row emitter, the frame envelope, the input decoder, the keymap and the command parser. Do not write documentation that describes the agent as if it ran.
 
 ## Which source wins
 
@@ -27,6 +27,7 @@ node parity/run.mjs --kind diff --cases 2000
 node parity/run.mjs --kind terminals --cases 2000
 node --test parity/*.test.mjs tools/fetch.test.mjs
 node tools/workflow-lint.mjs
+node tools/keys.mjs                         # docs/keys.md matches the tables
 (cd docs/spec/evidence && blood test)       # the prototypes
 ```
 

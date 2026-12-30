@@ -1,0 +1,182 @@
+namespace hemoterm.tui
+
+@derive(Copy, Eq, Show) pub enum Mode { Idle, Streaming, Picker, Approval }
+
+@derive(Copy, Eq, Show) pub enum Action {
+    Submit, NewLine, Interrupt, Close, Deny, Insert, Filter
+    Approve, ApproveSession, Choose, HistoryOrMove, Move
+    ScrollTranscript, ScrollDiff, Expand, Repaint
+    LineStart, DeleteToStart, DeleteToEnd
+}
+
+@derive(Copy) priv struct Bind {
+    key: Key
+    idle: Option<Action>
+    picker: Option<Action>
+    approval: Option<Action>
+}
+
+priv struct CommandRow { usage: str, action: str }
+
+/// Action for `key` in `mode`, or `None` when the key has no action.
+pub fn keymap(mode: Mode, key: Key) -> Option<Action> {
+    let rows = keymap_binds()
+    for i in 0u64..rows.len() {
+        let .Some(row) = rows.get_view(i) else { return Option.None }
+        if row.key == key {
+            if mode is .Picker { return row.picker }
+            if mode is .Approval { return row.approval }
+            return row.idle
+        }
+    }
+    Option.None
+}
+
+/// Help text built from the keymap and the command table.
+pub fn help_text() -> str {
+    keys_markdown()
+}
+
+/// Markdown for `docs/keys.md`, built from the same tables as `keymap` and `Command.parse`.
+pub fn keys_markdown() -> str {
+    let out = "# Keys and commands\n\n"
+    out.push("Generated from the keymap and the command table in `tui/`.\n\n")
+    out.push("A line that starts with `/` is a command. A line that starts with a space is sent to the model.\n\n")
+    out.push("## Keys\n\n")
+    out.push("| Key | Idle or streaming | Picker | Approval |\n")
+    out.push("|---|---|---|---|\n")
+    let rows = keymap_binds()
+    for i in 0u64..rows.len() {
+        let .Some(row) = rows.get_view(i) else { break }
+        out.push("| ")
+        out.push(keymap_key_label(row.key))
+        out.push(" | ")
+        out.push(keymap_action_label(row.idle))
+        out.push(" | ")
+        out.push(keymap_action_label(row.picker))
+        out.push(" | ")
+        out.push(keymap_action_label(row.approval))
+        out.push(" |\n")
+    }
+    out.push("\nCtrl+C twice within 1 s quits. No action uses Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab, Ctrl+L, Ctrl+R, Ctrl+D or Ctrl+P.\n\n")
+    out.push("## Commands\n\n")
+    out.push("| Command | Action |\n")
+    out.push("|---|---|\n")
+    let commands = command_rows()
+    for i in 0u64..commands.len() {
+        let .Some(row) = commands.get_view(i) else { break }
+        out.push("| `")
+        out.push(row.usage)
+        out.push("` | ")
+        out.push(row.action)
+        out.push(" |\n")
+    }
+    out.push("\n")
+    out.push("A line that starts with `/` and matches no command is an error. Start the line with a space to send that text to the model.\n\n")
+    out.push("If the terminal does not bracket pastes, a newline in a paste submits. `/help` reports that limit.\n")
+    out
+}
+
+priv fn keymap_binds() -> Vec<Bind> {
+    let rows = Vec.new<Bind>()
+    rows.push(keymap_bind(Key.Enter, .Some(Action.Submit), .Some(Action.Choose), .None))
+    rows.push(keymap_bind(Key.AltEnter, .Some(Action.NewLine), .None, .None))
+    rows.push(keymap_bind(Key.Ctrl { c: 10 }, .Some(Action.NewLine), .None, .None))
+    rows.push(keymap_bind(Key.Escape, .Some(Action.Interrupt), .Some(Action.Close), .Some(Action.Deny)))
+    rows.push(keymap_bind(Key.Ctrl { c: 3 }, .Some(Action.Interrupt), .Some(Action.Close), .Some(Action.Deny)))
+    rows.push(keymap_bind(Key.Char { c: 121 }, .Some(Action.Insert), .Some(Action.Filter), .Some(Action.Approve)))
+    rows.push(keymap_bind(Key.Char { c: 110 }, .Some(Action.Insert), .Some(Action.Filter), .Some(Action.Deny)))
+    rows.push(keymap_bind(Key.Char { c: 97 }, .Some(Action.Insert), .Some(Action.Filter), .Some(Action.ApproveSession)))
+    rows.push(keymap_bind(Key.Up, .Some(Action.HistoryOrMove), .Some(Action.Move), .Some(Action.ScrollDiff)))
+    rows.push(keymap_bind(Key.Down, .Some(Action.HistoryOrMove), .Some(Action.Move), .Some(Action.ScrollDiff)))
+    rows.push(keymap_bind(Key.PageUp, .Some(Action.ScrollTranscript), .None, .Some(Action.ScrollDiff)))
+    rows.push(keymap_bind(Key.PageDown, .Some(Action.ScrollTranscript), .None, .Some(Action.ScrollDiff)))
+    rows.push(keymap_bind(Key.Ctrl { c: 5 }, .Some(Action.Expand), .None, .Some(Action.Expand)))
+    rows.push(keymap_bind(Key.Ctrl { c: 7 }, .Some(Action.Repaint), .Some(Action.Repaint), .Some(Action.Repaint)))
+    rows.push(keymap_bind(Key.Ctrl { c: 1 }, .Some(Action.LineStart), .None, .None))
+    rows.push(keymap_bind(Key.Ctrl { c: 21 }, .Some(Action.DeleteToStart), .None, .None))
+    rows.push(keymap_bind(Key.Ctrl { c: 11 }, .Some(Action.DeleteToEnd), .None, .None))
+    rows
+}
+
+priv fn keymap_bind(key: Key, idle: Option<Action>, picker: Option<Action>, approval: Option<Action>) -> Bind {
+    Bind { key, idle, picker, approval }
+}
+
+priv fn keymap_key_label(key: Key) -> str {
+    if key is .Enter { return "Enter" }
+    if key is .AltEnter { return "Alt+Enter" }
+    if key is .Escape { return "Esc" }
+    if key is .Up { return "Up" }
+    if key is .Down { return "Down" }
+    if key is .PageUp { return "PageUp" }
+    if key is .PageDown { return "PageDown" }
+    if key is .Ctrl(c) {
+        if c == 10 { return "Ctrl+J" }
+        if c == 3 { return "Ctrl+C" }
+        if c == 5 { return "Ctrl+E" }
+        if c == 7 { return "Ctrl+G" }
+        if c == 1 { return "Ctrl+A" }
+        if c == 21 { return "Ctrl+U" }
+        if c == 11 { return "Ctrl+K" }
+    }
+    if key is .Char(c) {
+        if c == 121 { return "y" }
+        if c == 110 { return "n" }
+        if c == 97 { return "a" }
+    }
+    "?"
+}
+
+priv fn keymap_action_label(action: Option<Action>) -> str {
+    let .Some(value) = action else { return "" }
+    if value is .Submit { return "Submit" }
+    if value is .NewLine { return "New line" }
+    if value is .Interrupt { return "Interrupt" }
+    if value is .Close { return "Close" }
+    if value is .Deny { return "Deny" }
+    if value is .Insert { return "Insert" }
+    if value is .Filter { return "Filter" }
+    if value is .Approve { return "Approve" }
+    if value is .ApproveSession { return "Approve for the session" }
+    if value is .Choose { return "Choose" }
+    if value is .HistoryOrMove { return "History or move" }
+    if value is .Move { return "Move" }
+    if value is .ScrollTranscript { return "Scroll the transcript" }
+    if value is .ScrollDiff { return "Scroll the diff" }
+    if value is .Expand { return "Expand or collapse" }
+    if value is .Repaint { return "Repaint" }
+    if value is .LineStart { return "Line start" }
+    if value is .DeleteToStart { return "Delete to start" }
+    if value is .DeleteToEnd { return "Delete to end" }
+    ""
+}
+
+priv fn command_rows() -> Vec<CommandRow> {
+    let rows = Vec.new<CommandRow>()
+    rows.push(CommandRow { usage: "/tree", action: "Open the session tree" })
+    rows.push(CommandRow { usage: "/fork [node]", action: "Start a new branch at a node" })
+    rows.push(CommandRow { usage: "/undo", action: "Revert the latest applied change on the active branch" })
+    rows.push(CommandRow { usage: "/model [name]", action: "Choose a configured model" })
+    rows.push(CommandRow { usage: "/ext load DIR", action: "Load an extension" })
+    rows.push(CommandRow { usage: "/ext reload NAME", action: "Reload an extension" })
+    rows.push(CommandRow { usage: "/ext unload NAME", action: "Unload an extension" })
+    rows.push(CommandRow { usage: "/ext list", action: "List extensions" })
+    rows.push(CommandRow { usage: "/replay FILE", action: "Play a recorded run in a read-only view" })
+    rows.push(CommandRow { usage: "/help", action: "List commands and keys" })
+    rows.push(CommandRow { usage: "/quit", action: "Exit" })
+    rows
+}
+
+priv fn keymap_reserved() -> Vec<Key> {
+    let keys = Vec.new<Key>()
+    keys.push(Key.Ctrl { c: 23 })
+    keys.push(Key.Ctrl { c: 20 })
+    keys.push(Key.Ctrl { c: 14 })
+    keys.push(Key.Tab)
+    keys.push(Key.Ctrl { c: 12 })
+    keys.push(Key.Ctrl { c: 18 })
+    keys.push(Key.Ctrl { c: 4 })
+    keys.push(Key.Ctrl { c: 16 })
+    keys
+}

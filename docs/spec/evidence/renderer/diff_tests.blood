@@ -1,0 +1,32 @@
+namespace grid
+
+fn agrees(t: vt.Terminal, g: Vec<Cell>, rows: u64, cols: u64) -> bool {
+    for r in 0u64..rows {
+        let want: str = ""
+        for c in 0u64..cols { let k = g[r * cols + c]; if k.kind != 0 { std.text.push_char(mut want, std.text.Char(k.glyph)) } }
+        for c in 0u64..cols {
+            let k = g[r * cols + c]; let st = t.style_at(r, c)
+            let fg = if (k.style >> 1) == 0 { ui.tokens.PackedColor.default() } else { ui.tokens.PackedColor.indexed((k.style >> 1).to_u8()) }
+            if k.kind != 0 && ((st.attrs & vt.ATTR_BOLD != 0) != (k.style & 1 != 0) || st.fg != fg) { return false }
+        }
+        let got = t.row_text(r)
+        if got.trim_end() != want.trim_end() { return false }
+    }
+    true
+}
+
+test "vt agrees with next after diff" {
+    let rows: u64 = 12; let cols: u64 = 31
+    for seed in 0u64..300 {
+        let g: Vec<Cell> = Vec.filled(rows * cols, BLANK)
+        let t = vt.Terminal.new(rows, cols)
+        for f in 0u64..12 {
+            let prev = g.clone()
+            mutate(mut g, rows, cols, seed * 1000 + f, 1 + f % 5)
+            let out = Vec.new<u8>()
+            diff(prev, g, rows, cols, mut out)
+            t.feed(out)
+            assert agrees(t, g, rows, cols)
+        }
+    }
+}

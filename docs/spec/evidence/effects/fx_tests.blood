@@ -1,0 +1,31 @@
+namespace fx
+fn count_new() -> std.sync.Shared<std.sync.Mutex<u64>> { std.sync.Shared.new_mutex<u64>(0) }
+fn count_drop(move n: std.sync.Shared<std.sync.Mutex<u64>>) { std.sync.Shared.release_mutex(move n) }
+layer MemLog: SessionLog {
+    let n: std.sync.Shared<std.sync.Mutex<u64>> = count_new()
+    defer count_drop(move n)
+    fn append(kind: u8, body: [u8]) -> u64 { std.sync.Shared.with_mutex(n) { mut c => { let was = c; c += 1; was } } }
+}
+layer Quiet: LlmStream { fn open(request: [u8]) -> u64 { 0 }  fn poll(id: u64) -> StreamEvent { .Pending }  fn cancel(id: u64) {} }
+layer Tools: ToolExec {
+    fn commit(move p: LoggedPatch) -> u64 { LoggedPatch.into_patch(move p).path.len }
+    fn spawn(command: str) -> fx.tx.ChildHandle { fx.tx.ChildHandle.adopt(7) }
+    fn poll(h: fx.tx.ChildHandle, mut out: Vec<u8>) -> ChildPoll { .Pending }
+    fn reap(move h: fx.tx.ChildHandle, how: Reap) -> i32 { fx.tx.ChildHandle.retire(move h).to_i32() }
+}
+layer Ask: Approval { fn decide(p: fx.tx.Patch) -> Verdict { .Ask } }
+layer Null: Render { fn present(bytes: [u8]) {} }
+fn blank() -> fx.tx.Patch { fx.tx.Patch { path: "a.txt", pre: [0u8; 32], post: [1u8; 32], change: .Create { bytes: Vec.new() } } }
+fn demo() -> fx.tx.PendingPatch {
+    fx.tx.PendingPatch.new(blank(), blank())
+}
+test "ask then approve commits once" {
+    provide { MemLog, Quiet, Tools, Ask, Null } {
+        let a = App.new()
+        a.offer(demo()); assert a.awaiting is .Some(_)
+        a.step(.Key { code: 121 }); assert a.awaiting is .None
+        a.offer(demo())
+        App.close(move a)
+        assert SessionLog.append(0, b"")? == 1
+    }
+}

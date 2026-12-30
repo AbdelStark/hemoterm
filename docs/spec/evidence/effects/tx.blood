@@ -1,0 +1,18 @@
+namespace fx.tx
+
+pub struct Splice { pub at: u64, pub old: Vec<u8>, pub new: Vec<u8> }
+pub enum Change { Create { bytes: Vec<u8> }, Remove { bytes: Vec<u8> }, Edit { splices: Vec<Splice> } }
+pub struct Patch { pub path: str, pub pre: [u8; 32], pub post: [u8; 32], pub change: Change }
+
+/// A computed, unapplied change. Nothing on disk has changed while one exists.
+pub linear struct PendingPatch { priv patch: Patch, priv inverse: Patch }
+/// A running command. Exactly one `Proc.reap` ends it.
+pub linear struct ChildHandle { priv id: u64 }
+
+pub fn PendingPatch.new(move patch: Patch, move inverse: Patch) -> PendingPatch { PendingPatch { patch, inverse } }
+pub fn PendingPatch.patch(p: PendingPatch) -> view Patch { p.patch }
+pub fn PendingPatch.discard(move p: PendingPatch) { let PendingPatch { patch: _p, inverse: _i } = move p }
+pub fn PendingPatch.into_parts(move p: PendingPatch) -> (Patch, Patch) { let PendingPatch { patch, inverse } = move p; (move patch, move inverse) }
+pub fn ChildHandle.adopt(id: u64) -> ChildHandle { ChildHandle { id } }
+pub fn ChildHandle.id(h: ChildHandle) -> u64 { h.id }
+pub fn ChildHandle.retire(move h: ChildHandle) -> u64 { let ChildHandle { id } = move h; id }

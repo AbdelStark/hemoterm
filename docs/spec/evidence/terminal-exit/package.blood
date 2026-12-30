@@ -1,0 +1,1 @@
+Package { name: "te", caps: [.Tty, .Stdio, .Fs], entry: "te.main", ffi: .Some { value: Ffi { symbols: ["getpid"] } } }

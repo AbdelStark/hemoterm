@@ -1,0 +1,12 @@
+namespace te
+fn boom(xs: [u64], i: u64) -> u64 { xs[i] }
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Tty, std.os.ExitCleanup } {
+    let rc = std.os.ExitCleanup.register(1, b"\x1b[?1049l\x1b[?25h", 0, 0) catch { _ => 99 }
+    let fd = std.os.from_raw(0)
+    let mode = std.sys.Tty.raw_mode(fd) catch { _ => { std.sys.Stdio.eprintln("noraw"); let _ = std.os.into_raw(move fd); return 9 } }
+    std.sys.Stdio.eprintln("rc=$rc")
+    let n = boom([1, 2], 7 + rc.to_u64())
+    let _ = std.sys.Tty.restore(fd, mode) catch { _ => () }
+    let _ = std.os.into_raw(move fd)
+    n.to_u8()
+}

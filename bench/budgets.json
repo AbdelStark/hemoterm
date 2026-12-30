@@ -1,0 +1,6 @@
+{
+  "schema": "hemoterm.budgets/1",
+  "hemoterm.wasm": {
+    "gzip9_bytes": 716800
+  }
+}

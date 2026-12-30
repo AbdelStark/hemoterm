@@ -1,5 +1,33 @@
 namespace hemoterm.web
 
-test "loads" {
-    assert true
+priv fn blank_cells(rows: u32, cols: u32) -> Vec<u8> {
+    let cells: Vec<u8> = []
+    let n = rows.to_u64() * cols.to_u64()
+    for _ in 0u64..n {
+        cells.push(32)
+        cells.push(0)
+        cells.push(0)
+        cells.push(0)
+        cells.push(0)
+        cells.push(0)
+        cells.push(1)
+        cells.push(0)
+    }
+    cells
+}
+
+test "frame paints a changed cell" {
+    let prev = blank_cells(1, 2)
+    let next = blank_cells(1, 2)
+    next[0] = 65
+    let out: Vec<u8> = Vec.filled(256, 0)
+    let n = frame(prev.view_of(), next.view_of(), 1, 2, mut out)
+    assert n > 0 && n < 256
+}
+
+test "frame rejects a short grid" {
+    let prev = blank_cells(1, 2)
+    let next: Vec<u8> = []
+    let out: Vec<u8> = Vec.filled(16, 0)
+    assert frame(prev.view_of(), next.view_of(), 1, 2, mut out) == 4294967295
 }

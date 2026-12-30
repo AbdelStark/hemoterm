@@ -4,6 +4,13 @@ import Hemoterm.Style
 import Hemoterm.Op
 import Hemoterm.Term
 import Hemoterm.Emit
+import Hemoterm.Proofs.Style
+import Hemoterm.Proofs.Rows
+import Hemoterm.Proofs.Paint
+import Hemoterm.Proofs.Row
+import Hemoterm.Proofs.Inv
+import Hemoterm.Proofs.PaintCols
+import Hemoterm.Proofs.PaintSound
 import Hemoterm.Patch
 import Hemoterm.Commit
 import Hemoterm.Session

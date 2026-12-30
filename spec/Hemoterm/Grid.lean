@@ -10,13 +10,13 @@ inductive Kind where
   | tail
   | narrow
   | lead
-  deriving DecidableEq, Repr, BEq
+  deriving DecidableEq, Repr, BEq, ReflBEq, LawfulBEq
 
 structure Cell where
   glyph : Nat
   style : Nat
   kind : Kind
-  deriving DecidableEq, Repr, BEq
+  deriving DecidableEq, Repr, BEq, ReflBEq, LawfulBEq
 
 structure Size where
   rows : Nat

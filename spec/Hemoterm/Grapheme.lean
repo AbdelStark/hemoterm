@@ -101,8 +101,15 @@ def firstCluster : List Char → List Char
         else cluster
     walk [c] rest
 
+def singleCluster (chars : List Char) : Bool :=
+  !chars.isEmpty && firstCluster chars == chars
+
 #guard firstCluster "é".toList == "é".toList
 #guard firstCluster "ab".toList == ['a']
+#guard singleCluster "é".toList
+#guard singleCluster ['a']
+#guard !singleCluster "ab".toList
+#guard !singleCluster []
 #guard firstCluster "\r\n".toList == "\r\n".toList
 #guard firstCluster "🇺🇸x".toList == "🇺🇸".toList
 #guard firstCluster "🇺🇸🇺".toList == "🇺🇸".toList

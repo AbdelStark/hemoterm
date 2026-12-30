@@ -1,3 +1,4 @@
+import Hemoterm.Grapheme
 import Hemoterm.Width
 import Hemoterm.Style
 
@@ -174,7 +175,9 @@ def cellOk (tables : Tables) (cell : Cell) : Bool :=
   else if cell.style ≥ tables.styles.length then false
   else if cell.glyph ≥ clusterBit then
     match tables.clusters[cell.glyph - clusterBit]? with
-    | some text => text.toList.all (fun c => !unsafeScalar c) && clusterWidth text ≠ 0
+    | some text =>
+      text.toList.all (fun c => !unsafeScalar c) && clusterWidth text ≠ 0 &&
+        Hemoterm.Grapheme.singleCluster text.toList
     | none => false
   else
     !unsafeScalar (Char.ofNat cell.glyph)
@@ -1132,7 +1135,8 @@ theorem internCluster_cellOk (tables : Tables) (text : String) (styleIx : Nat) (
     (hsafe : text.toList.all (fun c => !unsafeScalar c) = true)
     (hstyle : styleIx < tables.styles.length)
     (hkind : kind ≠ .tail)
-    (hmulti : text.toList.length ≠ 1 → clusterWidth text ≠ 0) :
+    (hmulti : text.toList.length ≠ 1 → clusterWidth text ≠ 0)
+    (hsingle : text.toList.length = 1 ∨ Hemoterm.Grapheme.singleCluster text.toList = true) :
     cellOk (internCluster tables text).1
       { glyph := (internCluster tables text).2, style := styleIx, kind } = true := by
   have hstyles : (internCluster tables text).1.styles = tables.styles := internCluster_styles tables text
@@ -1150,10 +1154,16 @@ theorem internCluster_cellOk (tables : Tables) (text : String) (styleIx : Nat) (
         exact beq_iff_eq.mp this
       unfold cellOk
       simp [hkind, hstyle, hget, hsafe]
-      exact hmulti (by simp [ht])
+      refine ⟨hmulti (by simp [ht]), ?_⟩
+      cases hsingle with
+      | inl hlen => simp [ht] at hlen
+      | inr hs => exact hs
     · unfold cellOk
       simp [hkind, hstyle, hsafe]
-      exact hmulti (by simp [ht])
+      refine ⟨hmulti (by simp [ht]), ?_⟩
+      cases hsingle with
+      | inl hlen => simp [ht] at hlen
+      | inr hs => exact hs
   | cons c rest =>
     cases rest with
     | nil =>
@@ -1175,10 +1185,16 @@ theorem internCluster_cellOk (tables : Tables) (text : String) (styleIx : Nat) (
           exact beq_iff_eq.mp this
         unfold cellOk
         simp [hkind, hstyle, hget, hsafe]
-        exact hmulti (by simp [ht])
+        refine ⟨hmulti (by simp [ht]), ?_⟩
+        cases hsingle with
+        | inl hlen => simp [ht] at hlen
+        | inr hs => exact hs
       · unfold cellOk
         simp [hkind, hstyle, hsafe]
-        exact hmulti (by simp [ht])
+        refine ⟨hmulti (by simp [ht]), ?_⟩
+        cases hsingle with
+        | inl hlen => simp [ht] at hlen
+        | inr hs => exact hs
 
 theorem rowSafe_writeGlyph (tables : Tables) (row : Row) (col width glyph style : Nat)
     (hsafe : rowSafe tables row = true)
@@ -1398,7 +1414,10 @@ theorem writeAt_tables (grid : Grid) (row col width glyph style : Nat) :
 theorem putCluster_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (cluster : String)
     (styleIx : Nat) (h : Grid.wf tables grid = true)
     (hrow : row < grid.size.rows) (hstyle : styleIx < tables.styles.length)
-    (hlimit : limit ≤ grid.size.cols) :
+    (hlimit : limit ≤ grid.size.cols)
+    (hsingle :
+      (normalize cluster).toList.length = 1 ∨
+        Hemoterm.Grapheme.singleCluster (normalize cluster).toList = true) :
     Grid.wf (putCluster grid tables row col limit cluster styleIx).2.1
       (putCluster grid tables row col limit cluster styleIx).1 = true := by
   unfold putCluster
@@ -1435,6 +1454,7 @@ theorem putCluster_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (clu
             | inl h1 => simp [h1]
             | inr h2 => simp [h2]
           · exact normalize_cluster_width cluster
+          · exact hsingle
         simp
         exact writeAt_wf (internCluster tables text).1 grid row col width
           (internCluster tables text).2 styleIx hwf' hrow hw hcolw hcell hstyle'
@@ -1470,7 +1490,10 @@ theorem putCluster_size (grid : Grid) (tables : Tables) (row col limit : Nat) (c
 theorem putLoop_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (clusters : List String)
     (styleIx : Nat) (h : Grid.wf tables grid = true)
     (hrow : row < grid.size.rows) (hstyle : styleIx < tables.styles.length)
-    (hlimit : limit ≤ grid.size.cols) :
+    (hlimit : limit ≤ grid.size.cols)
+    (hsingle : ∀ cluster ∈ clusters,
+      (normalize cluster).toList.length = 1 ∨
+        Hemoterm.Grapheme.singleCluster (normalize cluster).toList = true) :
     Grid.wf (putLoop grid tables row col limit clusters styleIx).2.1
       (putLoop grid tables row col limit clusters styleIx).1 = true := by
   induction clusters generalizing grid tables col with
@@ -1484,6 +1507,7 @@ theorem putLoop_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (cluste
       exact h
     · simp [hcol]
       have h1 := putCluster_wf grid tables row col limit cluster styleIx h hrow hstyle hlimit
+        (hsingle cluster (by simp))
       have hstyle' :
           styleIx < (putCluster grid tables row col limit cluster styleIx).2.1.styles.length := by
         simpa [putCluster_styles] using hstyle
@@ -1492,9 +1516,13 @@ theorem putLoop_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (cluste
       have hlimit' : limit ≤ (putCluster grid tables row col limit cluster styleIx).1.size.cols := by
         simpa [putCluster_size] using hlimit
       exact ih _ _ _ h1 hrow' hstyle' hlimit'
+        (fun c hc => hsingle c (List.mem_cons_of_mem _ hc))
 
 theorem put_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (clusters : List String)
-    (style : Style) (h : Grid.wf tables grid = true) :
+    (style : Style) (h : Grid.wf tables grid = true)
+    (hsingle : ∀ cluster ∈ clusters,
+      (normalize cluster).toList.length = 1 ∨
+        Hemoterm.Grapheme.singleCluster (normalize cluster).toList = true) :
     Grid.wf (put grid tables row col limit clusters style).2.1
       (put grid tables row col limit clusters style).1 = true := by
   unfold put
@@ -1508,7 +1536,7 @@ theorem put_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (clusters :
     have hrow' : row < grid.size.rows := Nat.lt_of_not_ge hrow
     have hlimit : min limit grid.size.cols ≤ grid.size.cols := Nat.min_le_right _ _
     exact putLoop_wf grid (internStyle tables style).1 row col (min limit grid.size.cols)
-      clusters (internStyle tables style).2 hwf hrow' hstyle hlimit
+      clusters (internStyle tables style).2 hwf hrow' hstyle hlimit hsingle
 
 theorem fillLoop_wf (grid : Grid) (tables : Tables) (row col limit styleIx : Nat)
     (h : Grid.wf tables grid = true)
@@ -1576,6 +1604,13 @@ def six : Grid :=
   blank { rows := 1, cols := 6 }
 
 #guard Grid.wf emptyTables six
+#guard
+  let tables := { emptyTables with clusters := ["ab"] }
+  let row := { glyph := clusterBit, style := 0, kind := .narrow } :: List.replicate 5 blankCell
+  !Grid.wf tables { size := { rows := 1, cols := 6 }, cells := [row] }
+#guard
+  let (g, tables, _) := put six emptyTables 0 0 6 ["e\u0301"] demoStyle
+  Grid.wf tables g
 
 #guard
   let g := putText six 0 "中"

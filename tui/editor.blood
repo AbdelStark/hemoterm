@@ -230,11 +230,16 @@ pub fn Editor.rows(e: Editor, cols: u16) -> u16 {
 
 /// Paints the editor at `top` and returns the cursor. Height is 1 to 8 rows, scrolled to keep the cursor visible.
 pub fn Editor.paint(e: Editor, mut g: Grid, mut t: Tables, top: u16, cols: u16) -> Cursor {
+    editor_paint_cap(e, mut g, mut t, top, cols, MAX_EDITOR_ROWS)
+}
+
+priv fn editor_paint_cap(e: Editor, mut g: Grid, mut t: Tables, top: u16, cols: u16, max_h: u16) -> Cursor {
     let width = editor_cols(cols)
     let at = editor_snap(e.text, e.at)
     let layout = editor_layout(e.text, at, width)
     let place = layout.place
-    let height = if place.rows > MAX_EDITOR_ROWS.to_u64() { MAX_EDITOR_ROWS } else { place.rows.to_u16() }
+    let cap = if max_h < 1 { 1 } else if max_h > MAX_EDITOR_ROWS { MAX_EDITOR_ROWS } else { max_h }
+    let height = if place.rows > cap.to_u64() { cap } else { place.rows.to_u16() }
     let scroll = editor_scroll(place.row, height)
     let limit = min_u16(width, g.cols())
     for i in 0u16..height {

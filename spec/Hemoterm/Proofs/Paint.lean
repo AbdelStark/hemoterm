@@ -553,7 +553,7 @@ theorem cellOk_scalar_safe (tables : Tables) (cell : Cell)
       simp [glyphText, hcluster, hvalid] at hgText
       exact hgText.symm
     simp [hgText, htext, Bool.and_eq_true] at h
-    exact h.1.1.1.1
+    exact h.1.1.1.1.1
 
 theorem cellAt_row (grid : Grid) (row col : Nat) :
     cellAt grid row col = getCell (grid.cells.getD row []) col :=

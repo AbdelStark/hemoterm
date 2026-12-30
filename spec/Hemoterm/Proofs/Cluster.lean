@@ -13,7 +13,8 @@ theorem cellOk_glyph (tables : Tables) (cell : Cell)
       clusterWidth text ≠ 0 ∧
       Hemoterm.Grapheme.singleCluster text.toList = true ∧
       Hemoterm.Grapheme.writesContinue text.toList = true ∧
-      putWidth (normalize text) = cellWidthOf cell := by
+      normalize text = text ∧
+      putWidth text = cellWidthOf cell := by
   unfold cellOk at h
   rw [ite_eq_right ht] at h
   by_cases hstyle : cell.style ≥ tables.styles.length
@@ -26,8 +27,8 @@ theorem cellOk_glyph (tables : Tables) (cell : Cell)
       simp [hg] at h
       have hsafe : text.toList.all (fun c => !unsafeScalar c) = true := by
         simp [List.all_eq_true]
-        exact h.1.1.1.1
-      exact ⟨text, rfl, hsafe, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+        exact h.1.1.1.1.1
+      exact ⟨text, rfl, hsafe, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
 
 theorem glyphChars_of_text (tables : Tables) (glyph : Nat) (text : String)
     (h : glyphText tables glyph = some text) :
@@ -49,7 +50,7 @@ theorem glyphChars_ok (tables : Tables) (cell : Cell)
     ∃ text, glyphText tables cell.glyph = some text ∧
       glyphChars tables cell.glyph = text.toList ∧
       Hemoterm.Grapheme.writesContinue text.toList = true := by
-  obtain ⟨text, htext, _, _, _, hcont, _⟩ := cellOk_glyph tables cell h ht
+  obtain ⟨text, htext, _, _, _, hcont, _, _⟩ := cellOk_glyph tables cell h ht
   exact ⟨text, htext, glyphChars_of_text tables cell.glyph text htext, hcont⟩
 
 theorem applyWrite_continue (adv : Adversary) (t : Term) (c : Char)

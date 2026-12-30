@@ -189,7 +189,8 @@ def cellOk (tables : Tables) (cell : Cell) : Bool :=
         clusterWidth text ≠ 0 &&
         Hemoterm.Grapheme.singleCluster text.toList &&
         Hemoterm.Grapheme.writesContinue text.toList &&
-        putWidth (normalize text) == cellWidthOf cell
+        normalize text == text &&
+        putWidth text == cellWidthOf cell
 
 def cellPairOk (row : Row) (i : Nat) : Bool :=
   match (getCell row i).kind with
@@ -1235,7 +1236,8 @@ theorem internCluster_cellOk (tables : Tables) (text : String) (styleIx : Nat) (
     (hwidth : clusterWidth text ≠ 0)
     (hsingle : text.toList.length = 1 ∨ Hemoterm.Grapheme.singleCluster text.toList = true)
     (hcont : Hemoterm.Grapheme.writesContinue text.toList = true)
-    (hkindw : putWidth (normalize text) = cellWidthOf { glyph := 0, style := styleIx, kind }) :
+    (hnorm : normalize text = text)
+    (hkindw : putWidth text = cellWidthOf { glyph := 0, style := styleIx, kind }) :
     cellOk (internCluster tables text).1
       { glyph := (internCluster tables text).2, style := styleIx, kind } = true := by
   have hsingle' := singleCluster_of_hsingle text hsingle
@@ -1251,9 +1253,9 @@ theorem internCluster_cellOk (tables : Tables) (text : String) (styleIx : Nat) (
         apply String.ext
         simpa using ht
       have hstyle'' : ¬ styleIx ≥ tables.styles.length := Nat.not_le_of_lt hstyle
-      rw [htext] at hsafe hwidth hcont hkindw
+      rw [htext] at hsafe hwidth hcont hnorm hkindw
       unfold cellOk
-      simp [hkind, hstyle'', glyphText_scalar, hwidth, hkindw, cellWidthOf,
+      simp [hkind, hstyle'', glyphText_scalar, hwidth, hnorm, hkindw, cellWidthOf,
         Hemoterm.Grapheme.singleCluster_singleton, Hemoterm.Grapheme.writesContinue_singleton]
       have hcMem : c ∈ (String.singleton c).toList := by simp
       simpa using (List.all_eq_true.mp hsafe) c hcMem
@@ -1271,7 +1273,7 @@ theorem internCluster_cellOk (tables : Tables) (text : String) (styleIx : Nat) (
           simp [glyphText, hge, hget]
         have hstyle'' : ¬ styleIx ≥ tables.styles.length := Nat.not_le_of_lt hstyle
         unfold cellOk
-        simp [hkind, hstyle'', hglyph, hsafe, hwidth, hsingle', hcont, hkindw, cellWidthOf]
+        simp [hkind, hstyle'', hglyph, hsafe, hwidth, hsingle', hcont, hnorm, hkindw, cellWidthOf]
       · have hge : clusterBit + tables.clusters.length ≥ clusterBit := Nat.le_add_right _ _
         have hglyph :
             glyphText { tables with clusters := tables.clusters ++ [text] }
@@ -1279,7 +1281,7 @@ theorem internCluster_cellOk (tables : Tables) (text : String) (styleIx : Nat) (
           simp [glyphText, hge]
         have hstyle'' : ¬ styleIx ≥ tables.styles.length := Nat.not_le_of_lt hstyle
         unfold cellOk
-        simp [hkind, hstyle'', hglyph, hsafe, hwidth, hsingle', hcont, hkindw, cellWidthOf]
+        simp [hkind, hstyle'', hglyph, hsafe, hwidth, hsingle', hcont, hnorm, hkindw, cellWidthOf]
 
 theorem rowSafe_writeGlyph (tables : Tables) (row : Row) (col width glyph style : Nat)
     (hsafe : rowSafe tables row = true)
@@ -1541,9 +1543,8 @@ theorem putCluster_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (clu
           · exact normalize_width_ne_zero cluster
           · exact hsingle
           · exact writesContinue_of_hsingle text hsingle
-          · have hidem : normalize text = text := normalize_normalize cluster
-            rw [hidem]
-            simp [cellWidthOf]
+          · exact normalize_normalize cluster
+          · simp [cellWidthOf]
             cases hw with
             | inl h1 => simp [width, h1]
             | inr h2 => simp [width, h2]

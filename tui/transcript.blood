@@ -4,37 +4,42 @@ priv const MAX_CACHE_LINES: u64 = 20000
 
 @derive(Copy) priv struct TranscriptPlace { start_block: u64, start_line: u64, below: u64 }
 
+priv fn transcript_approve(overlay: Overlay) -> bool {
+    overlay is .Approve
+}
+
 priv fn transcript_draw(v: View, mut cache: LineCache, mut g: Grid, mut t: Tables, height: u16, cols: u16) -> (Option<Scroll>, u64) {
     cache.parsed = 0
     cache_drop_width(mut cache, cols)
     cache_drop_gone(mut cache, v.blocks.len())
-    let place = transcript_place(v.blocks, v.scroll, mut cache, height, cols)
+    let approve = transcript_approve(v.overlay)
+    let place = transcript_place(v.blocks, v.scroll, mut cache, height, cols, approve)
     transcript_paint(v.blocks, cache, mut g, mut t, place, height, cols)
     let hint = transcript_hint(mut cache, v.blocks, v.scroll, place, height, cols)
     cache_evict(mut cache, place.start_block)
     (hint, place.below)
 }
 
-priv fn transcript_place(blocks: Vec<Block>, scroll: ScrollPos, mut cache: LineCache, height: u16, cols: u16) -> TranscriptPlace {
+priv fn transcript_place(blocks: Vec<Block>, scroll: ScrollPos, mut cache: LineCache, height: u16, cols: u16, approve: bool) -> TranscriptPlace {
     if blocks.is_empty() || height == 0 {
         return TranscriptPlace { start_block: 0, start_line: 0, below: 0 }
     }
     if scroll is .Tail {
-        return transcript_tail(blocks, mut cache, height, cols)
+        return transcript_tail(blocks, mut cache, height, cols, approve)
     }
     if scroll is .At { block, line } {
-        return transcript_at(blocks, mut cache, block, line, height, cols)
+        return transcript_at(blocks, mut cache, block, line, height, cols, approve)
     }
-    transcript_tail(blocks, mut cache, height, cols)
+    transcript_tail(blocks, mut cache, height, cols, approve)
 }
 
-priv fn transcript_tail(blocks: Vec<Block>, mut cache: LineCache, height: u16, cols: u16) -> TranscriptPlace {
+priv fn transcript_tail(blocks: Vec<Block>, mut cache: LineCache, height: u16, cols: u16, approve: bool) -> TranscriptPlace {
     let need = height.to_u64()
     let acc: u64 = 0
     let i = blocks.len()
     while i > 0 && acc < need {
         i = i - 1
-        acc = acc + cache_ensure(blocks, mut cache, i, cols)
+        acc = acc + cache_ensure(blocks, mut cache, i, cols, approve)
     }
     let start_block = i
     let start_line: u64 = 0
@@ -47,36 +52,36 @@ priv fn transcript_tail(blocks: Vec<Block>, mut cache: LineCache, height: u16, c
         }
     }
     if start_block > 0 {
-        let _ = cache_ensure(blocks, mut cache, start_block - 1, cols)
+        let _ = cache_ensure(blocks, mut cache, start_block - 1, cols, approve)
     }
     TranscriptPlace { start_block, start_line, below: 0 }
 }
 
-priv fn transcript_at(blocks: Vec<Block>, mut cache: LineCache, block: u64, line: u64, height: u16, cols: u16) -> TranscriptPlace {
+priv fn transcript_at(blocks: Vec<Block>, mut cache: LineCache, block: u64, line: u64, height: u16, cols: u16, approve: bool) -> TranscriptPlace {
     let last = blocks.len() - 1
     let start_block = if block > last { last } else { block }
-    let n = cache_ensure(blocks, mut cache, start_block, cols)
+    let n = cache_ensure(blocks, mut cache, start_block, cols, approve)
     let start_line = if n == 0 { 0 } else if line >= n { n - 1 } else { line }
     if start_block > 0 {
-        let _ = cache_ensure(blocks, mut cache, start_block - 1, cols)
+        let _ = cache_ensure(blocks, mut cache, start_block - 1, cols, approve)
     }
     let seen = n - start_line
     let i = start_block + 1
     while i < blocks.len() && seen < height.to_u64() {
-        seen = seen + cache_ensure(blocks, mut cache, i, cols)
+        seen = seen + cache_ensure(blocks, mut cache, i, cols, approve)
         i = i + 1
     }
     if i < blocks.len() {
-        let _ = cache_ensure(blocks, mut cache, i, cols)
+        let _ = cache_ensure(blocks, mut cache, i, cols, approve)
     }
-    let below = transcript_below(blocks, mut cache, start_block, start_line, height, cols)
+    let below = transcript_below(blocks, mut cache, start_block, start_line, height, cols, approve)
     TranscriptPlace { start_block, start_line, below }
 }
 
-priv fn transcript_below(blocks: Vec<Block>, mut cache: LineCache, start_block: u64, start_line: u64, height: u16, cols: u16) -> u64 {
+priv fn transcript_below(blocks: Vec<Block>, mut cache: LineCache, start_block: u64, start_line: u64, height: u16, cols: u16, approve: bool) -> u64 {
     let rest: u64 = 0
     for i in start_block..blocks.len() {
-        rest = rest + cache_ensure(blocks, mut cache, i, cols)
+        rest = rest + cache_ensure(blocks, mut cache, i, cols, approve)
     }
     if rest <= start_line { return 0 }
     rest = rest - start_line
@@ -136,12 +141,12 @@ priv fn transcript_shift(blocks: Vec<Block>, cache: LineCache, from_block: u64, 
     n + to_line
 }
 
-priv fn cache_ensure(blocks: Vec<Block>, mut cache: LineCache, i: u64, cols: u16) -> u64 {
+priv fn cache_ensure(blocks: Vec<Block>, mut cache: LineCache, i: u64, cols: u16, approve: bool) -> u64 {
     let .Some(block) = blocks.get_view(i) else { return 0 }
-    let rev = transcript_rev(block)
+    let rev = transcript_rev(block, approve)
     let found = cache_find(cache, i, cols, rev)
     if found is .Some(n) { return n }
-    let laid = transcript_layout(block, cols, cache, i)
+    let laid = transcript_layout(block, cols, cache, i, approve)
     cache.parsed = cache.parsed + laid.parsed
     let n = laid.lines.len()
     cache_store(mut cache, i, cols, rev, laid)
@@ -258,9 +263,19 @@ priv struct TranscriptLaid {
     done: bool
 }
 
-priv fn transcript_layout(block: Block, cols: u16, cache: LineCache, i: u64) -> TranscriptLaid {
+priv fn transcript_layout(block: Block, cols: u16, cache: LineCache, i: u64, approve: bool) -> TranscriptLaid {
     if block is .Assistant { text, done } {
         return transcript_markdown(text, done, cols, cache, i)
+    }
+    if block is .Tool { card } {
+        return TranscriptLaid {
+            lines: card_layout(card, cols, approve),
+            closed: 0,
+            closed_lines: 0,
+            prefix_hash: 0,
+            parsed: 0,
+            done: true,
+        }
     }
     let text = transcript_text(block)
     let width = if cols < 1 { 1 } else { cols }
@@ -343,15 +358,14 @@ priv fn transcript_level(level: Level) -> str {
     "error"
 }
 
-priv fn transcript_rev(block: Block) -> u64 {
+priv fn transcript_rev(block: Block, approve: bool) -> u64 {
+    if block is .Tool { card } {
+        return std.hash.xxh64(std.bytes.of_str(card_rev_key(card, approve)), 0)
+    }
     let key = transcript_text(block)
     if block is .Assistant { text, done } {
         let _ = text
         key.push(if done { " 1" } else { " 0" })
-    }
-    if block is .Tool { card } {
-        key.push(if card.expanded { " 1" } else { " 0" })
-        std.text.push_u64(mut key, card.id)
     }
     std.hash.xxh64(std.bytes.of_str(key), 0)
 }

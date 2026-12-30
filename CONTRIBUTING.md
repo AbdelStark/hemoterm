@@ -54,6 +54,7 @@ blood check
 blood lint
 blood test
 tools/check-core.sh
+python3 host/tests/terminal.py
 node --test tools/fetch.test.mjs
 node --test parity/gates.test.mjs parity/isolation.test.mjs parity/refused.test.mjs tools/release.test.mjs
 node --test parity/run.test.mjs

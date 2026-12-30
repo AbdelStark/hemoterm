@@ -3,3 +3,25 @@ namespace hemoterm.host
 test "loads" {
     assert true
 }
+
+test "sync reply supported when mode is recognized" {
+    assert reply_sync(b"\x1b[?2026;1$y") == Option.Some(true)
+    assert reply_sync(b"\x1b[?2026;2$y") == Option.Some(true)
+    assert reply_sync(b"\x1b[?2026;3$y") == Option.Some(true)
+    assert reply_sync(b"\x1b[?2026;4$y") == Option.Some(true)
+}
+
+test "sync reply unsupported when mode is not recognized" {
+    assert reply_sync(b"\x1b[?2026;0$y") == Option.Some(false)
+}
+
+test "sync reply ignores other reports" {
+    assert reply_sync(b"\x1b[?2004;1$y") == Option.None
+    assert reply_sync(b"\x1b[12;40R") == Option.None
+}
+
+test "ht703 names run" {
+    let text = not_terminal_text()
+    assert text.starts_with("error[HT703]:")
+    assert text.contains("run")
+}

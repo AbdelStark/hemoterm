@@ -1,0 +1,5 @@
+// expect: service_wiring
+// at: ambient_stdout
+namespace refused
+
+pub fn ambient_stdout() { provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln("x") } }

@@ -1,0 +1,5 @@
+namespace hemoterm.tx
+
+test "loads" {
+    assert true
+}

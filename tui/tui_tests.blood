@@ -1,0 +1,5 @@
+namespace hemoterm.tui
+
+test "loads" {
+    assert true
+}

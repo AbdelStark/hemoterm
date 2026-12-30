@@ -1,0 +1,5 @@
+// expect: service_wiring
+// at: unsafe_code
+namespace refused
+
+pub fn unsafe_code() { provide { std.Unsafe } { } }

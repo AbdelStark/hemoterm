@@ -1,0 +1,9 @@
+Package {
+    name: "hemoterm.agent"
+    deps: [
+        Dep { name: "hemoterm.tui" }
+        Dep { name: "hemoterm.tx" }
+        Dep { name: "hemoterm.session" }
+    ]
+    caps: []
+}

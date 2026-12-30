@@ -20,3 +20,4 @@ checkpoints/
 *.wasm
 .lake/
 node_modules/
+.blood/

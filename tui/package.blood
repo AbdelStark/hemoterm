@@ -1,0 +1,5 @@
+Package {
+    name: "hemoterm.tui"
+    deps: [Dep { name: "md", source: .Blood }, Dep { name: "fuzzy", source: .Blood }]
+    caps: []
+}

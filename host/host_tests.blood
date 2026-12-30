@@ -1,0 +1,5 @@
+namespace hemoterm.host
+
+test "loads" {
+    assert true
+}

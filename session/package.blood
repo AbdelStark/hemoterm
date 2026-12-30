@@ -1,0 +1,5 @@
+Package {
+    name: "hemoterm.session"
+    deps: [Dep { name: "hemoterm.tx" }]
+    caps: []
+}

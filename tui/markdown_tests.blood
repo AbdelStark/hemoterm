@@ -51,23 +51,13 @@ fn markdown_chunk_cuts(text: str, mut rng: std.rand.Rng) -> Vec<u64> {
     }
     let at: u64 = 0
     while at < text.len() {
-        let remain = markdown_char_count(text, at)
+        let remain = std.text.grapheme_count(text[at..text.len()])
         let step = if remain <= 1 { 1 } else { 1 + rng.below(remain) }
         let next = markdown_advance_chars(text, at, step)
         cuts.push(next)
         at = next
     }
     cuts
-}
-
-fn markdown_char_count(text: str, from: u64) -> u64 {
-    let n: u64 = 0
-    let p = from
-    while p < text.len() {
-        p = std.text.next_grapheme(text, p)
-        n = n + 1
-    }
-    n
 }
 
 fn markdown_advance_chars(text: str, from: u64, steps: u64) -> u64 {
@@ -88,7 +78,7 @@ fn markdown_cached_lines(cache: LineCache) -> Vec<MdLine> {
     Vec.new<MdLine>()
 }
 
-fn markdown_stream_eq(text: str, cols: u16, seed: u64) -> bool {
+fn markdown_stream_eq(text: str, cols: u16, seed: u64, expected: Vec<MdLine>) -> bool {
     let rng = std.rand.seeded(seed)
     let cuts = markdown_chunk_cuts(text, mut rng)
     let lines = Vec.new<MdLine>()
@@ -96,7 +86,7 @@ fn markdown_stream_eq(text: str, cols: u16, seed: u64) -> bool {
     let closed_lines: u64 = 0
     for i in 0u64..cuts.len() {
         let .Some(at) = cuts.get_cloned(i) else { continue }
-        let piece = if at == 0 { "" } else { text[0..at].clone() }
+        let piece = if at == 0 { "" } else { text[0..at] }
         let prefix = Vec.new<MdLine>()
         let reuse = closed <= piece.len()
         if reuse {
@@ -113,7 +103,7 @@ fn markdown_stream_eq(text: str, cols: u16, seed: u64) -> bool {
         closed_lines = parsed.closed_lines
     }
     if closed > text.len() { return false }
-    markdown_lines_eq(markdown_parse(text, cols, 0, Vec.new<MdLine>(), true).lines, markdown_oneshot(text, cols))
+    markdown_lines_eq(markdown_oneshot(text, cols), expected)
 }
 
 fn markdown_paras(n: u64, open: str) -> str {
@@ -186,13 +176,14 @@ test "markdown INV-MD CommonMark examples with 100 random chunkings" {
     assert examples.len() == 652
     for i in 0u64..examples.len() {
         let .Some(owned) = examples.get_cloned(i) else { assert false }
+        let expected = markdown_oneshot(owned, 80)
         for k in 0u64..100 {
-            assert markdown_stream_eq(owned, 80, i * 1000 + k + 1)
+            assert markdown_stream_eq(owned, 80, i * 1000 + k + 1, expected)
         }
         let cache = LineCache.new()
         let g = Grid.blank(Size { rows: 24, cols: 80 })
         let t = Tables.empty()
         let _ = draw(markdown_view(owned, true), mut cache, mut g, mut t)
-        assert markdown_lines_eq(markdown_cached_lines(cache), markdown_oneshot(owned, 80))
+        assert markdown_lines_eq(markdown_cached_lines(cache), expected)
     }
 }

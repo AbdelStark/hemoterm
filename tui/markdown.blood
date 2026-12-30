@@ -61,7 +61,7 @@ priv fn markdown_parse(text: str, cols: u16, closed: u64, move prefix: Vec<MdLin
     let from = if done { 0 } else { start }
     let parsed = if done { text.len() } else { text.len() - from }
     let build = markdown_build(width, if done { Vec.new<MdLine>() } else { prefix })
-    let src = if from >= text.len() { "" } else if from == 0 { text.clone() } else { text[from..text.len()].clone() }
+    let src = if from >= text.len() { "" } else if from == 0 { text } else { text[from..text.len()] }
     let stream = md.EventStream.new(md.Flavor.Gfm)
     let feed_closed = from
     if !src.is_empty() {

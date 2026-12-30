@@ -26,3 +26,7 @@ node parity/refused.mjs
 `BLOOD_TOOLCHAIN=0.0.28` selects the same compiler if a default toolchain is already installed.
 
 Core packages declare `caps: []`. A core function that provides `std.sys.SystemStdio` or `std.Unsafe` is refused with `service_wiring`.
+
+## License
+
+[Apache License 2.0](LICENSE). [NOTICE](NOTICE) lists the third-party material.

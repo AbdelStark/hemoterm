@@ -32,3 +32,7 @@ Put the program in `parity/refused/<case>.blood`. The first two lines name the c
 ```
 
 Add a twin `parity/refused/<case>.ok.blood` that fixes the mistake and compiles. The harness builds a temporary workspace that depends on the core, runs `blood --json check --all-errors`, and requires that code and name. Run `node parity/refused.mjs`.
+
+## License
+
+Contributions are accepted under the [Apache License 2.0](LICENSE), the license of the project.

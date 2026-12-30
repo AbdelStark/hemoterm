@@ -27,6 +27,6 @@ As of 2026-12-30. If this page and the [issues](https://github.com/AbdelStark/he
 
 No speed is claimed until the benchmarks of [RFC-0018](../../docs/rfcs/RFC-0018-benchmarks.md) exist.
 
-The repository has no license yet. Until it does, the code can be read but no rights to reuse it are granted.
+hemoterm is under the [Apache License 2.0](../../LICENSE). [NOTICE](../../NOTICE) lists the third-party material.
 
 The [implementation tracker](../../docs/roadmap/IMPLEMENTATION.md) lists the work items in order.

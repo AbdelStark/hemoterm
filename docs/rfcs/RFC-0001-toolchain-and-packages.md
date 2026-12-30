@@ -119,7 +119,7 @@ The first pull request creates `workspace.blood` with empty packages, so the gat
 
 ## Open Questions
 
-- **OPEN QUESTION OQ-1 (owner: AbdelStark, resolve before the first public tag):** confirm the license. MIT is proposed, matching the compiler.
+None. OQ-1 is resolved: the license is Apache-2.0, decided by the repository owner on 2026-12-30. See [section 09](../spec/09-release-and-versioning.md#license).
 
 ## References
 

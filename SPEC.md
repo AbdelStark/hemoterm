@@ -12,7 +12,7 @@ hemoterm is a terminal interface and a small coding agent, written in Blood. It 
 - A scenario and a seed determine a run, on every target.
 - `bash` is not sandboxed. Approval is its only control.
 
-Status on 2026-12-30: specification only. The riskiest decisions were tried in small programs, whose results and limits are in the [evidence](docs/spec/evidence/README.md).
+Status: the specification is complete, the Lean model and its proofs have begun, and the program is not written. [Status](site/docs/status.md) has the details. The riskiest decisions were tried in small programs, whose results and limits are in the [evidence](docs/spec/evidence/README.md).
 
 ## Sections
 

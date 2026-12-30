@@ -1,0 +1,48 @@
+# AGENTS.md
+
+For coding agents, and for people in a hurry. [CONTRIBUTING.md](CONTRIBUTING.md) is the long version and wins if the two differ.
+
+## What this is
+
+The design of a small coding agent for the terminal, a Lean 4 model of its renderer, and prototypes. **The agent does not exist yet**, and the Blood packages are empty. Do not write documentation that describes it as if it ran.
+
+## Which source wins
+
+The specification ([SPEC.md](SPEC.md), `docs/spec/`, `docs/rfcs/`) and the Lean model in `spec/` over the code, the code over the README. The programs in `docs/spec/evidence/` are prototypes, not the implementation.
+
+## Commands
+
+Blood 0.0.28, a C compiler (Clang 16 or later on Linux) and Node.js 24:
+
+```sh
+blood toolchain install 0.0.28
+blood check
+blood lint
+blood test
+tools/check-core.sh
+node parity/gates.mjs
+node parity/refused.mjs                     # programs that must not compile
+node --test parity/*.test.mjs tools/fetch.test.mjs
+node tools/workflow-lint.mjs
+(cd docs/spec/evidence && blood test)       # the prototypes
+```
+
+Lean 4.37.0, only for `spec/`: `(cd spec && lake build && node check.mjs)`.
+
+## Hard rules
+
+1. The core (`tui`, `tx`, `session`, `agent`) keeps `caps: []`. A capability that it needs is a service that the caller provides.
+2. A linear value for a staged edit or a running command is consumed on every path. Do not work around the compiler.
+3. Something that must not compile gets a program in `parity/refused/`, with a twin that compiles.
+4. No `sorry`, and no new axioms.
+5. A theorem is about the model. There is no implementation that it says anything about yet.
+6. Workspace files, command output and model output are untrusted. Assume that prompt injection succeeds.
+7. Never skip a test or loosen a gate to get a green run. Workflow actions are pinned by commit hash.
+
+## A pull request
+
+One issue, one branch, `Closes #n`. Problem, solution, the commands that you ran with their results, caveats. A line in [CHANGELOG.md](CHANGELOG.md) if a reader would notice.
+
+## Style
+
+Short sentences, plain words, no dashes as punctuation. The name is always lowercase. Numbers carry their conditions, and no speed is claimed until it is measured. [branding/README.md](branding/README.md) has the rest.

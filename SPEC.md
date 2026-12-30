@@ -58,7 +58,6 @@ Status on 2026-12-30: specification only. The riskiest decisions were tried in s
 
 | ID | Question | Owner | Resolve in |
 |---|---|---|---|
-| OQ-1 | License | AbdelStark | Before the first tag ([RFC-0001](docs/rfcs/RFC-0001-toolchain-and-packages.md#open-questions)) |
 | OQ-2 | Which glyphs all terminals advance equally | AbdelStark | M2, terminal survey ([RFC-0003](docs/rfcs/RFC-0003-ansi-diff-emitter.md#open-questions)) |
 | OQ-3 | `sanguine` release with deterministic sealing | AbdelStark | M3, signing ([RFC-0008](docs/rfcs/RFC-0008-session-tree-and-log.md#open-questions)) |
 | OQ-4 | Tool schemas in `bloodtorch` chat formats | AbdelStark | M4, local provider ([RFC-0011](docs/rfcs/RFC-0011-model-providers.md#open-questions)) |

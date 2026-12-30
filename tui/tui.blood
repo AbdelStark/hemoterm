@@ -256,3 +256,322 @@ pub fn Grid.fill(mut g: Grid, mut t: Tables, row: u16, col: u16, limit: u16, sty
 pub fn cluster_width(cluster: str) -> u8 ensures { w => w >= 1 && w <= 2 } {
     if std.text.grapheme_width(cluster) >= 2 { 2 } else { 1 }
 }
+
+/// Cursor position in cells. Rows and columns are 0-based.
+@derive(Copy, Eq, Show) pub struct Cursor { pub row: u16, pub col: u16, pub visible: bool }
+/// Rows `top..bottom` move up by `n`; `n` blank rows enter at the bottom.
+@derive(Copy, Eq, Show) pub struct Scroll { pub top: u16, pub bottom: u16, pub n: u16 }
+/// Terminal capabilities that change the frame envelope.
+@derive(Copy, Eq, Show) pub struct TermCaps { pub sync: bool }
+
+/// Holds the grid the terminal is showing and the intern tables for that grid.
+pub struct Renderer { priv shown: Grid, priv cursor: Cursor, priv tables: Tables, priv fresh: bool }
+
+@derive(Copy) priv struct Pen { priv known: bool, priv row: u16, priv col: u16, priv style: Style, priv visible: bool }
+
+priv fn home_cursor() -> Cursor {
+    Cursor { row: 0, col: 0, visible: true }
+}
+
+priv fn blank_pen(visible: bool) -> Pen {
+    Pen { known: false, row: 0, col: 0, style: default_style(), visible }
+}
+
+priv fn put_csi(mut out: Vec<u8>) {
+    out.push(0x1B)
+    out.push(0x5B)
+}
+
+priv fn put_num(mut out: Vec<u8>, n: u64) {
+    if n >= 10 { put_num(mut out, n / 10) }
+    out.push((48 + n % 10).to_u8())
+}
+
+priv fn put_utf8(mut out: Vec<u8>, c: u32) {
+    if c < 128 { out.push(c.to_u8()) }
+    else if c < 2048 {
+        out.push((192 | (c >> 6)).to_u8())
+        out.push((128 | (c & 63)).to_u8())
+    } else if c < 65536 {
+        out.push((224 | (c >> 12)).to_u8())
+        out.push((128 | ((c >> 6) & 63)).to_u8())
+        out.push((128 | (c & 63)).to_u8())
+    } else {
+        out.push((240 | (c >> 18)).to_u8())
+        out.push((128 | ((c >> 12) & 63)).to_u8())
+        out.push((128 | ((c >> 6) & 63)).to_u8())
+        out.push((128 | (c & 63)).to_u8())
+    }
+}
+
+priv fn put_glyph(t: Tables, glyph: u32, mut out: Vec<u8>) {
+    if glyph >= CLUSTER_BIT {
+        let i = (glyph - CLUSTER_BIT).to_u64()
+        if i < t.clusters.len() {
+            for c in t.clusters[i].chars() {
+                let cp: u32 = c
+                put_utf8(mut out, cp)
+            }
+            return
+        }
+        put_utf8(mut out, 32)
+        return
+    }
+    put_utf8(mut out, glyph)
+}
+
+priv fn style_at(t: Tables, ix: u16) -> Style {
+    if ix.to_u64() < t.styles.len() { t.styles[ix.to_u64()] } else { default_style() }
+}
+
+priv fn cell_width(cell: Cell) -> u16 {
+    if cell.kind == 2 { 2 } else { 1 }
+}
+
+priv fn stable_scalar(cp: u32) -> bool {
+    (cp >= 0x20 && cp <= 0x7E) || (cp >= 0x3041 && cp <= 0x3096) || (cp >= 0x30A1 && cp <= 0x30FA) || (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0xAC00 && cp <= 0xD7A3)
+}
+
+priv fn stable_cell(cell: Cell) -> bool {
+    cell.glyph < CLUSTER_BIT && stable_scalar(cell.glyph)
+}
+
+priv fn grids_equal(a: Grid, b: Grid) -> bool {
+    if a.size.rows != b.size.rows || a.size.cols != b.size.cols { return false }
+    if a.cells.len() != b.cells.len() { return false }
+    for i in 0u64..a.cells.len() {
+        if a.cells[i] != b.cells[i] { return false }
+    }
+    true
+}
+
+priv fn rows_equal(prev: Grid, next: Grid, cleared: bool, row: u16) -> bool {
+    for c in 0u16..next.size.cols {
+        let left = if cleared { blank_cell() } else { cell_at(prev, row, c) }
+        if left != cell_at(next, row, c) { return false }
+    }
+    true
+}
+
+priv fn row_last(prev: Grid, next: Grid, cleared: bool, row: u16) -> u16 {
+    let last: u16 = 0
+    for c in 0u16..next.size.cols {
+        let left = if cleared { blank_cell() } else { cell_at(prev, row, c) }
+        if left != cell_at(next, row, c) { last = c + 1 }
+    }
+    last
+}
+
+priv fn blank_from(next: Grid, row: u16) -> u16 {
+    let c = next.size.cols
+    while c > 0 && cell_at(next, row, c - 1) == blank_cell() { c = c - 1 }
+    c
+}
+
+priv fn move_to(mut out: Vec<u8>, mut pen: Pen, row: u16, col: u16) {
+    if pen.known && pen.row == row && pen.col == col { return }
+    put_csi(mut out)
+    if pen.known && pen.row == row && pen.col < col {
+        let d = col - pen.col
+        if d > 1 { put_num(mut out, d.to_u64()) }
+        out.push(0x43)
+    } else {
+        if row > 0 || col > 0 { put_num(mut out, (row + 1).to_u64()) }
+        if col > 0 {
+            out.push(0x3B)
+            put_num(mut out, (col + 1).to_u64())
+        }
+        out.push(0x48)
+    }
+    pen.known = true
+    pen.row = row
+    pen.col = col
+}
+
+priv fn lost_attr(src: u8, dst: u8) -> bool {
+    (src & dst) != src
+}
+
+priv fn put_sep(mut out: Vec<u8>, sep: bool) -> bool {
+    if sep { out.push(0x3B) }
+    true
+}
+
+priv fn put_color(mut out: Vec<u8>, sep: bool, base: u8, color: Color) -> bool {
+    let started = put_sep(mut out, sep)
+    if color is .Default {
+        put_num(mut out, (base + 9).to_u64())
+    } else if color is .Indexed { n } {
+        if n < 8 { put_num(mut out, (base + n).to_u64()) }
+        else if n < 16 { put_num(mut out, (base + 60 + (n - 8)).to_u64()) }
+        else {
+            put_num(mut out, (base + 8).to_u64())
+            out.push(0x3B)
+            out.push(0x35)
+            out.push(0x3B)
+            put_num(mut out, n.to_u64())
+        }
+    } else {
+        let .Rgb { r, g, b } = color else { return started }
+        put_num(mut out, (base + 8).to_u64())
+        out.push(0x3B)
+        out.push(0x32)
+        out.push(0x3B)
+        put_num(mut out, r.to_u64())
+        out.push(0x3B)
+        put_num(mut out, g.to_u64())
+        out.push(0x3B)
+        put_num(mut out, b.to_u64())
+    }
+    started
+}
+
+priv fn put_added_attr(mut out: Vec<u8>, sep: bool, origin: u8, dst: u8, bit: u8, code: u8) -> bool {
+    if (dst & bit) != 0 && (origin & bit) == 0 {
+        let started = put_sep(mut out, sep)
+        put_num(mut out, code.to_u64())
+        return started
+    }
+    sep
+}
+
+priv fn set_style(mut out: Vec<u8>, mut pen: Pen, dst: Style) {
+    if pen.style == dst { return }
+    put_csi(mut out)
+    if dst != default_style() {
+        let reset = lost_attr(pen.style.attrs, dst.attrs)
+        let origin = if reset { default_style() } else { pen.style }
+        let sep = false
+        if reset {
+            out.push(0x30)
+            sep = true
+        }
+        sep = put_added_attr(mut out, sep, origin.attrs, dst.attrs, 1, 1)
+        sep = put_added_attr(mut out, sep, origin.attrs, dst.attrs, 2, 2)
+        sep = put_added_attr(mut out, sep, origin.attrs, dst.attrs, 4, 3)
+        sep = put_added_attr(mut out, sep, origin.attrs, dst.attrs, 8, 4)
+        sep = put_added_attr(mut out, sep, origin.attrs, dst.attrs, 16, 7)
+        sep = put_added_attr(mut out, sep, origin.attrs, dst.attrs, 32, 9)
+        if dst.fg != origin.fg { sep = put_color(mut out, sep, 30, dst.fg) }
+        if dst.bg != origin.bg { sep = put_color(mut out, sep, 40, dst.bg) }
+        let _ = sep
+    }
+    out.push(0x6D)
+    pen.style = dst
+}
+
+priv fn cursor_trust(mut pen: Pen, cols: u16, row: u16, col: u16, cell: Cell) {
+    let next = col + cell_width(cell)
+    if next >= cols || !stable_cell(cell) {
+        pen.known = false
+        pen.row = row
+    } else {
+        pen.known = true
+        pen.row = row
+        pen.col = next
+    }
+}
+
+priv fn paint_cell(t: Tables, mut out: Vec<u8>, mut pen: Pen, next: Grid, row: u16, col: u16) {
+    let cell = cell_at(next, row, col)
+    move_to(mut out, mut pen, row, col)
+    set_style(mut out, mut pen, style_at(t, cell.style))
+    put_glyph(t, cell.glyph, mut out)
+    cursor_trust(mut pen, next.size.cols, row, col, cell)
+}
+
+priv fn paint_row(t: Tables, mut out: Vec<u8>, mut pen: Pen, prev: Grid, next: Grid, cleared: bool, row: u16) {
+    if rows_equal(prev, next, cleared, row) { return }
+    let last = row_last(prev, next, cleared, row)
+    let blank = blank_from(next, row)
+    let c: u16 = 0
+    while c < last {
+        let cell = cell_at(next, row, c)
+        let left = if cleared { blank_cell() } else { cell_at(prev, row, c) }
+        if cell == left || cell.kind == 0 {
+            c = c + 1
+        } else if c >= blank && last - c >= 4 {
+            move_to(mut out, mut pen, row, c)
+            set_style(mut out, mut pen, default_style())
+            put_csi(mut out)
+            out.push(0x4B)
+            c = last
+        } else {
+            paint_cell(t, mut out, mut pen, next, row, c)
+            c = c + 1
+        }
+    }
+}
+
+priv fn paint_rows(t: Tables, mut out: Vec<u8>, mut pen: Pen, prev: Grid, next: Grid, cleared: bool) {
+    for row in 0u16..next.size.rows {
+        paint_row(t, mut out, mut pen, prev, next, cleared, row)
+    }
+}
+
+priv fn hide_or_sync(mut out: Vec<u8>, mut pen: Pen, caps: TermCaps) {
+    if caps.sync {
+        out.push_bytes(b"\x1b[?2026h")
+    } else if pen.visible {
+        out.push_bytes(b"\x1b[?25l")
+        pen.visible = false
+    }
+}
+
+priv fn frame_fresh(mut out: Vec<u8>, mut pen: Pen, fresh: bool) -> bool {
+    if !fresh { return false }
+    out.push_bytes(b"\x1b[m\x1b[H\x1b[2J")
+    pen.style = default_style()
+    pen.known = true
+    pen.row = 0
+    pen.col = 0
+    true
+}
+
+priv fn frame_cursor(mut out: Vec<u8>, mut pen: Pen, cursor: Cursor) {
+    if cursor.visible {
+        move_to(mut out, mut pen, cursor.row, cursor.col)
+        if !pen.visible {
+            out.push_bytes(b"\x1b[?25h")
+            pen.visible = true
+        }
+    } else if pen.visible {
+        out.push_bytes(b"\x1b[?25l")
+        pen.visible = false
+    }
+}
+
+priv fn keep_shown(mut r: Renderer, move next: Grid) {
+    if r.shown.size.rows == next.size.rows && r.shown.size.cols == next.size.cols && r.shown.cells.len() == next.cells.len() {
+        for i in 0u64..next.cells.len() {
+            r.shown.cells[i] = next.cells[i]
+        }
+    } else {
+        r.shown = next
+    }
+}
+
+/// Blank renderer of `size`. The next frame is fresh.
+pub fn Renderer.blank(size: Size) -> Renderer {
+    Renderer { shown: Grid.blank(size), cursor: home_cursor(), tables: Tables.empty(), fresh: true }
+}
+
+/// Appends the update to `out` and keeps `next` as the shown grid. Appends nothing if nothing changed.
+pub fn Renderer.frame(mut r: Renderer, move next: Grid, cursor: Cursor, hint: Option<Scroll>, caps: TermCaps, mut out: Vec<u8>) {
+    let _ = hint
+    let fresh = r.fresh || r.shown.size.rows != next.size.rows || r.shown.size.cols != next.size.cols
+    if !fresh && grids_equal(r.shown, next) && r.cursor == cursor {
+        keep_shown(mut r, move next)
+        return
+    }
+    let pen = blank_pen(r.cursor.visible)
+    hide_or_sync(mut out, mut pen, caps)
+    let cleared = frame_fresh(mut out, mut pen, fresh)
+    paint_rows(r.tables, mut out, mut pen, r.shown, next, cleared)
+    set_style(mut out, mut pen, default_style())
+    frame_cursor(mut out, mut pen, cursor)
+    if caps.sync { out.push_bytes(b"\x1b[?2026l") }
+    keep_shown(mut r, move next)
+    r.cursor = cursor
+    r.fresh = false
+}

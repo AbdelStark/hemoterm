@@ -1,0 +1,395 @@
+namespace hemoterm.tui
+
+fn emit_home() -> Cursor {
+    Cursor { row: 0, col: 0, visible: true }
+}
+
+fn emit_hidden() -> Cursor {
+    Cursor { row: 0, col: 0, visible: false }
+}
+
+fn emit_no_sync() -> TermCaps {
+    TermCaps { sync: false }
+}
+
+fn emit_sync() -> TermCaps {
+    TermCaps { sync: true }
+}
+
+fn emit_nibble(c: u8) -> u8 {
+    if c >= 48 && c <= 57 { return c - 48 }
+    c - 87
+}
+
+fn emit_from_hex(hex: str) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    let i: u64 = 0
+    while i + 1 < hex.len() {
+        out.push((emit_nibble(hex.byte(i)) << 4) | emit_nibble(hex.byte(i + 1)))
+        i = i + 2
+    }
+    out
+}
+
+fn emit_bytes_eq(out: Vec<u8>, hex: str) -> bool {
+    let want = emit_from_hex(hex)
+    if out.len() != want.len() { return false }
+    for i in 0u64..out.len() {
+        if out[i] != want[i] { return false }
+    }
+    true
+}
+
+fn emit_ready(move shown: Grid, move tables: Tables, cursor: Cursor) -> Renderer {
+    Renderer { shown, cursor, tables, fresh: false }
+}
+
+fn emit_frame(mut r: Renderer, move next: Grid, cursor: Cursor, caps: TermCaps) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    Renderer.frame(mut r, move next, cursor, Option.None, caps, mut out)
+    out
+}
+
+fn emit_blank(rows: u16, cols: u16) -> Grid {
+    Grid.blank(Size { rows, cols })
+}
+
+const EMIT_SGR: str = """
+none
+1m
+2m
+3m
+4m
+7m
+9m
+31m
+90m
+38;5;16m
+38;2;1;2;3m
+1;4;32;43m
+m
+none
+0;2m
+0;3m
+0;4m
+0;7m
+0;9m
+0;31m
+0;90m
+0;38;5;16m
+0;38;2;1;2;3m
+4;32;43m
+m
+0;1m
+none
+0;3m
+0;4m
+0;7m
+0;9m
+0;31m
+0;90m
+0;38;5;16m
+0;38;2;1;2;3m
+0;1;4;32;43m
+m
+0;1m
+0;2m
+none
+0;4m
+0;7m
+0;9m
+0;31m
+0;90m
+0;38;5;16m
+0;38;2;1;2;3m
+0;1;4;32;43m
+m
+0;1m
+0;2m
+0;3m
+none
+0;7m
+0;9m
+0;31m
+0;90m
+0;38;5;16m
+0;38;2;1;2;3m
+1;32;43m
+m
+0;1m
+0;2m
+0;3m
+0;4m
+none
+0;9m
+0;31m
+0;90m
+0;38;5;16m
+0;38;2;1;2;3m
+0;1;4;32;43m
+m
+0;1m
+0;2m
+0;3m
+0;4m
+0;7m
+none
+0;31m
+0;90m
+0;38;5;16m
+0;38;2;1;2;3m
+0;1;4;32;43m
+m
+1;39m
+2;39m
+3;39m
+4;39m
+7;39m
+9;39m
+none
+90m
+38;5;16m
+38;2;1;2;3m
+1;4;32;43m
+m
+1;39m
+2;39m
+3;39m
+4;39m
+7;39m
+9;39m
+31m
+none
+38;5;16m
+38;2;1;2;3m
+1;4;32;43m
+m
+1;39m
+2;39m
+3;39m
+4;39m
+7;39m
+9;39m
+31m
+90m
+none
+38;2;1;2;3m
+1;4;32;43m
+m
+1;39m
+2;39m
+3;39m
+4;39m
+7;39m
+9;39m
+31m
+90m
+38;5;16m
+none
+1;4;32;43m
+m
+0;1m
+0;2m
+0;3m
+0;4m
+0;7m
+0;9m
+0;31m
+0;90m
+0;38;5;16m
+0;38;2;1;2;3m
+none
+"""
+
+fn emit_sgr_at(a: u8, b: u8) -> str {
+    let want = (a.to_u64() * 12 + b.to_u64())
+    let i: u64 = 0
+    for line in EMIT_SGR.lines() {
+        if line.is_empty() { continue }
+        if i == want { return line.clone() }
+        i = i + 1
+    }
+    ""
+}
+
+fn emit_push_sgr(mut out: Vec<u8>, sgr: str) {
+    if sgr == "none" || sgr.is_empty() { return }
+    out.push(0x1B)
+    out.push(0x5B)
+    for i in 0u64..sgr.len() {
+        out.push(sgr.byte(i))
+    }
+}
+
+fn emit_style_n(i: u8) -> Style {
+    if i == 0 { return default_style() }
+    if i == 1 { return Style { fg: Color.Default, bg: Color.Default, attrs: 1 } }
+    if i == 2 { return Style { fg: Color.Default, bg: Color.Default, attrs: 2 } }
+    if i == 3 { return Style { fg: Color.Default, bg: Color.Default, attrs: 4 } }
+    if i == 4 { return Style { fg: Color.Default, bg: Color.Default, attrs: 8 } }
+    if i == 5 { return Style { fg: Color.Default, bg: Color.Default, attrs: 16 } }
+    if i == 6 { return Style { fg: Color.Default, bg: Color.Default, attrs: 32 } }
+    if i == 7 { return Style { fg: Color.Indexed { n: 1 }, bg: Color.Default, attrs: 0 } }
+    if i == 8 { return Style { fg: Color.Indexed { n: 8 }, bg: Color.Default, attrs: 0 } }
+    if i == 9 { return Style { fg: Color.Indexed { n: 16 }, bg: Color.Default, attrs: 0 } }
+    if i == 10 { return Style { fg: Color.Rgb { r: 1, g: 2, b: 3 }, bg: Color.Default, attrs: 0 } }
+    Style { fg: Color.Indexed { n: 2 }, bg: Color.Indexed { n: 3 }, attrs: 9 }
+}
+
+test "emit golden unchanged frame is empty" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 8)
+    let r = emit_ready(prev, Tables.empty(), emit_home())
+    let out = emit_frame(mut r, move next, emit_home(), emit_no_sync())
+    assert out.len() == 0
+}
+
+test "emit golden hello" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 8)
+    let t = Tables.empty()
+    Grid.put(mut next, mut t, 0, 0, 8, "hello", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let cursor = Cursor { row: 0, col: 5, visible: true }
+    let out = emit_frame(mut r, move next, cursor, emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b4868656c6c6f1b5b3f323568")
+}
+
+test "emit golden hallo from hello" {
+    let prev = emit_blank(2, 8)
+    let t = Tables.empty()
+    Grid.put(mut prev, mut t, 0, 0, 8, "hello", default_style())
+    let next = emit_blank(2, 8)
+    Grid.put(mut next, mut t, 0, 0, 8, "hallo", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let cursor = Cursor { row: 0, col: 5, visible: true }
+    let out = emit_frame(mut r, move next, cursor, emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b313b3248611b5b33431b5b3f323568")
+}
+
+test "emit golden cjk then ascii" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 8)
+    let t = Tables.empty()
+    Grid.put(mut next, mut t, 0, 0, 8, "中a", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let out = emit_frame(mut r, move next, emit_home(), emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b48e4b8ad611b5b481b5b3f323568")
+}
+
+test "emit golden emoji then ascii" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 8)
+    let t = Tables.empty()
+    Grid.put(mut next, mut t, 0, 0, 8, "😀x", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let out = emit_frame(mut r, move next, emit_home(), emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b48f09f98801b5b313b3348781b5b481b5b3f323568")
+}
+
+test "emit golden combining cluster" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 8)
+    let t = Tables.empty()
+    Grid.put(mut next, mut t, 0, 0, 8, "e\u{0301}", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let out = emit_frame(mut r, move next, emit_home(), emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b4865cc811b5b481b5b3f323568")
+}
+
+test "emit golden bold restyle" {
+    let prev = emit_blank(2, 8)
+    let t = Tables.empty()
+    Grid.put(mut prev, mut t, 0, 0, 8, "hello", default_style())
+    let next = emit_blank(2, 8)
+    let bold = Style { fg: Color.Default, bg: Color.Default, attrs: 1 }
+    Grid.put(mut next, mut t, 0, 0, 8, "hello", bold)
+    let r = emit_ready(prev, t, emit_home())
+    let out = emit_frame(mut r, move next, emit_home(), emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b481b5b316d68656c6c6f1b5b6d1b5b481b5b3f323568")
+}
+
+test "emit golden erase trailing blanks" {
+    let prev = emit_blank(1, 8)
+    let t = Tables.empty()
+    Grid.put(mut prev, mut t, 0, 0, 8, "abcdef", default_style())
+    let next = emit_blank(1, 8)
+    Grid.put(mut next, mut t, 0, 0, 8, "ab", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let out = emit_frame(mut r, move next, emit_home(), emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b313b33481b5b4b1b5b481b5b3f323568")
+}
+
+test "emit golden glyph ending in the last column" {
+    let prev = emit_blank(1, 4)
+    let t = Tables.empty()
+    Grid.put(mut prev, mut t, 0, 0, 4, "abc", default_style())
+    let next = emit_blank(1, 4)
+    Grid.put(mut next, mut t, 0, 0, 4, "abcd", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let cursor = Cursor { row: 0, col: 3, visible: true }
+    let out = emit_frame(mut r, move next, cursor, emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b313b3448641b5b313b34481b5b3f323568")
+}
+
+test "emit golden hide cursor with sync" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 8)
+    let r = emit_ready(prev, Tables.empty(), emit_home())
+    let out = emit_frame(mut r, move next, emit_hidden(), emit_sync())
+    assert emit_bytes_eq(out, "1b5b3f32303236681b5b3f32356c1b5b3f323032366c")
+}
+
+test "emit golden fresh resize" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 6)
+    let r = Renderer { shown: prev, cursor: emit_home(), tables: Tables.empty(), fresh: true }
+    let out = emit_frame(mut r, move next, emit_home(), emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b6d1b5b481b5b324a1b5b3f323568")
+}
+
+test "emit every transition between 12 styles" {
+    for a in 0u8..12 {
+        for b in 0u8..12 {
+            let prev = emit_blank(1, 2)
+            let next = emit_blank(1, 2)
+            let t = Tables.empty()
+            Grid.put(mut next, mut t, 0, 0, 1, "a", emit_style_n(a))
+            Grid.put(mut next, mut t, 0, 1, 2, "b", emit_style_n(b))
+            let r = emit_ready(move prev, move t, emit_hidden())
+            let out = emit_frame(mut r, move next, emit_hidden(), emit_no_sync())
+            let want = Vec.new<u8>()
+            want.push(0x1B)
+            want.push(0x5B)
+            want.push(0x48)
+            emit_push_sgr(mut want, emit_sgr_at(0, a))
+            want.push(97)
+            emit_push_sgr(mut want, emit_sgr_at(a, b))
+            want.push(98)
+            if b != 0 { emit_push_sgr(mut want, "m") }
+            assert out.len() == want.len()
+            for i in 0u64..out.len() {
+                assert out[i] == want[i]
+            }
+        }
+    }
+}
+
+test "emit no allocation of cells per frame" {
+    let prev = emit_blank(2, 8)
+    let t = Tables.empty()
+    Grid.put(mut prev, mut t, 0, 0, 8, "hello", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let warm = emit_blank(2, 8)
+    Grid.put(mut warm, mut r.tables, 0, 0, 8, "hallo", default_style())
+    let out = Vec.with_capacity<u8>(64)
+    Renderer.frame(mut r, move warm, Cursor { row: 0, col: 5, visible: true }, Option.None, emit_no_sync(), mut out)
+    let next = emit_blank(2, 8)
+    Grid.put(mut next, mut r.tables, 0, 0, 8, "hello", default_style())
+    out.clear()
+    let before = std.perf.heap_allocs()
+    Renderer.frame(mut r, move next, emit_home(), Option.None, emit_no_sync(), mut out)
+    let after = std.perf.heap_allocs()
+    assert after == before
+    assert r.shown.cells.len() == 16
+}

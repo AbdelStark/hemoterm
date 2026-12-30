@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Transcript: line cache, tail and paged positions, notices and user blocks, and a scroll hint.
 - Streaming markdown: headings, lists, quotes, tables, clipped code blocks, and a final one-shot pass.
 - Tool cards: status words, collapsed bodies, unified diffs, and wrapped approval diffs.
+- File and command pickers: fuzzy ranking with a limit of 50, `@` and `/` opening rules, and insertion of the choice.
 
 ## [0.1.0-alpha.1] - 2026-12-30
 

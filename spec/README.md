@@ -21,3 +21,13 @@ node spec/data/generate.mjs
 ```
 
 The generator downloads each source into `spec/data/.ucd`, checks the SHA-256 recorded in `spec/data/UNICODE`, and rewrites the `.tsv` files.
+
+## Row paint proofs
+
+`Hemoterm.Proofs.PaintSound` proves that the rows step of the emitter paints every cell of `next`, using the definitions in `Emit.lean` and `Term.lean`.
+
+The argument follows the reduced invariant in `docs/spec/evidence/Feasibility.lean`. After column `k`, every earlier cell already shows `next`. A later cell still agrees with `prev` whenever `prev` and `next` agree there. Junk from a halved wide glyph is a narrow cell, and it can only damage a neighbour that the loop visits later.
+
+A style transition leaves the terminal pen equal to the tracked style. A write then reconstructs a single-scalar cell whose width matches its kind. Cursor tracking keeps a known position equal to the real one after each painted cell.
+
+`paintCols_sound` walks one row under the assumption that erase does not fire. `row_paint_eq` starts that walk at column 0 from a row that still shows `prev`. `frameRows_sound` repeats the walk for every row. Erase, scrolling, and the frame envelope stay out of this proof.

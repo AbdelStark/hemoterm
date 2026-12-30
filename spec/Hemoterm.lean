@@ -10,6 +10,7 @@ import Hemoterm.Proofs.Paint
 import Hemoterm.Proofs.Row
 import Hemoterm.Proofs.Inv
 import Hemoterm.Proofs.PaintCols
+import Hemoterm.Proofs.PaintSound
 import Hemoterm.Patch
 import Hemoterm.Commit
 import Hemoterm.Session

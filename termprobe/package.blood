@@ -3,6 +3,7 @@ Package {
     deps: [
         Dep { name: "hemoterm.tui" }
         Dep { name: "hemoterm.host", caps: [.Fs, .Process, .Tty, .Stdio, .Env, .Clock, .Net, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "vt", source: .Blood }
     ]
     caps: [.Fs, .Process, .Tty, .Stdio, .Env, .Clock, .Net, .Random, .Scheduler]
     ffi: Ffi { symbols: ["getpid"] }

@@ -1,0 +1,268 @@
+namespace hemoterm.host
+
+priv const STDIN_TOKEN: u64 = 1
+priv const STDOUT_TOKEN: u64 = 2
+priv const SIGNAL_TOKEN: u64 = 3
+priv const WAKE_TOKEN: u64 = 4
+priv const IDLE_WAIT_NS: u64 = 50000000
+
+pub fn Terminal.size() -> hemoterm.tui.Size needs { std.sys.Tty } {
+    let fd = std.os.from_raw(0)
+    let size = match (try std.sys.Tty.winsize(fd)) {
+        .Ok(w) => hemoterm.tui.Size { rows: w.rows, cols: w.cols }
+        .Err(_) => hemoterm.tui.Size { rows: 24, cols: 80 }
+    }
+    let _ = std.os.into_raw(move fd)
+    size
+}
+
+pub fn run_interactive(move demo: Demo, move tty: Terminal) -> u8 needs { std.sys.Tty, std.sys.Stdio, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.os.ExitCleanup, std.os.Libc, std.tasks.Tasks } {
+    let term = tty
+    let code = run_loop(move demo, mut term) catch { std.sys.IoError { .. } => 1 }
+    Terminal.close(move term) catch { std.sys.IoError { .. } => return 1 }
+    code
+}
+
+priv fn run_loop(move demo: Demo, mut tty: Terminal) -> u8 needs { std.sys.Tty, std.sys.Stdio, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.os.Libc, std.tasks.Tasks } fails { std.sys.IoError } {
+    set_nonblock(true)?
+    let poller = std.sys.Poll.open()?
+    let watched = watch_signals() catch { e => {
+        set_nonblock(false) ?? ()
+        std.sys.Poll.close(mut poller)?
+        fail e
+    } }
+    let code = drive(move demo, mut tty, mut poller, watched) catch { e => {
+        set_nonblock(false) ?? ()
+        close_watch(move watched)
+        std.sys.Poll.close(mut poller)?
+        fail e
+    } }
+    close_watch(move watched)
+    set_nonblock(false)?
+    std.sys.Poll.close(mut poller)?
+    code
+}
+
+priv struct LoopIo {
+    priv pending: Vec<u8>
+    priv sent: u64
+    priv latest: Vec<u8>
+    priv dirty: bool
+}
+
+priv fn set_nonblock(on: bool) -> () needs { std.os.Libc } fails { std.sys.IoError } {
+    std.os.fcntl_nonblocking(0, on) catch { std.os.Errno { code } => fail std.sys.IoError { kind: .Other { code }, path: "stdin" } }
+    std.os.fcntl_nonblocking(1, on) catch { std.os.Errno { code } => fail std.sys.IoError { kind: .Other { code }, path: "stdout" } }
+}
+
+priv fn drive(move demo: Demo, mut tty: Terminal, mut poller: std.sys.Poller, watched: std.sys.SignalWatcher) -> u8 needs { std.sys.Tty, std.sys.Stdio, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.os.Libc, std.tasks.Tasks } fails { std.sys.IoError } {
+    register_io(mut poller, watched)?
+    let waker = std.sys.Poller.waker(mut poller, std.sys.Token { raw: WAKE_TOKEN })?
+    let chan = std.sync.Channel.new<u64>(8)
+    let start_mono = std.sys.Clock.now()
+    let wall0 = std.time.wall_ns()
+    let io = LoopIo { pending: Vec.new<u8>(), sent: 0, latest: Vec.new<u8>(), dirty: false }
+    let size = Terminal.size()
+    let _ = Demo.step(mut demo, 0, Event.Resize { size })
+    let pending = Terminal.take_pending(mut tty)
+    apply_inputs(mut demo, pending, now_ms(start_mono, wall0))
+    paint(mut demo, mut io)
+    let stop = std.tasks.CancelSource.new()
+    let code = try {
+        scope {
+            let sink = chan.sink()
+            let tok = stop.token()
+            let worker = fork {
+                let wake = waker.share()
+                let out = sink.share()
+                loop {
+                    if tok.is_cancelled() { break }
+                    let _ = out.try_send(1)
+                    wake.wake()
+                    std.tasks.sleep(std.time.millis(8)) catch { std.tasks.Cancelled => break }
+                }
+                wake.release()
+                out.release()
+                ()
+            }
+            let ran = try {
+                pump(mut demo, mut tty, mut poller, watched, chan, mut io, start_mono, wall0)?
+            } catch { e => {
+                stop.cancel()
+                std.sync.Channel.close(chan)
+                let _ = std.tasks.Task.join(move worker)
+                sink.release()
+                fail e
+            } }
+            stop.cancel()
+            std.sync.Channel.close(chan)
+            let _ = std.tasks.Task.join(move worker)
+            sink.release()
+            ran
+        }
+    } catch { e => {
+        stop.close()
+        std.sync.Channel.release(move chan)
+        waker.release()
+        fail e
+    } }
+    stop.close()
+    std.sync.Channel.release(move chan)
+    waker.release()
+    flush_exit(mut io)?
+    code
+}
+
+priv fn pump(mut demo: Demo, mut tty: Terminal, mut poller: std.sys.Poller, watched: std.sys.SignalWatcher, chan: std.sync.Channel<u64>, mut io: LoopIo, start_mono: u64, wall0: i64) -> u8 needs { std.sys.Tty, std.sys.Stdio, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.os.Libc } fails { std.sys.IoError } {
+    try_write(mut poller, mut io)?
+    loop {
+        let now = now_ms(start_mono, wall0)
+        take_signals(watched, mut demo)?
+        if demo_quit(demo) { return 0 }
+        read_ready(mut tty, mut demo, now)?
+        drain_stream(chan)
+        poll_resize(mut demo)
+        let wake = Demo.step(mut demo, now, Event.Tick)
+        if wake is .Exit(code) { return code }
+        paint(mut demo, mut io)
+        try_write(mut poller, mut io)?
+        wait_once(mut poller, wake)?
+    }
+}
+
+priv fn demo_quit(demo: Demo) -> bool {
+    demo.quit
+}
+
+priv fn watch_signals() -> std.sys.SignalWatcher needs { std.sys.Signals } fails { std.sys.IoError } {
+    let sigs = Vec.new<std.sys.Signal>()
+    sigs.push(std.sys.Signal.Int)
+    sigs.push(std.sys.Signal.Term)
+    sigs.push(std.sys.Signal.Hup)
+    std.sys.Signals.open(sigs)?
+}
+
+priv fn close_watch(move watched: std.sys.SignalWatcher) needs { std.sys.Signals } {
+    let closed = try watched.close()
+    if closed is .Err(_) { return }
+}
+
+priv fn register_io(mut poller: std.sys.Poller, watched: std.sys.SignalWatcher) -> () needs { std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
+    std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: STDIN_TOKEN }, std.sys.Interest.of(.Readable))?
+    std.sys.Poll.register(mut poller, 1, std.sys.Token { raw: STDOUT_TOKEN }, std.sys.Interest.of(.Writable))?
+    let .Some(fd) = std.sys.Signals.poll_fd(watched) else {
+        fail std.sys.IoError { kind: .Invalid, path: "signals" }
+    }
+    std.sys.Poll.register_fd(mut poller, fd, std.sys.Token { raw: SIGNAL_TOKEN }, std.sys.Interest.of(.Readable))?
+}
+
+priv fn now_ms(start_mono: u64, wall0: i64) -> u64 needs { std.sys.Clock } {
+    let mono = std.sys.Clock.now()
+    let delta = if mono >= start_mono { mono - start_mono } else { 0 }
+    let wall = if wall0 < 0 { 0 } else { wall0.to_u64() }
+    wall / 1000000 + delta / 1000000
+}
+
+priv fn apply_inputs(mut demo: Demo, inputs: Vec<hemoterm.tui.Input>, now: u64) {
+    for i in 0u64..inputs.len() {
+        let _ = Demo.step(mut demo, now, Event.Input { input: inputs[i].clone() })
+    }
+}
+
+priv fn read_ready(mut tty: Terminal, mut demo: Demo, now: u64) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    let n = std.sys.Stdio.read_in(mut buf) catch { e => {
+        if e.kind is .WouldBlock { 0 } else { fail e }
+    } }
+    let inputs = Vec.new<hemoterm.tui.Input>()
+    if n > 0 {
+        hemoterm.tui.Decoder.feed(mut tty.decoder, buf.view_of(), now, mut inputs)
+    }
+    hemoterm.tui.Decoder.tick(mut tty.decoder, now, mut inputs)
+    apply_inputs(mut demo, inputs, now)
+}
+
+priv fn drain_stream(chan: std.sync.Channel<u64>) {
+    let n: u64 = 0
+    while n < 64 {
+        match chan.try_recv() {
+            .Ok(_) => n += 1
+            .Err(_) => break
+        }
+    }
+}
+
+priv fn poll_resize(mut demo: Demo) needs { std.sys.Tty } {
+    let size = Terminal.size()
+    let cur = Demo.size(demo)
+    if size.rows != cur.rows || size.cols != cur.cols {
+        let _ = Demo.step(mut demo, 0, Event.Resize { size })
+    }
+}
+
+priv fn paint(mut demo: Demo, mut io: LoopIo) {
+    io.latest = Demo.frame(mut demo)
+    io.dirty = true
+}
+
+priv fn try_write(mut poller: std.sys.Poller, mut io: LoopIo) -> () needs { std.sys.Poll, std.os.Libc } fails { std.sys.IoError } {
+    if io.pending.len() == 0 && io.dirty {
+        io.pending = io.latest.clone()
+        io.sent = 0
+        io.dirty = false
+    }
+    while io.sent < io.pending.len() {
+        let chunk = io.pending.view_of()[io.sent..io.pending.len()]
+        let wrote = std.os.Libc.write(1, chunk) catch { e => {
+            if e.code == std.os.EAGAIN { break }
+            fail std.sys.IoError { kind: .Other { code: e.code }, path: "stdout" }
+        } }
+        if wrote <= 0 { break }
+        io.sent += wrote.to_u64()
+    }
+    if io.sent >= io.pending.len() {
+        io.pending.clear()
+        io.sent = 0
+        if io.dirty {
+            io.pending = io.latest.clone()
+            io.dirty = false
+        }
+    }
+    let interest = if io.sent < io.pending.len() {
+        std.sys.Interest.of(.Writable)
+    } else {
+        std.sys.Interest.of(.Readable)
+    }
+    std.sys.Poll.modify(mut poller, 1, std.sys.Token { raw: STDOUT_TOKEN }, interest)?
+}
+
+priv fn wait_once(mut poller: std.sys.Poller, wake: Wake) -> () needs { std.sys.Poll } fails { std.sys.IoError } {
+    let timeout = match wake {
+        .Within(ms) => Option.Some(ms.to_u64() * 1000000)
+        .OnInput => Option.Some(IDLE_WAIT_NS)
+        .Exit(_) => Option.Some(0u64)
+    }
+    let events = Vec.new<std.sys.PollEvent>()
+    let _ = std.sys.Poll.wait(mut poller, mut events, timeout)?
+}
+
+priv fn take_signals(watched: std.sys.SignalWatcher, mut demo: Demo) -> () needs { std.sys.Signals } fails { std.sys.IoError } {
+    loop {
+        let .Some(sig) = std.sys.Signals.try_recv(watched)? else { break }
+        if sig is .Int || sig is .Term || sig is .Hup {
+            let _ = Demo.step(mut demo, 0, Event.Quit)
+        }
+    }
+}
+
+priv fn flush_exit(mut io: LoopIo) -> () needs { std.os.Libc } fails { std.sys.IoError } {
+    while io.sent < io.pending.len() {
+        let chunk = io.pending.view_of()[io.sent..io.pending.len()]
+        let wrote = std.os.Libc.write(1, chunk) catch { e => {
+            if e.code == std.os.EAGAIN { continue }
+            fail std.sys.IoError { kind: .Other { code: e.code }, path: "stdout" }
+        } }
+        if wrote <= 0 { break }
+        io.sent += wrote.to_u64()
+    }
+}

@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Import-free `hemoterm.wasm` build, with a CI gate for an empty import section and the gzip size budget.
 - Frame parity on wasm32: golden files and 2,000 random cases, with equal hashes against the native run.
 - Host terminal: raw mode, RFC-0016 setup and exit bytes, a 100 ms synchronized-output query, and restore on exit, trap and fatal signals.
+- Host event loop: wait on input, a waker and a deadline; resize; quit on SIGINT, SIGTERM and SIGHUP; one in-flight frame when the terminal is slow; a hidden demo stream.
 
 ## [0.1.0-alpha.1] - 2026-12-30
 

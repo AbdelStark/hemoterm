@@ -7,6 +7,11 @@ priv fn arg0() -> str needs { std.sys.Env } {
     if args.len() == 0 { "once" } else { args[0].clone() }
 }
 
+priv fn arg_at(i: u64) -> str needs { std.sys.Env } {
+    let args = std.os.args()
+    if i >= args.len() { "" } else { args[i].clone() }
+}
+
 priv fn fail_open(e_not: bool) -> u8 needs { std.sys.Stdio } {
     if e_not {
         std.sys.Stdio.eprintln(hemoterm.host.not_terminal_text())
@@ -16,7 +21,9 @@ priv fn fail_open(e_not: bool) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn drive(cmd: str) -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Clock, std.os.ExitCleanup } {
+priv fn drive(cmd: str) -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.os.ExitCleanup, std.os.Libc, std.tasks.Tasks, std.sys.Fs, std.sys.Env } {
+    if cmd == "demo" { return drive_demo() }
+    if cmd == "vtcheck" { return vtcheck() }
     let term = hemoterm.host.Terminal.open() catch {
         hemoterm.host.StartError.NotTerminal => return fail_open(true)
         std.sys.IoError { .. } => return fail_open(false)
@@ -46,9 +53,43 @@ priv fn drive(cmd: str) -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Poll, 
     0
 }
 
-/// Test driver for host/tests/terminal.py. Not a user command.
+priv fn drive_demo() -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.os.ExitCleanup, std.os.Libc, std.tasks.Tasks } {
+    let term = hemoterm.host.Terminal.open() catch {
+        hemoterm.host.StartError.NotTerminal => return fail_open(true)
+        std.sys.IoError { .. } => return fail_open(false)
+    }
+    let size = hemoterm.host.Terminal.size()
+    let demo = hemoterm.host.Demo.new(size, hemoterm.host.Terminal.caps(term))
+    hemoterm.host.run_interactive(move demo, move term)
+}
+
+priv fn vtcheck() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    let rows = parse_u64(arg_at(1))
+    let cols = parse_u64(arg_at(2))
+    let path = arg_at(3)
+    if rows == 0 || cols == 0 || path.is_empty() {
+        std.sys.Stdio.eprintln("vtcheck rows cols file")
+        return 2
+    }
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return 1 }
+    let term = vt.Terminal.new(rows, cols)
+    term.feed(bytes.view_of())
+    let out = ""
+    for row in 0u64..rows {
+        if row > 0 { out.push("\n") }
+        out.push(term.row_text(row))
+    }
+    std.sys.Stdio.write_out(std.bytes.of_str(out)) catch { std.sys.IoError { .. } => return 1 }
+    0
+}
+
+priv fn parse_u64(text: str) -> u64 {
+    std.num.parse_u64(text) ?? 0
+}
+
+/// Test driver for host/tests/terminal.py and host/tests/loop.py. Not a user command.
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.ExitCleanup } {
+    provide { std.sys.Host, std.os.ExitCleanup, std.os.Libc, std.tasks.PoolTasks } {
         drive(arg0())
     }
 }

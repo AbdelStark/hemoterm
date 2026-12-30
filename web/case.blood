@@ -1,0 +1,108 @@
+namespace hemoterm.web
+
+priv fn parse_color(cur: std.json.Cursor) -> Option<hemoterm.tui.Color> {
+    let kind = cur.kind() catch { std.json.Bad { .. } => return Option.None }
+    if kind is .Str {
+        let name = cur.as_str() catch { std.json.Bad { .. } => return Option.None }
+        if name == "default" { return Option.Some(hemoterm.tui.Color.Default) }
+        return Option.None
+    }
+    let indexed = cur.opt_u64("i") catch { std.json.Bad { .. } => return Option.None }
+    if indexed is .Some(n) {
+        return Option.Some(hemoterm.tui.Color.Indexed { n: n.to_u8() })
+    }
+    let rgb = cur.field("rgb") catch { std.json.Bad { .. } => return Option.None }
+    let r = rgb.index(0).as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let g = rgb.index(1).as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let b = rgb.index(2).as_u64() catch { std.json.Bad { .. } => return Option.None }
+    Option.Some(hemoterm.tui.Color.Rgb { r: r.to_u8(), g: g.to_u8(), b: b.to_u8() })
+}
+
+priv fn parse_style(cur: std.json.Cursor) -> Option<hemoterm.tui.Style> {
+    let .Some(fg) = parse_color(cur.field("fg") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let .Some(bg) = parse_color(cur.field("bg") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let attrs = cur.field("attrs").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    Option.Some(hemoterm.tui.Style { fg, bg, attrs: attrs.to_u8() })
+}
+
+priv fn parse_tables(cur: std.json.Cursor) -> Option<hemoterm.tui.Tables> {
+    let styles_cur = cur.field("styles") catch { std.json.Bad { .. } => return Option.None }
+    let clusters_cur = cur.field("clusters") catch { std.json.Bad { .. } => return Option.None }
+    let styles = Vec.new<hemoterm.tui.Style>()
+    let style_i: u64 = 0
+    loop {
+        let item = styles_cur.index(style_i) catch { std.json.Bad { .. } => break }
+        let .Some(style) = parse_style(item) else { return Option.None }
+        styles.push(style)
+        style_i += 1
+    }
+    let clusters = Vec.new<str>()
+    let cluster_i: u64 = 0
+    loop {
+        let item = clusters_cur.index(cluster_i) catch { std.json.Bad { .. } => break }
+        let text = item.as_str() catch { std.json.Bad { .. } => return Option.None }
+        clusters.push(text)
+        cluster_i += 1
+    }
+    Option.Some(hemoterm.tui.Tables.load(move styles, move clusters))
+}
+
+priv fn parse_cell(cur: std.json.Cursor) -> Option<hemoterm.tui.Cell> {
+    let glyph = cur.index(0).as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let style = cur.index(1).as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let kind = cur.index(2).as_u64() catch { std.json.Bad { .. } => return Option.None }
+    Option.Some(hemoterm.tui.Cell.make(glyph.to_u32(), style.to_u16(), kind.to_u8()))
+}
+
+priv fn parse_grid(cur: std.json.Cursor) -> Option<hemoterm.tui.Grid> {
+    let rows = cur.field("rows").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let cols = cur.field("cols").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let rows_cur = cur.field("cells") catch { std.json.Bad { .. } => return Option.None }
+    let cells = Vec.new<hemoterm.tui.Cell>()
+    for r in 0u64..rows {
+        let row = rows_cur.index(r) catch { std.json.Bad { .. } => return Option.None }
+        for c in 0u64..cols {
+            let .Some(cell) = parse_cell(row.index(c) catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+            cells.push(cell)
+        }
+    }
+    Option.Some(hemoterm.tui.Grid.load(hemoterm.tui.Size { rows: rows.to_u16(), cols: cols.to_u16() }, move cells))
+}
+
+priv fn parse_cursor(cur: std.json.Cursor) -> Option<hemoterm.tui.Cursor> {
+    let row = cur.field("row").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let col = cur.field("col").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let visible = cur.field("visible").as_bool() catch { std.json.Bad { .. } => return Option.None }
+    Option.Some(hemoterm.tui.Cursor { row: row.to_u16(), col: col.to_u16(), visible })
+}
+
+priv fn parse_hint(cur: std.json.Cursor) -> Option<Option<hemoterm.tui.Scroll>> {
+    let kind = cur.kind() catch { std.json.Bad { .. } => return Option.None }
+    if kind is .Null {
+        return Option.Some(Option.None)
+    }
+    let top = cur.field("top").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let bottom = cur.field("bottom").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let n = cur.field("n").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    Option.Some(Option.Some(hemoterm.tui.Scroll { top: top.to_u16(), bottom: bottom.to_u16(), n: n.to_u16() }))
+}
+
+priv fn emit_case(move tables: hemoterm.tui.Tables, move prev: hemoterm.tui.Grid, move next: hemoterm.tui.Grid, cur: hemoterm.tui.Cursor, cur2: hemoterm.tui.Cursor, hint: Option<hemoterm.tui.Scroll>, caps: hemoterm.tui.TermCaps, fresh: bool) -> Vec<u8> {
+    let r = hemoterm.tui.Renderer.ready(move prev, move tables, cur, fresh)
+    let out = Vec.new<u8>()
+    hemoterm.tui.Renderer.frame(mut r, move next, cur2, hint, caps, mut out)
+    out
+}
+
+priv fn replay_case(line: [u8]) -> Option<Vec<u8>> {
+    let cur = std.json.Cursor.new(line)
+    let .Some(tables) = parse_tables(cur.field("tables") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let .Some(prev) = parse_grid(cur.field("prev") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let .Some(next) = parse_grid(cur.field("next") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let .Some(c1) = parse_cursor(cur.field("cur") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let .Some(c2) = parse_cursor(cur.field("cur2") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let .Some(hint) = parse_hint(cur.field("hint") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let sync = cur.field("caps").field("sync").as_bool() catch { std.json.Bad { .. } => return Option.None }
+    let fresh = cur.field("fresh").as_bool() catch { std.json.Bad { .. } => return Option.None }
+    Option.Some(emit_case(move tables, move prev, move next, c1, c2, hint, hemoterm.tui.TermCaps { sync }, fresh))
+}

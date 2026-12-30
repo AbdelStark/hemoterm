@@ -31,3 +31,15 @@ test "frame rejects a short grid" {
     let out: Vec<u8> = Vec.filled(16, 0)
     assert frame(prev.view_of(), next.view_of(), 1, 2, mut out) == 4294967295
 }
+
+test "diff json paints hello" {
+    let line = "{\"tables\":{\"styles\":[{\"fg\":\"default\",\"bg\":\"default\",\"attrs\":0}],\"clusters\":[]},\"prev\":{\"rows\":2,\"cols\":8,\"cells\":[[[32,0,1],[32,0,1],[32,0,1],[32,0,1],[32,0,1],[32,0,1],[32,0,1],[32,0,1]],[[32,0,1],[32,0,1],[32,0,1],[32,0,1],[32,0,1],[32,0,1],[32,0,1],[32,0,1]]]},\"next\":{\"rows\":2,\"cols\":8,\"cells\":[[[104,0,1],[101,0,1],[108,0,1],[108,0,1],[111,0,1],[32,0,1],[32,0,1],[32,0,1]],[[32,0,1],[32,0,1],[32,0,1],[32,0,1],[32,0,1],[32,0,1],[32,0,1],[32,0,1]]]},\"cur\":{\"row\":0,\"col\":0,\"visible\":true},\"cur2\":{\"row\":0,\"col\":5,\"visible\":true},\"hint\":null,\"caps\":{\"sync\":false},\"fresh\":false,\"bytes\":\"\"}"
+    let out: Vec<u8> = Vec.filled(256, 0)
+    let n = diff_json(std.bytes.of_str(line).view_of(), mut out)
+    assert n > 0 && n < 256
+}
+
+test "diff json rejects invalid input" {
+    let out: Vec<u8> = Vec.filled(16, 0)
+    assert diff_json(std.bytes.of_str("{").view_of(), mut out) == 4294967295
+}

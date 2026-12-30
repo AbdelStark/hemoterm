@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { parseArgs } from "./run.mjs";
+import { frameHash, loadWasm, parseArgs, replayWasm } from "./run.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const tuiPath = new URL("../tui/tui.blood", import.meta.url);
@@ -38,7 +38,9 @@ test("parseArgs reads kind, cases and seed", () => {
     cases: 8,
     seed: "9",
     plant: false,
+    target: "native",
   });
+  assert.equal(parseArgs(["--kind", "diff", "--target", "wasm"]).target, "wasm");
 });
 
 test("a planted wrong byte is reported at its cell", () => {
@@ -89,6 +91,47 @@ test("removing the cursor-trust rule fails within 2,000 cases", async () => {
   assert.match(result.stderr, /case \d+/);
   assert.match(result.stderr, /terminal /);
   assert.match(result.stderr, /cell \d+ \d+/);
+});
+
+const wasmReady = existsSync(new URL("../hemoterm.wasm", import.meta.url));
+
+test("native and wasm32 frame hashes match for 2,000 cases", { skip: !wasmReady }, async () => {
+  const native = spawnSync("blood", ["run", "hemoterm.parity.main"], {
+    encoding: "utf8",
+    cwd: root,
+    input: "diff 39 2000\n",
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  assert.equal(native.status, 0);
+  const wasm = await replayWasm(native.stdout);
+  assert.equal(frameHash(native.stdout), frameHash(wasm));
+});
+
+test("a trap reports the case and discards the instance", { skip: !wasmReady }, async () => {
+  const loaded = await loadWasm();
+  const real = loaded.instance;
+  loaded.instance = {
+    exports: {
+      memory: real.exports.memory,
+      blood_alloc: (size, align) => real.exports.blood_alloc(size, align),
+      blood_free: (ptr, size) => real.exports.blood_free(ptr, size),
+      ht_diff() {
+        return real.exports.ht_diff(0, 8, 0, 8);
+      },
+    },
+  };
+  const line = readFileSync(new URL("./golden/diff.jsonl", import.meta.url), "utf8").split("\n")[0];
+  const errors = [];
+  const original = console.error;
+  console.error = (message) => errors.push(String(message));
+  try {
+    await assert.rejects(() => replayWasm(`${line}\n`, loaded));
+  } finally {
+    console.error = original;
+  }
+  assert.equal(loaded.instance, null);
+  assert.equal(errors.some((entry) => entry.includes("case 1")), true);
+  assert.equal(errors.some((entry) => entry.includes("trap")), true);
 });
 
 test("removing the style reset fails", async () => {

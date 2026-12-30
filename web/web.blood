@@ -35,3 +35,13 @@ pub fn frame(prev: [u8], next: [u8], rows: u32, cols: u32, mut out: [u8]) -> u32
     for i in 0u64..bytes.len() { out[i] = bytes[i] }
     bytes.len().to_u32()
 }
+
+/// Replays one JSON diff case and writes the frame bytes to `out`. Returns the
+/// byte count, or 0xFFFFFFFF if the case is invalid or `out` is too short.
+@export("ht_diff")
+pub fn diff_json(line: [u8], mut out: [u8]) -> u32 {
+    let .Some(bytes) = replay_case(line) else { return FAIL }
+    if bytes.len() > out.len() { return FAIL }
+    for i in 0u64..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_u32()
+}

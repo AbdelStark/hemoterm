@@ -17,6 +17,8 @@ Random frames:
 ```sh
 node parity/run.mjs --kind golden
 node parity/run.mjs --kind diff --cases 2000
+node parity/run.mjs --kind golden --target wasm
+node parity/run.mjs --kind diff --cases 2000 --target wasm
 node parity/run.mjs --kind terminals --cases 2000
 ```
 

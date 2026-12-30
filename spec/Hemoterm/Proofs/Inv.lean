@@ -1626,6 +1626,199 @@ theorem run_writes_cluster_keep (adv : Adversary) (t : Term) (row col : Nat)
   rw [run_map_write_cons]
   exact this
 
+theorem rowPaint_run_cluster_keep (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen)
+    (next : Grid) (row col i : Nat)
+    (hpenOk : styleOk t.pen = true)
+    (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos)
+    (hn : Grid.wf tables next = true)
+    (hstyles : stylesOk tables = true)
+    (hsize : t.grid.size = next.size)
+    (hr : row < next.size.rows) (hc : col < next.size.cols)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hok : rowOk (t.grid.cells.getD row []) = true)
+    (htail : (cellAt next row col).kind ≠ .tail)
+    (hi : i < (t.grid.cells.getD row []).length)
+    (hk : clusterKeep (t.grid.cells.getD row []) col (cellWidth (cellAt next row col)) i)
+    (hreadyPend : pendingReady tables t next row col) :
+    getCell
+        ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
+          row [])
+        i =
+      getCell (t.grid.cells.getD row []) i := by
+  rw [rowPaint_run adv t tables pen next row col hpen hpos]
+  have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
+    run_pen_move adv t _ (motion_move t.pos row col)
+  rw [← hmovePen]
+  let cell := cellAt next row col
+  let moved := Term.run adv t (motion t.pos row col)
+  let ready := Term.run adv moved (styleTransition moved.pen (styleAt tables cell.style))
+  have hcellOk := cell_ok_at tables next row col hn hr hc
+  obtain ⟨text, htext, _, _, _, hw, hnorm, hput⟩ := cellOk_glyph tables cell hcellOk htail
+  have hchars : glyphChars tables cell.glyph = text.toList :=
+    glyphChars_of_text tables cell.glyph text htext
+  obtain ⟨c, rest, hcons⟩ := glyphChars_cons tables cell hcellOk htail
+  have hreadyS := rowPaint_ready adv t tables next row col hsize hr hc hpenOk hn hstyles htail
+  dsimp at hreadyS
+  have hlead : cellLead tables cell = c := cellLead_cons tables cell c rest hcons
+  have hstart :
+      Hemoterm.Grapheme.continuesCluster ready.pending c = false := by
+    have :=
+      ready_no_continue adv t row col (styleAt tables cell.style) (cellLead tables cell)
+        (pendingReady_hpend tables t next row col hreadyPend hc htail)
+    simpa [ready, moved, hlead] using this
+  have hlist : text.toList = c :: rest := by
+    rw [← hchars, hcons]
+  have hof : String.ofList (c :: rest) = text := by
+    rw [← hlist]
+    exact ofList_toList text
+  have hnorm' : normalize (String.ofList (c :: rest)) = String.ofList (c :: rest) := by
+    rw [hof]
+    exact hnorm
+  have hw' : Hemoterm.Grapheme.writesContinue (c :: rest) = true := by
+    rw [← hlist]
+    exact hw
+  have hput' : putWidth (String.ofList (c :: rest)) = cellWidth cell := by
+    rw [hof, hput, cellWidth_eq_cellWidthOf]
+  have hfit : col + putWidth (String.ofList (c :: rest)) ≤ ready.grid.size.cols := by
+    rw [hput', hreadyS.2.1, hsize]
+    have hwidth : cellWidth cell = 1 ∨ cellWidth cell = 2 := by
+      cases hknd : cell.kind with
+      | tail => cases htail hknd
+      | narrow => simp [cellWidth, hknd]
+      | lead => simp [cellWidth, hknd]
+    cases hwidth with
+    | inl h1 =>
+      simp [h1]
+      omega
+    | inr h2 =>
+      have hleadK : cell.kind = .lead := by
+        simp [cellWidth] at h2
+        cases hknd : cell.kind with
+        | tail => cases htail hknd
+        | narrow => simp [hknd] at h2
+        | lead => rfl
+      have := lead_fits tables next row col hn hr hc (by simpa [cell] using hleadK)
+      omega
+  have hrR : row < ready.grid.size.rows := by
+    rw [hreadyS.2.1, hsize]
+    exact hr
+  have hcR : col < ready.grid.size.cols := by
+    rw [hreadyS.2.1, hsize]
+    exact hc
+  have hneR : ready.grid.cells.getD row [] ≠ [] := by
+    rw [hreadyS.2.1]
+    exact hne
+  have hlenR : (ready.grid.cells.getD row []).length = ready.grid.size.cols := by
+    rw [hreadyS.2.1]
+    exact hlen
+  have hokR : rowOk (ready.grid.cells.getD row []) = true := by
+    rw [hreadyS.2.1]
+    exact hok
+  have hiR : i < (ready.grid.cells.getD row []).length := by
+    rw [hreadyS.2.1]
+    exact hi
+  have hkR : clusterKeep (ready.grid.cells.getD row []) col
+      (putWidth (String.ofList (c :: rest))) i := by
+    rw [hput', hreadyS.2.1]
+    exact hk
+  have hkeep :=
+    run_writes_cluster_keep adv ready row col c rest i hreadyS.1 hrR hcR hneR hlenR hokR
+      hstart hw' hnorm' hfit hiR hkR
+  rw [hcons, hkeep, hreadyS.2.1]
+
+theorem rowPaint_run_cluster_rowOk (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen)
+    (next : Grid) (row col : Nat)
+    (hpenOk : styleOk t.pen = true)
+    (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos)
+    (hn : Grid.wf tables next = true)
+    (hstyles : stylesOk tables = true)
+    (hsize : t.grid.size = next.size)
+    (hr : row < next.size.rows) (hc : col < next.size.cols)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hok : rowOk (t.grid.cells.getD row []) = true)
+    (htail : (cellAt next row col).kind ≠ .tail)
+    (hreadyPend : pendingReady tables t next row col) :
+    rowOk
+        ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
+          row []) =
+      true := by
+  rw [rowPaint_run adv t tables pen next row col hpen hpos]
+  have hmovePen : (Term.run adv t (motion t.pos row col)).pen = t.pen :=
+    run_pen_move adv t _ (motion_move t.pos row col)
+  rw [← hmovePen]
+  let cell := cellAt next row col
+  let moved := Term.run adv t (motion t.pos row col)
+  let ready := Term.run adv moved (styleTransition moved.pen (styleAt tables cell.style))
+  have hcellOk := cell_ok_at tables next row col hn hr hc
+  obtain ⟨text, htext, _, _, _, hw, hnorm, hput⟩ := cellOk_glyph tables cell hcellOk htail
+  have hchars : glyphChars tables cell.glyph = text.toList :=
+    glyphChars_of_text tables cell.glyph text htext
+  obtain ⟨c, rest, hcons⟩ := glyphChars_cons tables cell hcellOk htail
+  have hreadyS := rowPaint_ready adv t tables next row col hsize hr hc hpenOk hn hstyles htail
+  dsimp at hreadyS
+  have hlead : cellLead tables cell = c := cellLead_cons tables cell c rest hcons
+  have hstart :
+      Hemoterm.Grapheme.continuesCluster ready.pending c = false := by
+    have :=
+      ready_no_continue adv t row col (styleAt tables cell.style) (cellLead tables cell)
+        (pendingReady_hpend tables t next row col hreadyPend hc htail)
+    simpa [ready, moved, hlead] using this
+  have hlist : text.toList = c :: rest := by
+    rw [← hchars, hcons]
+  have hof : String.ofList (c :: rest) = text := by
+    rw [← hlist]
+    exact ofList_toList text
+  have hnorm' : normalize (String.ofList (c :: rest)) = String.ofList (c :: rest) := by
+    rw [hof]
+    exact hnorm
+  have hw' : Hemoterm.Grapheme.writesContinue (c :: rest) = true := by
+    rw [← hlist]
+    exact hw
+  have hput' : putWidth (String.ofList (c :: rest)) = cellWidth cell := by
+    rw [hof, hput, cellWidth_eq_cellWidthOf]
+  have hfit : col + putWidth (String.ofList (c :: rest)) ≤ ready.grid.size.cols := by
+    rw [hput', hreadyS.2.1, hsize]
+    have hwidth : cellWidth cell = 1 ∨ cellWidth cell = 2 := by
+      cases hknd : cell.kind with
+      | tail => cases htail hknd
+      | narrow => simp [cellWidth, hknd]
+      | lead => simp [cellWidth, hknd]
+    cases hwidth with
+    | inl h1 =>
+      simp [h1]
+      omega
+    | inr h2 =>
+      have hleadK : cell.kind = .lead := by
+        simp [cellWidth] at h2
+        cases hknd : cell.kind with
+        | tail => cases htail hknd
+        | narrow => simp [hknd] at h2
+        | lead => rfl
+      have := lead_fits tables next row col hn hr hc (by simpa [cell] using hleadK)
+      omega
+  have hrR : row < ready.grid.size.rows := by
+    rw [hreadyS.2.1, hsize]
+    exact hr
+  have hcR : col < ready.grid.size.cols := by
+    rw [hreadyS.2.1, hsize]
+    exact hc
+  have hneR : ready.grid.cells.getD row [] ≠ [] := by
+    rw [hreadyS.2.1]
+    exact hne
+  have hlenR : (ready.grid.cells.getD row []).length = ready.grid.size.cols := by
+    rw [hreadyS.2.1]
+    exact hlen
+  have hokR : rowOk (ready.grid.cells.getD row []) = true := by
+    rw [hreadyS.2.1]
+    exact hok
+  have hrowOk :=
+    run_writes_cluster_rowOk adv ready row col c rest hreadyS.1 hrR hcR hneR hlenR hokR
+      hstart hw' hnorm' hfit
+  rw [hcons]
+  exact hrowOk
+
 def lastWalk (prev next : Grid) (row cols c last : Nat) : Nat :=
   if c ≥ cols then last
   else if cellAt prev row c == cellAt next row c then lastWalk prev next row cols (c + 1) last

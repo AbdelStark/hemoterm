@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below, with the commit that you used."
+title: "hemoterm: Design and verified model of a coding agent for the terminal"
+abstract: "The specification, a Lean 4 model of the renderer and prototypes of a small coding agent for the terminal, to be written in Blood. The agent itself does not exist yet."
+type: software
+authors:
+  - alias: AbdelStark
+    given-names: Abdel
+    website: "https://github.com/AbdelStark"
+repository-code: "https://github.com/AbdelStark/hemoterm"
+url: "https://abdelstark.github.io/hemoterm/"
+license: Apache-2.0
+keywords:
+  - terminal
+  - tui
+  - coding-agent
+  - formal-verification
+  - lean4
+  - blood-lang

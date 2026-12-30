@@ -1,0 +1,15 @@
+# Changelog
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [docs/spec/09-release-and-versioning.md](docs/spec/09-release-and-versioning.md).
+
+## Unreleased
+
+### Added
+
+- Specification: overview, architecture, security and 19 RFCs.
+- Prototypes of the renderer, service wiring, refused programs and terminal exit.
+- Lean model of widths, styles, cells, grids, terminal operations, a terminal and the renderer.
+- Proofs for the model: grids stay well formed, terminal operations survive encoding and decoding, and the painted rows equal the next grid.
+- Blood workspace with empty packages, and a check for programs that must not compile.
+- Website with a landing page, a demo of the renderer prototype and guides, published from `main`.
+- Apache License 2.0.

@@ -577,7 +577,7 @@ theorem rowPaint_cell (adv : Adversary) (t : Term) (tables : Tables) (next : Gri
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (htail : (cellAt next row col).kind ≠ .tail)
     (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false)
-    (hready : pendingReady t next row col) :
+    (hready : pendingReady tables t next row col) :
     let cell := cellAt next row col
     let ch := Char.ofNat cell.glyph
     let moved := Term.run adv t (motion t.pos row col)
@@ -649,7 +649,10 @@ theorem rowPaint_cell (adv : Adversary) (t : Term) (tables : Tables) (next : Gri
     simpa [hreadyGrid] using hwide
   have hcont :=
     ready_no_continue adv t row col (styleAt tables cell.style) ch
-      (pendingReady_hpend t next row col hready hc htail)
+      (by
+        have hpend := pendingReady_hpend tables t next row col hready hc htail
+        have hlead := cellLead_of_widthOk tables (cellAt next row col) hpaint htail
+        simpa [hlead, ch] using hpend)
   have hcell := applyWrite_known_cell adv ready row col ch hreadyPos hrR hcR
     (by simpa [hreadyGrid] using hne)
     (by
@@ -730,7 +733,7 @@ theorem rowPaint_cell_eq (adv : Adversary) (t : Term) (tables : Tables) (next : 
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (htail : (cellAt next row col).kind ≠ .tail)
     (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false)
-    (hready : pendingReady t next row col) :
+    (hready : pendingReady tables t next row col) :
     let cell := cellAt next row col
     let moved := Term.run adv t (motion t.pos row col)
     let ready := Term.run adv moved (styleTransition moved.pen (styleAt tables cell.style))
@@ -757,7 +760,7 @@ theorem rowPaint_tail_eq (adv : Adversary) (t : Term) (tables : Tables) (next : 
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (hlead : (cellAt next row col).kind = .lead)
     (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false)
-    (hready : pendingReady t next row col) :
+    (hready : pendingReady tables t next row col) :
     let cell := cellAt next row col
     let moved := Term.run adv t (motion t.pos row col)
     let ready := Term.run adv moved (styleTransition moved.pen (styleAt tables cell.style))
@@ -816,7 +819,10 @@ theorem rowPaint_tail_eq (adv : Adversary) (t : Term) (tables : Tables) (next : 
     exact hc1
   have hcont :=
     ready_no_continue adv t row col (styleAt tables cell.style) ch
-      (pendingReady_hpend t next row col hready hc htail)
+      (by
+        have hpend := pendingReady_hpend tables t next row col hready hc htail
+        have hlead := cellLead_of_widthOk tables (cellAt next row col) hpaint htail
+        simpa [hlead, ch] using hpend)
   have htailW := applyWrite_known_tail adv ready row col ch hreadyPos hrR hcR
     (by simpa [hreadyGrid] using hne)
     (by

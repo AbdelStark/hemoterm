@@ -54,11 +54,11 @@ theorem rowSkip_false (prev next : Grid) (row col : Nat)
   exact ⟨by cases h : cellAt next row col == cellAt prev row col <;> simp_all,
     hskip.2⟩
 
-theorem gridPaintOk_at (grid : Grid) (row col : Nat)
-    (h : gridPaintOk grid = true) (hr : row < grid.cells.length)
+theorem gridPaintOk_at (tables : Tables) (grid : Grid) (row col : Nat)
+    (h : gridPaintOk tables grid = true) (hr : row < grid.cells.length)
     (hc : col < grid.cells[row].length) :
     cellWidthOk (cellAt grid row col) = true := by
-  have hp : grid.cells.all rowPaintOk = true ∧ gridBreakOk grid = true := by
+  have hp : grid.cells.all rowPaintOk = true ∧ gridBreakOk tables grid = true := by
     simpa [gridPaintOk, Bool.and_eq_true] using h
   have hrow : rowPaintOk grid.cells[row] = true :=
     (List.all_eq_true.mp hp.1) _ (List.getElem_mem hr)
@@ -68,10 +68,10 @@ theorem gridPaintOk_at (grid : Grid) (row col : Nat)
     simp [cellAt, List.getD, hr, getCell, hc]
   simpa [hget] using hok
 
-theorem gridBreakOk_row (grid : Grid) (row : Nat)
-    (h : gridPaintOk grid = true) (hr : row < grid.cells.length) :
-    rowBreakOk grid.cells[row] = true := by
-  have hp : grid.cells.all rowPaintOk = true ∧ gridBreakOk grid = true := by
+theorem gridBreakOk_row (tables : Tables) (grid : Grid) (row : Nat)
+    (h : gridPaintOk tables grid = true) (hr : row < grid.cells.length) :
+    rowBreakOk tables grid.cells[row] = true := by
+  have hp : grid.cells.all rowPaintOk = true ∧ gridBreakOk tables grid = true := by
     simpa [gridPaintOk, Bool.and_eq_true] using h
   exact (List.all_eq_true.mp hp.2) _ (List.getElem_mem hr)
 
@@ -151,7 +151,7 @@ theorem rowPaint_run_keep (adv : Adversary) (t : Term) (tables : Tables) (pen : 
     (hiL : ¬ (leftCut (t.grid.cells.getD row []) col = true ∧ i + 1 = col))
     (hiR : ¬ (rightCut (t.grid.cells.getD row []) col (cellWidth (cellAt next row col)) = true ∧
       i = col + cellWidth (cellAt next row col)))
-    (hreadyPend : pendingReady t next row col) :
+    (hreadyPend : pendingReady tables t next row col) :
     getCell
         ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
           row [])
@@ -213,7 +213,10 @@ theorem rowPaint_run_keep (adv : Adversary) (t : Term) (tables : Tables) (pen : 
     (by simpa [hready.2.1, hput] using hiR)
     (ready_no_continue adv t row col (styleAt tables (cellAt next row col).style)
       (Char.ofNat (cellAt next row col).glyph)
-      (pendingReady_hpend t next row col hreadyPend hc htail))
+      (by
+        have hpend := pendingReady_hpend tables t next row col hreadyPend hc htail
+        have hlead := cellLead_of_widthOk tables (cellAt next row col) hpaint htail
+        simpa [hlead] using hpend))
   simpa [hready.2.1] using hkeep
 
 theorem tail_eq_of_lead (row : Row) (col : Nat)
@@ -469,7 +472,7 @@ theorem rowPaint_run_pos (adv : Adversary) (t : Term) (tables : Tables) (pen : P
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (htail : (cellAt next row col).kind ≠ .tail)
     (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false)
-    (hreadyPend : pendingReady t next row col) :
+    (hreadyPend : pendingReady tables t next row col) :
     (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).pos =
       (rowPaint tables pen next row col).pos := by
   rw [rowPaint_run_scalar adv t tables pen next row col hpen hpos hpaint htail]
@@ -521,7 +524,10 @@ theorem rowPaint_run_pos (adv : Adversary) (t : Term) (tables : Tables) (pen : P
     hsafe hwidth.2.2.1 hwide
     (ready_no_continue adv t row col (styleAt tables (cellAt next row col).style)
       (Char.ofNat (cellAt next row col).glyph)
-      (pendingReady_hpend t next row col hreadyPend hc htail))
+      (by
+        have hpend := pendingReady_hpend tables t next row col hreadyPend hc htail
+        have hlead := cellLead_of_widthOk tables (cellAt next row col) hpaint htail
+        simpa [hlead] using hpend))
   have hstable := stableCell_scalar tables (cellAt next row col) hwidth.1
   have htrust := cursorTrust_eq_afterWrite tables
     (Term.run adv (Term.run adv t (motion t.pos row col))
@@ -586,7 +592,7 @@ theorem rowPaint_run_rowOk (adv : Adversary) (t : Term) (tables : Tables) (pen :
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (htail : (cellAt next row col).kind ≠ .tail)
     (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false)
-    (hreadyPend : pendingReady t next row col) :
+    (hreadyPend : pendingReady tables t next row col) :
     rowOk
         ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
           row []) =
@@ -643,7 +649,10 @@ theorem rowPaint_run_rowOk (adv : Adversary) (t : Term) (tables : Tables) (pen :
     hsafe hwidth.2.2.1 hwide
     (ready_no_continue adv t row col (styleAt tables (cellAt next row col).style)
       (Char.ofNat (cellAt next row col).glyph)
-      (pendingReady_hpend t next row col hreadyPend hc htail))
+      (by
+        have hpend := pendingReady_hpend tables t next row col hreadyPend hc htail
+        have hlead := cellLead_of_widthOk tables (cellAt next row col) hpaint htail
+        simpa [hlead] using hpend))
 
 theorem rowPaint_run_prefix (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
     (row col : Nat)
@@ -685,7 +694,7 @@ theorem rowLast_agree (prev next : Grid) (row j : Nat)
 
 theorem next_paint_ok (tables : Tables) (next : Grid) (row col : Nat)
     (hwf : Grid.wf tables next = true)
-    (hpaint : gridPaintOk next = true)
+    (hpaint : gridPaintOk tables next = true)
     (hr : row < next.size.rows) (hc : col < next.size.cols) :
     cellWidthOk (cellAt next row col) = true := by
   have hlen : next.cells.length = next.size.rows := (wf_unpack tables next hwf).2.2.2.2.1
@@ -693,7 +702,7 @@ theorem next_paint_ok (tables : Tables) (next : Grid) (row col : Nat)
   have hcols : next.cells[row].length = next.size.cols := by
     have hmem : next.cells[row] ∈ next.cells := List.getElem_mem hrow
     exact ((wf_unpack tables next hwf).2.2.2.2.2.1 _ hmem).1
-  exact gridPaintOk_at next row col hpaint hrow (by omega)
+  exact gridPaintOk_at tables next row col hpaint hrow (by omega)
 
 theorem rowPaint_extends (tables : Tables) (pen : Pen) (next : Grid) (row col : Nat) :
     ∃ extra, (rowPaint tables pen next row col).ops = pen.ops ++ extra :=

@@ -33,37 +33,40 @@ def rowPaintOk (row : Row) : Bool :=
 def cellChar (cell : Cell) : Char :=
   Char.ofNat cell.glyph
 
-def breaksFrom (prev next : Cell) : Bool :=
-  next.kind = .tail ||
-    !Hemoterm.Grapheme.continuesCluster [cellChar prev] (cellChar next)
+def cellLead (tables : Tables) (cell : Cell) : Char :=
+  (glyphChars tables cell.glyph).headD ' '
 
-def rowBreakWalk (row : Row) (prev : Option Cell) (i : Nat) : Bool :=
+def breaksFrom (tables : Tables) (prev next : Cell) : Bool :=
+  next.kind = .tail ||
+    !Hemoterm.Grapheme.continuesCluster (glyphChars tables prev.glyph) (cellLead tables next)
+
+def rowBreakWalk (tables : Tables) (row : Row) (prev : Option Cell) (i : Nat) : Bool :=
   if i ≥ row.length then true
   else
     let cell := getCell row i
-    if cell.kind = .tail then rowBreakWalk row prev (i + 1)
+    if cell.kind = .tail then rowBreakWalk tables row prev (i + 1)
     else
       match prev with
-      | none => rowBreakWalk row (some cell) (i + 1)
-      | some p => breaksFrom p cell && rowBreakWalk row (some cell) (i + 1)
+      | none => rowBreakWalk tables row (some cell) (i + 1)
+      | some p => breaksFrom tables p cell && rowBreakWalk tables row (some cell) (i + 1)
 termination_by row.length - i
 
-def rowBreakOk (row : Row) : Bool :=
-  rowBreakWalk row none 0
+def rowBreakOk (tables : Tables) (row : Row) : Bool :=
+  rowBreakWalk tables row none 0
 
-def gridBreakOk (grid : Grid) : Bool :=
-  grid.cells.all rowBreakOk
+def gridBreakOk (tables : Tables) (grid : Grid) : Bool :=
+  grid.cells.all (rowBreakOk tables)
 
-def gridPaintOk (grid : Grid) : Bool :=
-  grid.cells.all rowPaintOk && gridBreakOk grid
+def gridPaintOk (tables : Tables) (grid : Grid) : Bool :=
+  grid.cells.all rowPaintOk && gridBreakOk tables grid
 
-def pendingReady (t : Term) (next : Grid) (row col : Nat) : Prop :=
+def pendingReady (tables : Tables) (t : Term) (next : Grid) (row col : Nat) : Prop :=
   t.pending = [] ∨
     ∀ j, col ≤ j → j < next.size.cols →
       t.pos ≠ .known row j ∨
         (cellAt next row j).kind = .tail ∨
           Hemoterm.Grapheme.continuesCluster t.pending
-            (cellChar (cellAt next row j)) = false
+            (cellLead tables (cellAt next row j)) = false
 
 def tablesPrefix (base grown : Tables) : Prop :=
   (∃ extra, grown.styles = base.styles ++ extra) ∧
@@ -73,6 +76,10 @@ theorem glyphChars_scalar (tables : Tables) (cell : Cell) (h : cell.glyph < clus
     glyphChars tables cell.glyph = [Char.ofNat cell.glyph] := by
   have : ¬ cell.glyph ≥ clusterBit := Nat.not_le_of_lt h
   simp [glyphChars, this]
+
+theorem cellLead_scalar (tables : Tables) (cell : Cell) (h : cell.glyph < clusterBit) :
+    cellLead tables cell = cellChar cell := by
+  simp [cellLead, cellChar, glyphChars_scalar tables cell h]
 
 theorem char_ofNat_glyph (cell : Cell) (h : cell.glyph.isValidChar) :
     (Char.ofNat cell.glyph).toNat = cell.glyph := by
@@ -534,6 +541,12 @@ theorem cellWidthOk_scalar (cell : Cell) (h : cellWidthOk cell = true) (ht : cel
   simp [ht] at h
   exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
 
+theorem cellLead_of_widthOk (tables : Tables) (cell : Cell)
+    (h : cellWidthOk cell = true) (ht : cell.kind ≠ .tail) :
+    cellLead tables cell = Char.ofNat cell.glyph := by
+  have hscalar := (cellWidthOk_scalar cell h ht).1
+  simpa [cellChar] using cellLead_scalar tables cell hscalar
+
 theorem cellOk_scalar_safe (tables : Tables) (cell : Cell)
     (h : cellOk tables cell = true) (ht : cell.kind ≠ .tail) (hg : cell.glyph < clusterBit) :
     unsafeScalar (Char.ofNat cell.glyph) = false := by
@@ -810,13 +823,13 @@ theorem motion_nil_known (pos : Pos) (row col : Nat) (h : motion pos row col = [
     · unfold motion at h
       simp [hr] at h
 
-theorem pendingReady_nil (t : Term) (next : Grid) (row col : Nat)
-    (h : t.pending = []) : pendingReady t next row col :=
+theorem pendingReady_nil (tables : Tables) (t : Term) (next : Grid) (row col : Nat)
+    (h : t.pending = []) : pendingReady tables t next row col :=
   Or.inl h
 
-theorem pendingReady_skip (t : Term) (next : Grid) (row col : Nat)
-    (h : pendingReady t next row col) :
-    pendingReady t next row (col + 1) := by
+theorem pendingReady_skip (tables : Tables) (t : Term) (next : Grid) (row col : Nat)
+    (h : pendingReady tables t next row col) :
+    pendingReady tables t next row (col + 1) := by
   cases h with
   | inl hempty => exact Or.inl hempty
   | inr hall =>
@@ -833,14 +846,14 @@ theorem applyWrite_pending_fresh (adv : Adversary) (t : Term) (c : Char)
     omega
   simp [hb]
 
-theorem pendingReady_hpend (t : Term) (next : Grid) (row col : Nat)
-    (h : pendingReady t next row col)
+theorem pendingReady_hpend (tables : Tables) (t : Term) (next : Grid) (row col : Nat)
+    (h : pendingReady tables t next row col)
     (hc : col < next.size.cols)
     (htail : (cellAt next row col).kind ≠ .tail) :
     motion t.pos row col ≠ [] ∨
       t.pending = [] ∨
         Hemoterm.Grapheme.continuesCluster t.pending
-          (Char.ofNat (cellAt next row col).glyph) = false := by
+          (cellLead tables (cellAt next row col)) = false := by
   cases h with
   | inl hempty => exact Or.inr (Or.inl hempty)
   | inr hall =>
@@ -855,7 +868,7 @@ theorem pendingReady_hpend (t : Term) (next : Grid) (row col : Nat)
       | inl ht => exact (htail ht).elim
       | inr hc' =>
         refine Or.inr (Or.inr ?_)
-        simpa [cellChar] using hc'
+        exact hc'
 
 theorem ready_no_continue (adv : Adversary) (t : Term) (row col : Nat) (dst : Style) (ch : Char)
     (hpend :

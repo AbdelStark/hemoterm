@@ -318,7 +318,7 @@ theorem rowPaint_run_cell (adv : Adversary) (t : Term) (tables : Tables) (pen : 
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (htail : (cellAt next row col).kind ≠ .tail)
     (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false)
-    (hready : pendingReady t next row col) :
+    (hready : pendingReady tables t next row col) :
     getCell
         ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
           row [])
@@ -347,7 +347,7 @@ theorem rowPaint_run_tail (adv : Adversary) (t : Term) (tables : Tables) (pen : 
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (hlead : (cellAt next row col).kind = .lead)
     (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false)
-    (hready : pendingReady t next row col) :
+    (hready : pendingReady tables t next row col) :
     getCell
         ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
           row [])
@@ -394,7 +394,7 @@ theorem rowPaint_run_other_row (adv : Adversary) (t : Term) (tables : Tables) (p
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (htail : (cellAt next row col).kind ≠ .tail)
     (hother : other ≠ row)
-    (hreadyPend : pendingReady t next row col) :
+    (hreadyPend : pendingReady tables t next row col) :
     (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
         other [] =
       t.grid.cells.getD other [] := by
@@ -412,7 +412,10 @@ theorem rowPaint_run_other_row (adv : Adversary) (t : Term) (tables : Tables) (p
   have hcont :=
     ready_no_continue adv t row col (styleAt tables (cellAt next row col).style)
       (Char.ofNat (cellAt next row col).glyph)
-      (pendingReady_hpend t next row col hreadyPend hc htail)
+      (by
+        have hpend := pendingReady_hpend tables t next row col hreadyPend hc htail
+        have hlead := cellLead_of_widthOk tables (cellAt next row col) hpaint htail
+        simpa [hlead] using hpend)
   simp [run_write_grid]
   change
       (applyWrite adv

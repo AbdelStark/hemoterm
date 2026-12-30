@@ -75,12 +75,34 @@ def drain(fd, out, timeout=0.3):
     return out
 
 
+def attach_slave(slave):
+    if hasattr(os, "login_tty"):
+        os.login_tty(slave)
+        return
+    os.setsid()
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+    os.dup2(slave, 0)
+    os.dup2(slave, 1)
+    os.dup2(slave, 2)
+    if slave > 2:
+        os.close(slave)
+
+
 def spawn(probe, args):
-    pid, fd = pty.fork()
+    master, slave = pty.openpty()
+    set_winsize(slave)
+    pid = os.fork()
     if pid == 0:
+        os.close(master)
+        attach_slave(slave)
         os.execv(probe, [probe] + args)
-    set_winsize(fd)
-    return pid, fd
+        os._exit(127)
+    return pid, master, slave
+
+
+def close_pty(master, slave):
+    os.close(master)
+    os.close(slave)
 
 
 def wait_exit(pid, fd, out, timeout=3.0):
@@ -124,7 +146,7 @@ def test_not_terminal(probe):
 
 def test_unanswered(probe):
     start = time.time()
-    pid, fd = spawn(probe, ["once"])
+    pid, fd, slave = spawn(probe, ["once"])
     out = read_until(fd, lambda b: ENTER in b, 2.0)
     expect(ENTER in out, f"setup bytes missing: {out!r}")
     expect(not is_cooked(fd), "terminal stayed cooked after open")
@@ -136,10 +158,11 @@ def test_unanswered(probe):
     expect(is_cooked(fd), "terminal not restored after normal exit")
     expect(elapsed >= 0.08, f"query returned too quickly: {elapsed:.3f}s")
     expect(elapsed < 2.0, f"query waited too long: {elapsed:.3f}s")
+    close_pty(fd, slave)
 
 
 def test_answered(probe):
-    pid, fd = spawn(probe, ["once"])
+    pid, fd, slave = spawn(probe, ["once"])
     out = read_until(fd, lambda b: ENTER in b, 2.0)
     expect(ENTER in out, f"setup bytes missing: {out!r}")
     os.write(fd, QUERY_REPLY)
@@ -148,27 +171,30 @@ def test_answered(probe):
     expect(b"SYNC=1" in out, f"supported reply did not set sync: {out!r}")
     expect(EXIT in out, f"exit bytes missing: {out!r}")
     expect(is_cooked(fd), "terminal not restored after answered query")
+    close_pty(fd, slave)
 
 
 def test_present(probe):
-    pid, fd = spawn(probe, ["present"])
+    pid, fd, slave = spawn(probe, ["present"])
     out, status = wait_exit(pid, fd, b"")
     expect(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, f"present status {status}")
     expect(b"FRAME" in out, f"TtyRender did not write the frame: {out!r}")
     expect(EXIT in out, f"exit bytes missing after present: {out!r}")
     expect(is_cooked(fd), "terminal not restored after present")
+    close_pty(fd, slave)
 
 
 def test_trap(probe):
-    pid, fd = spawn(probe, ["trap"])
+    pid, fd, slave = spawn(probe, ["trap"])
     out, status = wait_exit(pid, fd, b"")
     expect(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 101, f"trap status {status}")
     expect(EXIT in out, f"exit bytes missing after trap: {out!r}")
     expect(is_cooked(fd), "terminal not restored after trap")
+    close_pty(fd, slave)
 
 
 def test_signal(probe, sig, name):
-    pid, fd = spawn(probe, ["hold"])
+    pid, fd, slave = spawn(probe, ["hold"])
     out = read_until(fd, lambda b: b"SYNC=" in b, 2.0)
     expect(b"SYNC=" in out, f"{name}: open did not finish: {out!r}")
     expect(not is_cooked(fd), f"{name}: terminal stayed cooked after open")
@@ -177,6 +203,7 @@ def test_signal(probe, sig, name):
     expect(os.WIFSIGNALED(status) and os.WTERMSIG(status) == sig, f"{name} status {status}")
     expect(EXIT in out, f"exit bytes missing after {name}: {out!r}")
     expect(is_cooked(fd), f"terminal not restored after {name}")
+    close_pty(fd, slave)
 
 
 def main():

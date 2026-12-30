@@ -129,6 +129,79 @@ def blank (size : Size) : Grid :=
   let size := clampSize size
   { size, cells := List.replicate size.rows (List.replicate size.cols blankCell) }
 
+def glyphChars (tables : Tables) (glyph : Nat) : List Char :=
+  if glyph ≥ clusterBit then
+    match tables.clusters[glyph - clusterBit]? with
+    | some text => text.toList
+    | none => [' ']
+  else
+    [Char.ofNat glyph]
+
+def cellLead (tables : Tables) (cell : Cell) : Char :=
+  (glyphChars tables cell.glyph).headD ' '
+
+def breaksFrom (tables : Tables) (prev next : Cell) : Bool :=
+  next.kind = .tail ||
+    !Hemoterm.Grapheme.continuesCluster (glyphChars tables prev.glyph) (cellLead tables next)
+
+def rowBreakWalk (tables : Tables) (row : Row) (prev : Option Cell) (i : Nat) : Bool :=
+  if i ≥ row.length then true
+  else
+    let cell := getCell row i
+    if cell.kind = .tail then rowBreakWalk tables row prev (i + 1)
+    else
+      match prev with
+      | none => rowBreakWalk tables row (some cell) (i + 1)
+      | some p => breaksFrom tables p cell && rowBreakWalk tables row (some cell) (i + 1)
+termination_by row.length - i
+
+def rowBreakOk (tables : Tables) (row : Row) : Bool :=
+  rowBreakWalk tables row none 0
+
+def gridBreakOk (tables : Tables) (grid : Grid) : Bool :=
+  grid.cells.all (rowBreakOk tables)
+
+def prevBreakCol (row : Row) (i : Nat) : Option Nat :=
+  if i = 0 then none
+  else
+    let j := i - 1
+    if (getCell row j).kind = .tail then
+      if j = 0 then none else some (j - 1)
+    else some j
+
+def blankWide (row : Row) (i : Nat) : Row :=
+  if i ≥ row.length then row
+  else writeGlyph row i 1 32 0
+
+def continuesIntoSpace (tables : Tables) (cell : Cell) : Bool :=
+  Hemoterm.Grapheme.continuesCluster (glyphChars tables cell.glyph) ' '
+
+def repairBreakFuel (tables : Tables) (row : Row) (fuel i : Nat) : Row :=
+  match fuel with
+  | 0 => row
+  | fuel + 1 =>
+    if i ≥ row.length then row
+    else if (getCell row i).kind = .tail then
+      repairBreakFuel tables row fuel (i + 1)
+    else
+      match prevBreakCol row i with
+      | none => repairBreakFuel tables row fuel (i + 1)
+      | some pCol =>
+        if breaksFrom tables (getCell row pCol) (getCell row i) then
+          repairBreakFuel tables row fuel (i + 1)
+        else if continuesIntoSpace tables (getCell row pCol) then
+          repairBreakFuel tables (blankWide row pCol) fuel i
+        else
+          repairBreakFuel tables (blankWide row i) fuel (i + 1)
+
+def repairBreaks (tables : Tables) (row : Row) : Row :=
+  repairBreakFuel tables row (2 * row.length + 1) 0
+
+def repairAt (grid : Grid) (tables : Tables) (row : Nat) : Grid :=
+  match grid.cells.getD row [] with
+  | [] => grid
+  | cells => { grid with cells := setRow grid.cells row (repairBreaks tables cells) }
+
 def putCluster (grid : Grid) (tables : Tables) (row col limit : Nat) (cluster : String)
     (styleIx : Nat) : Grid × Tables × Nat :=
   if col ≥ limit then (grid, tables, col)
@@ -136,12 +209,12 @@ def putCluster (grid : Grid) (tables : Tables) (row col limit : Nat) (cluster : 
     let text := normalize cluster
     let width := putWidth text
     if width = 2 && col + 1 ≥ limit then
-      (writeAt grid row col 1 32 styleIx, tables, col + 1)
+      (repairAt (writeAt grid row col 1 32 styleIx) tables row, tables, col + 1)
     else if col + width > grid.size.cols then
       (grid, tables, col)
     else
       let (tables, glyph) := internCluster tables text
-      (writeAt grid row col width glyph styleIx, tables, col + width)
+      (repairAt (writeAt grid row col width glyph styleIx) tables row, tables, col + width)
 
 def putLoop (grid : Grid) (tables : Tables) (row col limit : Nat) (clusters : List String)
     (styleIx : Nat) : Grid × Tables × Nat :=
@@ -160,28 +233,22 @@ def put (grid : Grid) (tables : Tables) (row col limit : Nat) (clusters : List S
     let (tables, styleIx) := internStyle tables style
     putLoop grid tables row col (min limit grid.size.cols) clusters styleIx
 
-def fillLoop (grid : Grid) (row col limit styleIx : Nat) : Grid :=
+def fillLoop (grid : Grid) (tables : Tables) (row col limit styleIx : Nat) : Grid :=
   if col ≥ limit then grid
-  else fillLoop (writeAt grid row col 1 32 styleIx) row (col + 1) limit styleIx
+  else
+    let grid := repairAt (writeAt grid row col 1 32 styleIx) tables row
+    fillLoop grid tables row (col + 1) limit styleIx
 
 def fill (grid : Grid) (tables : Tables) (row col limit : Nat) (style : Style) : Grid × Tables :=
   if row ≥ grid.size.rows then (grid, tables)
   else
     let (tables, styleIx) := internStyle tables style
-    (fillLoop grid row col (min limit grid.size.cols) styleIx, tables)
+    (fillLoop grid tables row col (min limit grid.size.cols) styleIx, tables)
 
 def glyphText (tables : Tables) (glyph : Nat) : Option String :=
   if glyph ≥ clusterBit then tables.clusters[glyph - clusterBit]?
   else if glyph.isValidChar then some (String.singleton (Char.ofNat glyph))
   else none
-
-def glyphChars (tables : Tables) (glyph : Nat) : List Char :=
-  if glyph ≥ clusterBit then
-    match tables.clusters[glyph - clusterBit]? with
-    | some text => text.toList
-    | none => [' ']
-  else
-    [Char.ofNat glyph]
 
 def cellWidthOf (cell : Cell) : Nat :=
   if cell.kind = .lead then 2 else 1
@@ -218,30 +285,6 @@ def rowOk (row : Row) : Bool :=
 
 def rowSafe (tables : Tables) (row : Row) : Bool :=
   row.all (cellOk tables)
-
-def cellLead (tables : Tables) (cell : Cell) : Char :=
-  (glyphChars tables cell.glyph).headD ' '
-
-def breaksFrom (tables : Tables) (prev next : Cell) : Bool :=
-  next.kind = .tail ||
-    !Hemoterm.Grapheme.continuesCluster (glyphChars tables prev.glyph) (cellLead tables next)
-
-def rowBreakWalk (tables : Tables) (row : Row) (prev : Option Cell) (i : Nat) : Bool :=
-  if i ≥ row.length then true
-  else
-    let cell := getCell row i
-    if cell.kind = .tail then rowBreakWalk tables row prev (i + 1)
-    else
-      match prev with
-      | none => rowBreakWalk tables row (some cell) (i + 1)
-      | some p => breaksFrom tables p cell && rowBreakWalk tables row (some cell) (i + 1)
-termination_by row.length - i
-
-def rowBreakOk (tables : Tables) (row : Row) : Bool :=
-  rowBreakWalk tables row none 0
-
-def gridBreakOk (tables : Tables) (grid : Grid) : Bool :=
-  grid.cells.all (rowBreakOk tables)
 
 def Grid.wf (tables : Tables) (grid : Grid) : Bool :=
   decide (grid.size.rows ≥ 1) && decide (grid.size.cols ≥ 1) &&
@@ -1747,6 +1790,323 @@ theorem writeAt_tables (grid : Grid) (row col width glyph style : Nat) :
   unfold writeAt
   split <;> rfl
 
+theorem blankWide_length (row : Row) (i : Nat) :
+    (blankWide row i).length = row.length := by
+  unfold blankWide
+  split
+  · rfl
+  · exact writeGlyph_length row i 1 32 0
+
+theorem blankWide_ok (row : Row) (i : Nat) (hok : rowOk row = true) :
+    rowOk (blankWide row i) = true := by
+  unfold blankWide
+  split
+  · exact hok
+  · rename_i hi
+    have hcol : i + 1 ≤ row.length := Nat.succ_le_of_lt (Nat.lt_of_not_ge hi)
+    exact writeGlyph_ok row i 1 32 0 hok (Or.inl rfl) hcol
+
+theorem blankWide_safe (tables : Tables) (row : Row) (i : Nat)
+    (hsafe : rowSafe tables row = true) (hstyles : tables.styles.length ≥ 1) :
+    rowSafe tables (blankWide row i) = true := by
+  unfold blankWide
+  split
+  · exact hsafe
+  · rename_i hi
+    have hcol : i + 1 ≤ row.length := Nat.succ_le_of_lt (Nat.lt_of_not_ge hi)
+    have hstyle : 0 < tables.styles.length := hstyles
+    exact rowSafe_writeGlyph tables row i 1 32 0 hsafe hstyles (Or.inl rfl) hcol
+      (blank_cell_ok tables hstyles) hstyle
+
+theorem repairBreakFuel_length (tables : Tables) (row : Row) (fuel i : Nat) :
+    (repairBreakFuel tables row fuel i).length = row.length := by
+  induction fuel generalizing row i with
+  | zero => rfl
+  | succ fuel ih =>
+    unfold repairBreakFuel
+    split
+    · rfl
+    · split
+      · exact ih row (i + 1)
+      · split
+        · exact ih row (i + 1)
+        · split
+          · exact ih row (i + 1)
+          · split
+            · rw [ih, blankWide_length]
+            · rw [ih, blankWide_length]
+
+theorem repairBreakFuel_ok (tables : Tables) (row : Row) (fuel i : Nat)
+    (hok : rowOk row = true) :
+    rowOk (repairBreakFuel tables row fuel i) = true := by
+  induction fuel generalizing row i with
+  | zero => exact hok
+  | succ fuel ih =>
+    unfold repairBreakFuel
+    split
+    · exact hok
+    · split
+      · exact ih row (i + 1) hok
+      · split
+        · exact ih row (i + 1) hok
+        · split
+          · exact ih row (i + 1) hok
+          · split
+            · exact ih (blankWide row _) i (blankWide_ok row _ hok)
+            · exact ih (blankWide row i) (i + 1) (blankWide_ok row i hok)
+
+theorem repairBreakFuel_safe (tables : Tables) (row : Row) (fuel i : Nat)
+    (hsafe : rowSafe tables row = true) (hstyles : tables.styles.length ≥ 1) :
+    rowSafe tables (repairBreakFuel tables row fuel i) = true := by
+  induction fuel generalizing row i with
+  | zero => exact hsafe
+  | succ fuel ih =>
+    unfold repairBreakFuel
+    split
+    · exact hsafe
+    · split
+      · exact ih row (i + 1) hsafe
+      · split
+        · exact ih row (i + 1) hsafe
+        · split
+          · exact ih row (i + 1) hsafe
+          · split
+            · exact ih (blankWide row _) i (blankWide_safe tables row _ hsafe hstyles)
+            · exact ih (blankWide row i) (i + 1) (blankWide_safe tables row i hsafe hstyles)
+
+theorem repairBreaks_length (tables : Tables) (row : Row) :
+    (repairBreaks tables row).length = row.length :=
+  repairBreakFuel_length tables row (2 * row.length + 1) 0
+
+theorem repairBreaks_ok (tables : Tables) (row : Row) (hok : rowOk row = true) :
+    rowOk (repairBreaks tables row) = true :=
+  repairBreakFuel_ok tables row (2 * row.length + 1) 0 hok
+
+theorem repairBreaks_safe (tables : Tables) (row : Row)
+    (hsafe : rowSafe tables row = true) (hstyles : tables.styles.length ≥ 1) :
+    rowSafe tables (repairBreaks tables row) = true :=
+  repairBreakFuel_safe tables row (2 * row.length + 1) 0 hsafe hstyles
+
+theorem repairAt_size (grid : Grid) (tables : Tables) (row : Nat) :
+    (repairAt grid tables row).size = grid.size := by
+  unfold repairAt
+  split <;> rfl
+
+theorem repairAt_getD (grid : Grid) (tables : Tables) (row : Nat)
+    (hrow : row < grid.cells.length) :
+    (repairAt grid tables row).cells.getD row [] =
+      match grid.cells.getD row [] with
+      | [] => []
+      | cells => repairBreaks tables cells := by
+  unfold repairAt
+  cases hcells : grid.cells.getD row [] with
+  | nil =>
+    simpa [List.getD] using hcells
+  | cons head rest =>
+    simp
+    exact getD_setRow_eq grid.cells row _ hrow
+
+theorem writeAt_ready (tables : Tables) (grid : Grid) (row col width glyph style : Nat)
+    (h : Grid.wf tables grid = true)
+    (hrow : row < grid.size.rows)
+    (hw : width = 1 ∨ width = 2)
+    (hcol : col + width ≤ grid.size.cols)
+    (hcell : cellOk tables { glyph, style, kind := if width = 2 then .lead else .narrow } = true)
+    (hstyle : style < tables.styles.length) :
+    (writeAt grid row col width glyph style).size = grid.size ∧
+      (writeAt grid row col width glyph style).cells.length = grid.size.rows ∧
+      (∀ r ∈ (writeAt grid row col width glyph style).cells,
+        r.length = grid.size.cols ∧ rowOk r = true ∧ rowSafe tables r = true) ∧
+      (∀ i, i ≠ row → i < grid.cells.length →
+        rowBreakOk tables ((writeAt grid row col width glyph style).cells.getD i []) = true) ∧
+      (writeAt grid row col width glyph style).cells.getD row [] =
+        (match grid.cells.getD row [] with
+          | [] => []
+          | cells => writeGlyph cells col width glyph style) ∧
+      tables.styles.length ≥ 1 ∧ tables.styles[0]? = some defaultStyle ∧
+      grid.size.rows ≥ 1 ∧ grid.size.cols ≥ 1 ∧ grid.size.rows ≤ 512 ∧ grid.size.cols ≤ 1024 := by
+  have hp := wf_unpack tables grid h
+  have hlen : grid.cells.length = grid.size.rows := hp.2.2.2.2.1
+  have hrow' : row < grid.cells.length := by omega
+  have hmem : grid.cells[row] ∈ grid.cells := List.getElem_mem hrow'
+  have hr := hp.2.2.2.2.2.1 _ hmem
+  have hget : grid.cells.getD row [] = grid.cells[row] := by simp [List.getD, hrow']
+  have hne : grid.cells[row] ≠ [] := by
+    intro hempty
+    have : grid.cells[row].length = 0 := by simp [hempty]
+    have : grid.size.cols ≥ 1 := hp.2.1
+    omega
+  cases hg : grid.cells.getD row [] with
+  | nil =>
+    have : grid.cells[row] = [] := by rw [← hget, hg]
+    exact (hne this).elim
+  | cons head rest =>
+    have hcells : grid.cells[row] = head :: rest := by rw [← hget, hg]
+    have hok : rowOk (head :: rest) = true := by simpa [hcells] using hr.2.1
+    have hsafe : rowSafe tables (head :: rest) = true := by simpa [hcells] using hr.2.2.1
+    have hlenRow : (head :: rest).length = grid.size.cols := by simpa [hcells] using hr.1
+    have hcol' : col + width ≤ (head :: rest).length := by omega
+    have hwrite : writeAt grid row col width glyph style =
+        { grid with cells := setRow grid.cells row (writeGlyph (head :: rest) col width glyph style) } := by
+      unfold writeAt
+      rw [hg]
+    refine ⟨writeAt_tables grid row col width glyph style, ?_, ?_, ?_, ?_,
+      hp.2.2.2.2.2.2.1, hp.2.2.2.2.2.2.2, hp.1, hp.2.1, hp.2.2.1, hp.2.2.2.1⟩
+    · simp [hwrite, setRow_length, hlen]
+    · intro r hmem'
+      rw [hwrite] at hmem'
+      obtain ⟨i, hi, hri⟩ := List.mem_iff_getElem.mp hmem'
+      have hi' : i < grid.cells.length := by simpa [setRow_length] using hi
+      by_cases hirow : i = row
+      · have : r = writeGlyph (head :: rest) col width glyph style := by
+          rw [← hri]
+          cases hirow
+          exact getElem_setRow_eq grid.cells row _ hrow'
+        subst this
+        refine ⟨?_, writeGlyph_ok _ _ _ _ _ hok hw hcol', ?_⟩
+        · simp [writeGlyph_length, hlenRow]
+        · exact rowSafe_writeGlyph tables (head :: rest) col width glyph style hsafe
+            hp.2.2.2.2.2.2.1 hw hcol' hcell hstyle
+      · have : r = grid.cells[i] := by
+          rw [← hri]
+          exact getElem_setRow_ne grid.cells row i _ hi' (Ne.symm hirow)
+        subst this
+        have hr' := hp.2.2.2.2.2.1 _ (List.getElem_mem hi')
+        exact ⟨hr'.1, hr'.2.1, hr'.2.2.1⟩
+    · intro i hi hlt
+      have hsame :
+          (writeAt grid row col width glyph style).cells.getD i [] = grid.cells.getD i [] := by
+        rw [hwrite]
+        exact getD_setRow_ne grid.cells row i _ (Ne.symm hi)
+      rw [hsame]
+      have hmemi : grid.cells[i] ∈ grid.cells := List.getElem_mem hlt
+      have := (hp.2.2.2.2.2.1 _ hmemi).2.2.2
+      simpa [List.getD, hlt] using this
+    · have hgetD := writeAt_getD grid row col width glyph style hrow'
+      rw [hg] at hgetD
+      exact hgetD
+
+theorem repairAt_wf (tables : Tables) (grid : Grid) (row : Nat)
+    (hrows : grid.size.rows ≥ 1) (hcols : grid.size.cols ≥ 1)
+    (hrows' : grid.size.rows ≤ 512) (hcols' : grid.size.cols ≤ 1024)
+    (hlen : grid.cells.length = grid.size.rows)
+    (hready : ∀ r ∈ grid.cells, r.length = grid.size.cols ∧ rowOk r = true ∧ rowSafe tables r = true)
+    (hother : ∀ i, i ≠ row → i < grid.cells.length → rowBreakOk tables (grid.cells.getD i []) = true)
+    (hrow : row < grid.cells.length)
+    (hne : grid.cells.getD row [] ≠ [])
+    (hbreak : rowBreakOk tables (repairBreaks tables (grid.cells.getD row [])) = true)
+    (hstyles : tables.styles.length ≥ 1)
+    (h0 : tables.styles[0]? = some defaultStyle) :
+    Grid.wf tables (repairAt grid tables row) = true := by
+  have hmem : grid.cells[row] ∈ grid.cells := List.getElem_mem hrow
+  have hr := hready _ hmem
+  have hget : grid.cells.getD row [] = grid.cells[row] := by simp [List.getD, hrow]
+  cases hg : grid.cells.getD row [] with
+  | nil => exact (hne hg).elim
+  | cons head rest =>
+    have hcells : grid.cells[row] = head :: rest := by rw [← hget, hg]
+    have hok : rowOk (head :: rest) = true := by simpa [hcells] using hr.2.1
+    have hsafe : rowSafe tables (head :: rest) = true := by simpa [hcells] using hr.2.2
+    have hlenRow : (head :: rest).length = grid.size.cols := by simpa [hcells] using hr.1
+    have hrepair : repairAt grid tables row =
+        { grid with cells := setRow grid.cells row (repairBreaks tables (head :: rest)) } := by
+      unfold repairAt
+      rw [hg]
+    apply wf_pack tables (repairAt grid tables row)
+    · simpa [repairAt_size] using hrows
+    · simpa [repairAt_size] using hcols
+    · simpa [repairAt_size] using hrows'
+    · simpa [repairAt_size] using hcols'
+    · simp [hrepair, setRow_length, hlen]
+    · intro r hmem'
+      rw [hrepair] at hmem'
+      obtain ⟨i, hi, hri⟩ := List.mem_iff_getElem.mp hmem'
+      have hi' : i < grid.cells.length := by simpa [setRow_length] using hi
+      by_cases hirow : i = row
+      · have : r = repairBreaks tables (head :: rest) := by
+          rw [← hri]
+          cases hirow
+          exact getElem_setRow_eq grid.cells row _ hrow
+        subst this
+        refine ⟨?_, repairBreaks_ok tables _ hok, repairBreaks_safe tables _ hsafe hstyles, ?_⟩
+        · simp [repairBreaks_length, hlenRow, repairAt_size]
+        · rw [hg] at hbreak
+          exact hbreak
+      · have : r = grid.cells[i] := by
+          rw [← hri]
+          exact getElem_setRow_ne grid.cells row i _ hi' (Ne.symm hirow)
+        subst this
+        have hr' := hready _ (List.getElem_mem hi')
+        refine ⟨?_, hr'.2.1, hr'.2.2, ?_⟩
+        · simpa [repairAt_size] using hr'.1
+        · have := hother i hirow hi'
+          simpa [List.getD, hi'] using this
+    · exact hstyles
+    · exact h0
+
+theorem write_repair_wf (tables : Tables) (grid : Grid) (row col width glyph style : Nat)
+    (h : Grid.wf tables grid = true)
+    (hrow : row < grid.size.rows)
+    (hw : width = 1 ∨ width = 2)
+    (hcol : col + width ≤ grid.size.cols)
+    (hcell : cellOk tables { glyph, style, kind := if width = 2 then .lead else .narrow } = true)
+    (hstyle : style < tables.styles.length)
+    (hbreak :
+      rowBreakOk tables
+        (repairBreaks tables (writeGlyph (grid.cells.getD row []) col width glyph style)) = true) :
+    Grid.wf tables (repairAt (writeAt grid row col width glyph style) tables row) = true := by
+  have hready := writeAt_ready tables grid row col width glyph style h hrow hw hcol hcell hstyle
+  have hp := wf_unpack tables grid h
+  have hrowCells : row < grid.cells.length := by
+    have : grid.cells.length = grid.size.rows := hp.2.2.2.2.1
+    omega
+  have hne : grid.cells.getD row [] ≠ [] := by
+    have hlen := cells_getD_length_wf tables grid row h hrow
+    intro hempty
+    have hcols : grid.size.cols ≥ 1 := hp.2.1
+    rw [hempty] at hlen
+    simp at hlen
+    omega
+  have hwritten : (writeAt grid row col width glyph style).cells.getD row [] =
+      writeGlyph (grid.cells.getD row []) col width glyph style := by
+    have hget := hready.2.2.2.2.1
+    cases hcells : grid.cells.getD row [] with
+    | nil => exact (hne hcells).elim
+    | cons head rest =>
+      rw [hcells] at hget
+      exact hget
+  have hrowW : row < (writeAt grid row col width glyph style).cells.length := by
+    simpa [hready.2.1, hp.2.2.2.2.1] using hrowCells
+  have hneW : (writeAt grid row col width glyph style).cells.getD row [] ≠ [] := by
+    rw [hwritten]
+    intro hempty
+    have hlenW : (writeGlyph (grid.cells.getD row []) col width glyph style).length = 0 := by
+      rw [hempty]
+      rfl
+    have hlen := cells_getD_length_wf tables grid row h hrow
+    have hcols : grid.size.cols ≥ 1 := hp.2.1
+    rw [writeGlyph_length] at hlenW
+    omega
+  apply repairAt_wf tables (writeAt grid row col width glyph style) row
+  · simpa [hready.1] using hp.1
+  · simpa [hready.1] using hp.2.1
+  · simpa [hready.1] using hp.2.2.1
+  · simpa [hready.1] using hp.2.2.2.1
+  · simpa [hready.1] using hready.2.1
+  · intro r hr
+    have := hready.2.2.1 r hr
+    simpa [hready.1] using this
+  · intro i hi hlt
+    have hlt' : i < grid.cells.length := by
+      simpa [hready.2.1, hp.2.2.2.2.1] using hlt
+    exact hready.2.2.2.1 i hi hlt'
+  · exact hrowW
+  · exact hneW
+  · rw [← hwritten] at hbreak
+    exact hbreak
+  · exact hready.2.2.2.2.2.1
+  · exact hready.2.2.2.2.2.2.1
+
 theorem putCluster_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (cluster : String)
     (styleIx : Nat) (h : Grid.wf tables grid = true)
     (hrow : row < grid.size.rows) (hstyle : styleIx < tables.styles.length)
@@ -1775,26 +2135,50 @@ theorem putCluster_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (clu
       have hrowCells : row < grid.cells.length := by
         have : grid.cells.length = grid.size.rows := hp.2.2.2.2.1
         omega
-      have hne : grid.cells.getD row [] ≠ [] := by
-        have hlen := cells_getD_length_wf tables grid row h hrow
-        intro hempty
-        have hcols : grid.size.cols ≥ 1 := hp.2.1
-        rw [hempty] at hlen
-        simp at hlen
-        omega
-      have hbr' : rowBreakOk tables (writeGlyph (grid.cells.getD row []) col 1 32 styleIx) = true := by
-        change rowBreakOk tables ((writeAt grid row col 1 32 styleIx).cells.getD row []) = true at hbr
-        rw [writeAt_getD grid row col 1 32 styleIx hrowCells] at hbr
+      have hrowW : row < (writeAt grid row col 1 32 styleIx).cells.length := by
+        have := writeAt_ready tables grid row col 1 32 styleIx h hrow (Or.inl rfl) hcol'
+          (cellOk_space tables styleIx hstyle) hstyle
+        simpa [this.2.1, hp.2.2.2.2.1] using hrowCells
+      have hbr' :
+          rowBreakOk tables
+            (repairBreaks tables (writeGlyph (grid.cells.getD row []) col 1 32 styleIx)) = true := by
+        have hrep := repairAt_getD (writeAt grid row col 1 32 styleIx) tables row hrowW
+        change
+            rowBreakOk tables
+              ((repairAt (writeAt grid row col 1 32 styleIx) tables row).cells.getD row []) =
+                true at hbr
+        rw [hrep] at hbr
+        have hne : grid.cells.getD row [] ≠ [] := by
+          have hlen := cells_getD_length_wf tables grid row h hrow
+          intro hempty
+          have hcols : grid.size.cols ≥ 1 := hp.2.1
+          rw [hempty] at hlen
+          simp at hlen
+          omega
+        have hwritten := writeAt_getD grid row col 1 32 styleIx hrowCells
         cases hcells : grid.cells.getD row [] with
         | nil => exact (hne hcells).elim
         | cons head rest =>
-          have hgetD : grid.cells[row]?.getD [] = head :: rest := by
-            simpa [List.getD] using hcells
-          simpa [hgetD] using hbr
-      apply writeAt_wf tables grid row col 1 32 styleIx h hrow (Or.inl rfl) hcol'
-      · exact cellOk_space tables styleIx hstyle
-      · exact hstyle
-      · exact hbr'
+          rw [hcells] at hwritten
+          rw [hwritten] at hbr
+          have hneW : writeGlyph (head :: rest) col 1 32 styleIx ≠ [] := by
+            intro hempty
+            have hlen0 : (writeGlyph (head :: rest) col 1 32 styleIx).length = 0 := by
+              rw [hempty]
+              rfl
+            have hlenR : (head :: rest).length = grid.size.cols := by
+              have hlen := cells_getD_length_wf tables grid row h hrow
+              rw [hcells] at hlen
+              exact hlen
+            have hcols : grid.size.cols ≥ 1 := hp.2.1
+            rw [writeGlyph_length] at hlen0
+            omega
+          cases hwri : writeGlyph (head :: rest) col 1 32 styleIx with
+          | nil => exact (hneW hwri).elim
+          | cons hcell restW =>
+            simpa [hwri] using hbr
+      exact write_repair_wf tables grid row col 1 32 styleIx h hrow (Or.inl rfl) hcol'
+        (cellOk_space tables styleIx hstyle) hstyle hbr'
     · rename_i hcol hwide
       split
       · exact h
@@ -1826,36 +2210,66 @@ theorem putCluster_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (clu
             | inr h2 => simp [width, h2]
         have hbr := hbreak (Nat.lt_of_not_ge hcol)
         simp [putCluster, hcol, hwide, hover] at hbr
-        have hp := wf_unpack tables grid h
+        have hp := wf_unpack (internCluster tables text).1 grid hwf'
         have hrowCells : row < grid.cells.length := by
           have : grid.cells.length = grid.size.rows := hp.2.2.2.2.1
           omega
-        have hne : grid.cells.getD row [] ≠ [] := by
-          have hlen := cells_getD_length_wf tables grid row h hrow
-          intro hempty
-          have hcols : grid.size.cols ≥ 1 := hp.2.1
-          rw [hempty] at hlen
-          simp at hlen
-          omega
+        have hrowW :
+            row < (writeAt grid row col width (internCluster tables text).2 styleIx).cells.length := by
+          have := writeAt_ready (internCluster tables text).1 grid row col width
+            (internCluster tables text).2 styleIx hwf' hrow hw hcolw hcell hstyle'
+          simpa [this.2.1, hp.2.2.2.2.1] using hrowCells
         have hbr' :
             rowBreakOk (internCluster tables text).1
-              (writeGlyph (grid.cells.getD row []) col width (internCluster tables text).2 styleIx) =
+              (repairBreaks (internCluster tables text).1
+                (writeGlyph (grid.cells.getD row []) col width (internCluster tables text).2 styleIx)) =
                 true := by
+          have hrep :=
+            repairAt_getD (writeAt grid row col width (internCluster tables text).2 styleIx)
+              (internCluster tables text).1 row hrowW
           change
               rowBreakOk (internCluster tables text).1
-                ((writeAt grid row col width (internCluster tables text).2 styleIx).cells.getD row []) =
+                ((repairAt (writeAt grid row col width (internCluster tables text).2 styleIx)
+                    (internCluster tables text).1 row).cells.getD row []) =
                   true at hbr
-          rw [writeAt_getD grid row col width (internCluster tables text).2 styleIx hrowCells] at hbr
+          rw [hrep] at hbr
+          have hne : grid.cells.getD row [] ≠ [] := by
+            have hlen := cells_getD_length_wf (internCluster tables text).1 grid row hwf' hrow
+            intro hempty
+            have hcols : grid.size.cols ≥ 1 := hp.2.1
+            rw [hempty] at hlen
+            simp at hlen
+            omega
+          have hwritten :=
+            writeAt_getD grid row col width (internCluster tables text).2 styleIx hrowCells
           cases hcells : grid.cells.getD row [] with
           | nil => exact (hne hcells).elim
           | cons head rest =>
-            have hgetD : grid.cells[row]?.getD [] = head :: rest := by
-              simpa [List.getD] using hcells
-            simpa [hgetD, width] using hbr
+            rw [hcells] at hwritten
+            rw [hwritten] at hbr
+            have hneW :
+                writeGlyph (head :: rest) col width (internCluster tables text).2 styleIx ≠ [] := by
+              intro hempty
+              have hlen0 :
+                  (writeGlyph (head :: rest) col width (internCluster tables text).2 styleIx).length =
+                    0 := by
+                rw [hempty]
+                rfl
+              have hlenR : (head :: rest).length = grid.size.cols := by
+                have hlen := cells_getD_length_wf (internCluster tables text).1 grid row hwf' hrow
+                rw [hcells] at hlen
+                exact hlen
+              have hcols : grid.size.cols ≥ 1 := hp.2.1
+              rw [writeGlyph_length] at hlen0
+              omega
+            cases hwri :
+                writeGlyph (head :: rest) col width (internCluster tables text).2 styleIx with
+            | nil => exact (hneW hwri).elim
+            | cons hcell restW =>
+              simpa [hwri, width] using hbr
         simp
-        apply writeAt_wf (internCluster tables text).1 grid row col width
-          (internCluster tables text).2 styleIx hwf' hrow hw hcolw hcell hstyle'
-        exact hbr'
+        exact write_repair_wf (internCluster tables text).1 grid row col width
+          (internCluster tables text).2 styleIx hwf' hrow hw hcolw hcell hstyle' hbr'
 
 theorem putCluster_styles (grid : Grid) (tables : Tables) (row col limit : Nat) (cluster : String)
     (styleIx : Nat) :
@@ -1879,11 +2293,12 @@ theorem putCluster_size (grid : Grid) (tables : Tables) (row col limit : Nat) (c
   · rfl
   · dsimp
     split
-    · exact writeAt_tables grid row col 1 32 styleIx
+    · exact (repairAt_size _ _ _).trans (writeAt_tables grid row col 1 32 styleIx)
     · split
       · rfl
       · cases h : internCluster tables (normalize cluster)
-        exact writeAt_tables grid row col (putWidth (normalize cluster)) _ styleIx
+        exact (repairAt_size _ _ _).trans
+          (writeAt_tables grid row col (putWidth (normalize cluster)) _ styleIx)
 
 theorem putLoop_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (clusters : List String)
     (styleIx : Nat) (h : Grid.wf tables grid = true)
@@ -1963,8 +2378,9 @@ theorem fillLoop_wf (grid : Grid) (tables : Tables) (row col limit styleIx : Nat
       Grid.wf tables grid = true →
         row < grid.size.rows →
           col < limit →
-            rowBreakOk tables (writeGlyph (grid.cells.getD row []) col 1 32 styleIx) = true) :
-    Grid.wf tables (fillLoop grid row col limit styleIx) = true := by
+            rowBreakOk tables
+              (repairBreaks tables (writeGlyph (grid.cells.getD row []) col 1 32 styleIx)) = true) :
+    Grid.wf tables (fillLoop grid tables row col limit styleIx) = true := by
   induction hn : limit - col generalizing grid col with
   | zero =>
     have : col ≥ limit := by omega
@@ -1978,14 +2394,15 @@ theorem fillLoop_wf (grid : Grid) (tables : Tables) (row col limit styleIx : Nat
     · simp [hcol]
       have hcolLt : col < limit := Nat.lt_of_not_ge hcol
       have hcol' : col + 1 ≤ grid.size.cols := by omega
-      have hwf := writeAt_wf tables grid row col 1 32 styleIx h hrow (Or.inl rfl) hcol'
+      have hwf := write_repair_wf tables grid row col 1 32 styleIx h hrow (Or.inl rfl) hcol'
         (cellOk_space tables styleIx hstyle) hstyle (hbreak grid col h hrow hcolLt)
-      have hrow' : row < (writeAt grid row col 1 32 styleIx).size.rows := by
-        simpa [writeAt_tables] using hrow
-      have hlimit' : limit ≤ (writeAt grid row col 1 32 styleIx).size.cols := by
-        simpa [writeAt_tables] using hlimit
+      have hrow' : row < (repairAt (writeAt grid row col 1 32 styleIx) tables row).size.rows := by
+        simpa [repairAt_size, writeAt_tables] using hrow
+      have hlimit' : limit ≤ (repairAt (writeAt grid row col 1 32 styleIx) tables row).size.cols := by
+        simpa [repairAt_size, writeAt_tables] using hlimit
       have hdiff : limit - (col + 1) = n := by omega
-      exact ih (writeAt grid row col 1 32 styleIx) (col + 1) hwf hrow' hlimit' hdiff
+      exact ih (repairAt (writeAt grid row col 1 32 styleIx) tables row) (col + 1) hwf hrow' hlimit'
+        hdiff
 
 theorem fill_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (style : Style)
     (h : Grid.wf tables grid = true)
@@ -1994,7 +2411,9 @@ theorem fill_wf (grid : Grid) (tables : Tables) (row col limit : Nat) (style : S
         row < grid'.size.rows →
           col' < min limit grid.size.cols →
             rowBreakOk (internStyle tables style).1
-              (writeGlyph (grid'.cells.getD row []) col' 1 32 (internStyle tables style).2) = true) :
+              (repairBreaks (internStyle tables style).1
+                (writeGlyph (grid'.cells.getD row []) col' 1 32 (internStyle tables style).2)) =
+                true) :
     Grid.wf (fill grid tables row col limit style).2 (fill grid tables row col limit style).1 = true := by
   unfold fill
   by_cases hrow : row ≥ grid.size.rows
@@ -2057,6 +2476,16 @@ def six : Grid :=
 #guard
   let (g, tables, _) := put six emptyTables 0 0 6 ["e\u0301"] demoStyle
   Grid.wf tables g
+#guard
+  let (g, tables, _) :=
+    put six emptyTables 0 0 6 [String.singleton (Char.ofNat 0x0600)] demoStyle
+  Grid.wf tables g && cellAt g 0 0 = blankCell
+#guard
+  let (g, tables, _) := put six emptyTables 0 0 6 ["a"] demoStyle
+  let (g, tables, _) :=
+    put g tables 0 1 6 [String.singleton (Char.ofNat 0x0903)] demoStyle
+  Grid.wf tables g && cellAt g 0 0 = { glyph := 97, style := 1, kind := .narrow } &&
+    cellAt g 0 1 = blankCell
 
 #guard
   let g := putText six 0 "中"

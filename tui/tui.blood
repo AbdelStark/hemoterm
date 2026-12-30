@@ -551,22 +551,79 @@ priv fn keep_shown(mut r: Renderer, move next: Grid) {
     }
 }
 
+priv fn copy_row(mut g: Grid, dst: u16, src: u16) {
+    for c in 0u16..g.size.cols {
+        set_cell(mut g, dst, c, cell_at(g, src, c))
+    }
+}
+
+priv fn blank_row(mut g: Grid, row: u16) {
+    for c in 0u16..g.size.cols {
+        set_cell(mut g, row, c, blank_cell())
+    }
+}
+
+priv fn scroll_shown(mut g: Grid, hint: Scroll) {
+    let row = hint.top
+    while row < hint.bottom {
+        if row + hint.n < hint.bottom {
+            copy_row(mut g, row, row + hint.n)
+        } else {
+            blank_row(mut g, row)
+        }
+        row = row + 1
+    }
+}
+
+priv fn scroll_valid(size: Size, hint: Scroll) -> bool {
+    hint.top < hint.bottom && hint.bottom <= size.rows && hint.n >= 1 && hint.n < hint.bottom - hint.top
+}
+
+priv fn frame_scroll(mut r: Renderer, mut out: Vec<u8>, mut pen: Pen, hint: Option<Scroll>, size: Size, cleared: bool) {
+    let .Some(h) = hint else { return }
+    if !scroll_valid(size, h) { return }
+    put_csi(mut out)
+    put_num(mut out, (h.top + 1).to_u64())
+    out.push(0x3B)
+    put_num(mut out, h.bottom.to_u64())
+    out.push(0x72)
+    put_csi(mut out)
+    put_num(mut out, h.n.to_u64())
+    out.push(0x53)
+    put_csi(mut out)
+    out.push(0x72)
+    pen.known = false
+    if !cleared { scroll_shown(mut r.shown, h) }
+}
+
+priv fn reset_full_tables(mut r: Renderer) {
+    if r.tables.styles.len() < MAX_STYLES && r.tables.clusters.len() < MAX_CLUSTERS { return }
+    r.tables = Tables.empty()
+    r.fresh = true
+}
+
 /// Blank renderer of `size`. The next frame is fresh.
 pub fn Renderer.blank(size: Size) -> Renderer {
     Renderer { shown: Grid.blank(size), cursor: home_cursor(), tables: Tables.empty(), fresh: true }
 }
 
+/// Forgets the terminal's state. The next frame repaints everything.
+pub fn Renderer.invalidate(mut r: Renderer) {
+    r.fresh = true
+}
+
 /// Appends the update to `out` and keeps `next` as the shown grid. Appends nothing if nothing changed.
 pub fn Renderer.frame(mut r: Renderer, move next: Grid, cursor: Cursor, hint: Option<Scroll>, caps: TermCaps, mut out: Vec<u8>) {
-    let _ = hint
     let fresh = r.fresh || r.shown.size.rows != next.size.rows || r.shown.size.cols != next.size.cols
     if !fresh && grids_equal(r.shown, next) && r.cursor == cursor {
         keep_shown(mut r, move next)
+        reset_full_tables(mut r)
         return
     }
     let pen = blank_pen(r.cursor.visible)
     hide_or_sync(mut out, mut pen, caps)
     let cleared = frame_fresh(mut out, mut pen, fresh)
+    frame_scroll(mut r, mut out, mut pen, hint, next.size, cleared)
     paint_rows(r.tables, mut out, mut pen, r.shown, next, cleared)
     set_style(mut out, mut pen, default_style())
     frame_cursor(mut out, mut pen, cursor)
@@ -574,4 +631,5 @@ pub fn Renderer.frame(mut r: Renderer, move next: Grid, cursor: Cursor, hint: Op
     keep_shown(mut r, move next)
     r.cursor = cursor
     r.fresh = false
+    reset_full_tables(mut r)
 }

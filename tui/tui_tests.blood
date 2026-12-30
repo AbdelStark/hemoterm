@@ -135,6 +135,22 @@ test "grid fill writes spaces in the given style" {
     assert_grid_invariants(g, t)
 }
 
+test "grid fill over a wide glyph blanks the other half" {
+    let g = Grid.blank(Size { rows: 1, cols: 6 })
+    let t = Tables.empty()
+    Grid.put(mut g, mut t, 0, 1, 6, "中", default_style())
+    Grid.fill(mut g, mut t, 0, 1, 2, indexed_style(2))
+    assert cell_at(g, 0, 1).glyph == 32
+    assert cell_at(g, 0, 2).kind == 1
+    assert cell_at(g, 0, 2).glyph == 32
+    Grid.put(mut g, mut t, 0, 1, 6, "中", default_style())
+    Grid.fill(mut g, mut t, 0, 2, 3, indexed_style(2))
+    assert cell_at(g, 0, 1).kind == 1
+    assert cell_at(g, 0, 1).glyph == 32
+    assert cell_at(g, 0, 2).glyph == 32
+    assert_grid_invariants(g, t)
+}
+
 test "grid unsafe scalars become replacement" {
     let g = Grid.blank(Size { rows: 1, cols: 8 })
     let t = Tables.empty()

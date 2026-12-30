@@ -1,0 +1,189 @@
+namespace hemoterm.tui
+
+fn markdown_status() -> Status {
+    Status {
+        model: "model-a",
+        tokens_in: 12,
+        tokens_out: 34,
+        branch: "main",
+        fuel_left: Option.Some(9),
+        mode: "ask",
+    }
+}
+
+fn markdown_assistant(text: str, done: bool) -> Block {
+    Block.Assistant { text: text.clone(), done }
+}
+
+fn markdown_view(text: str, done: bool) -> View {
+    let blocks = Vec.new<Block>()
+    blocks.push(markdown_assistant(text, done))
+    View {
+        blocks,
+        scroll: ScrollPos.Tail,
+        editor: Editor.new(),
+        overlay: Overlay.None,
+        status: markdown_status(),
+    }
+}
+
+fn markdown_paint(rows: u16, cols: u16, text: str, done: bool) -> (Grid, Tables) {
+    let g = Grid.blank(Size { rows, cols })
+    let t = Tables.empty()
+    let cache = LineCache.new()
+    let _ = draw(markdown_view(text, done), mut cache, mut g, mut t)
+    (g, t)
+}
+
+fn markdown_row(g: Grid, t: Tables, row: u16) -> str {
+    layout_trim(layout_test_row(g, t, row))
+}
+
+fn markdown_cell_style(g: Grid, t: Tables, row: u16, col: u16) -> Style {
+    Tables.style(t, Grid.cell(g, row, col).style_ix())
+}
+
+fn markdown_chunk_cuts(text: str, mut rng: std.rand.Rng) -> Vec<u64> {
+    let cuts = Vec.new<u64>()
+    if text.is_empty() {
+        cuts.push(0)
+        return cuts
+    }
+    let at: u64 = 0
+    while at < text.len() {
+        let remain = std.text.grapheme_count(text[at..text.len()])
+        let step = if remain <= 1 { 1 } else { 1 + rng.below(remain) }
+        let next = markdown_advance_chars(text, at, step)
+        cuts.push(next)
+        at = next
+    }
+    cuts
+}
+
+fn markdown_advance_chars(text: str, from: u64, steps: u64) -> u64 {
+    let p = from
+    let i: u64 = 0
+    while i < steps && p < text.len() {
+        p = std.text.next_grapheme(text, p)
+        i = i + 1
+    }
+    p
+}
+
+fn markdown_cached_lines(cache: LineCache) -> Vec<MdLine> {
+    for i in 0u64..cache.entries.len() {
+        let .Some(entry) = cache.entries.get_view(i) else { continue }
+        if entry.block == 0 { return entry.lines.clone() }
+    }
+    Vec.new<MdLine>()
+}
+
+fn markdown_stream_eq(text: str, cols: u16, seed: u64, expected: Vec<MdLine>) -> bool {
+    let rng = std.rand.seeded(seed)
+    let cuts = markdown_chunk_cuts(text, mut rng)
+    let lines = Vec.new<MdLine>()
+    let closed: u64 = 0
+    let closed_lines: u64 = 0
+    for i in 0u64..cuts.len() {
+        let .Some(at) = cuts.get_cloned(i) else { continue }
+        let piece = if at == 0 { "" } else { text[0..at] }
+        let prefix = Vec.new<MdLine>()
+        let reuse = closed <= piece.len()
+        if reuse {
+            let n = if closed_lines < lines.len() { closed_lines } else { lines.len() }
+            for k in 0u64..n {
+                let .Some(line) = lines.get_cloned(k) else { break }
+                prefix.push(line)
+            }
+        }
+        let use_closed = if reuse { closed } else { 0 }
+        let parsed = markdown_parse(piece, cols, use_closed, move prefix, false)
+        lines = parsed.lines
+        closed = parsed.closed
+        closed_lines = parsed.closed_lines
+    }
+    if closed > text.len() { return false }
+    markdown_lines_eq(markdown_oneshot(text, cols), expected)
+}
+
+fn markdown_paras(n: u64, open: str) -> str {
+    let out = ""
+    for i in 0u64..n {
+        out.push("closed paragraph ")
+        std.text.push_u64(mut out, i)
+        out.push("\n\n")
+    }
+    out.push(open)
+    out
+}
+
+test "markdown snapshots for each block type" {
+    let (g, t) = markdown_paint(24, 80, "# Title\n\nhello **bold** and *em* and `code`\n\n- one\n- two\n\n> quoted\n\n```\nfn x = 1\n```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n<div>raw</div>\n\nsee [docs](https://ex)\n", true)
+    assert markdown_row(g, t, 0) == "Title"
+    assert markdown_cell_style(g, t, 0, 0).attrs & 1 == 1
+    assert markdown_row(g, t, 1) == ""
+    assert markdown_row(g, t, 2) == "hello bold and em and code"
+    assert markdown_cell_style(g, t, 2, 6).attrs & 1 == 1
+    assert markdown_cell_style(g, t, 2, 15).attrs & 4 == 4
+    let code = markdown_cell_style(g, t, 2, 22)
+    assert code.fg is .Indexed { n: 6 }
+    assert markdown_row(g, t, 3) == ""
+    assert markdown_row(g, t, 4) == "- one"
+    assert markdown_row(g, t, 5) == "- two"
+    assert markdown_row(g, t, 6) == ""
+    assert markdown_row(g, t, 7) == "| quoted"
+    assert markdown_row(g, t, 8) == ""
+    assert markdown_row(g, t, 9) == "fn x = 1"
+    assert markdown_cell_style(g, t, 9, 0).fg is .Indexed { n: 6 }
+    assert markdown_row(g, t, 10) == ""
+    assert markdown_row(g, t, 11) == "| a | b |"
+    assert markdown_row(g, t, 12) == "| 1 | 2 |"
+    assert markdown_row(g, t, 13) == ""
+    assert markdown_row(g, t, 14) == "<div>raw</div>"
+    assert markdown_row(g, t, 15) == ""
+    assert markdown_row(g, t, 16) == "see docs (https://ex)"
+}
+
+test "markdown code block clips with > in the last column" {
+    let (g, t) = markdown_paint(8, 20, "```\nabcdefghijklmnopqrstuvwxyz\n```\n", true)
+    assert markdown_row(g, t, 0) == "abcdefghijklmnopqrs>"
+    assert markdown_cell_style(g, t, 0, 19).fg is .Indexed { n: 6 }
+}
+
+test "markdown delta parsed bytes stay bounded as the message grows" {
+    let cache = LineCache.new()
+    let short = markdown_paras(4, "open tail")
+    let g = Grid.blank(Size { rows: 24, cols: 80 })
+    let t = Tables.empty()
+    let _ = draw(markdown_view(short, false), mut cache, mut g, mut t)
+    let grown_short = markdown_paras(4, "open tail!")
+    let _ = draw(markdown_view(grown_short, false), mut cache, mut g, mut t)
+    let short_delta = cache.parsed
+    let cache2 = LineCache.new()
+    let long = markdown_paras(40, "open tail")
+    let _ = draw(markdown_view(long, false), mut cache2, mut g, mut t)
+    let grown_long = markdown_paras(40, "open tail!")
+    let _ = draw(markdown_view(grown_long, false), mut cache2, mut g, mut t)
+    let long_delta = cache2.parsed
+    assert short_delta > 0
+    assert long_delta > 0
+    assert long_delta <= short_delta + 8
+    assert long_delta < long.len() / 2
+}
+
+test "markdown INV-MD CommonMark examples with 100 random chunkings" {
+    let examples = markdown_examples()
+    assert examples.len() == 652
+    for i in 0u64..examples.len() {
+        let .Some(owned) = examples.get_cloned(i) else { assert false }
+        let expected = markdown_oneshot(owned, 80)
+        for k in 0u64..100 {
+            assert markdown_stream_eq(owned, 80, i * 1000 + k + 1, expected)
+        }
+        let cache = LineCache.new()
+        let g = Grid.blank(Size { rows: 24, cols: 80 })
+        let t = Tables.empty()
+        let _ = draw(markdown_view(owned, true), mut cache, mut g, mut t)
+        assert markdown_lines_eq(markdown_cached_lines(cache), expected)
+    }
+}

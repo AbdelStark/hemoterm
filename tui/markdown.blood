@@ -1,0 +1,575 @@
+namespace hemoterm.tui
+
+priv struct MdRun { text: str, style: Style }
+priv struct MdLine { runs: Vec<MdRun>, clip: bool }
+@derive(Copy) priv struct MdList { marker: u64 }
+priv struct MdParse { lines: Vec<MdLine>, closed: u64, closed_lines: u64, parsed: u64 }
+
+priv struct MdBuild {
+    cols: u16
+    lines: Vec<MdLine>
+    runs: Vec<MdRun>
+    col: u64
+    quote: u64
+    lists: Vec<MdList>
+    clip: bool
+    line_open: bool
+    style: Style
+    stack: Vec<Style>
+    link_dest: str
+    in_link: bool
+    hang: str
+}
+
+priv fn markdown_utf8(bytes: [u8]) -> str {
+    std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => "\u{FFFD}" }
+}
+
+priv fn markdown_code_style() -> Style {
+    Style { fg: Color.Indexed { n: 6 }, bg: Color.Default, attrs: 0 }
+}
+
+priv fn markdown_plain_line(text: str) -> MdLine {
+    let runs = Vec.new<MdRun>()
+    if !text.is_empty() { runs.push(MdRun { text: text.clone(), style: default_style() }) }
+    MdLine { runs, clip: false }
+}
+
+priv fn markdown_lines_eq(a: Vec<MdLine>, b: Vec<MdLine>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() {
+        let .Some(left) = a.get_view(i) else { return false }
+        let .Some(right) = b.get_view(i) else { return false }
+        if left.clip != right.clip { return false }
+        if left.runs.len() != right.runs.len() { return false }
+        for j in 0u64..left.runs.len() {
+            let .Some(lr) = left.runs.get_view(j) else { return false }
+            let .Some(rr) = right.runs.get_view(j) else { return false }
+            if lr.text != rr.text || lr.style != rr.style { return false }
+        }
+    }
+    true
+}
+
+priv fn markdown_oneshot(text: str, cols: u16) -> Vec<MdLine> {
+    markdown_parse(text, cols, 0, Vec.new<MdLine>(), true).lines
+}
+
+priv fn markdown_parse(text: str, cols: u16, closed: u64, move prefix: Vec<MdLine>, done: bool) -> MdParse {
+    let width = if cols < 1 { 1 } else { cols }
+    let start = if closed > text.len() { text.len() } else { closed }
+    let from = if done { 0 } else { start }
+    let parsed = if done { text.len() } else { text.len() - from }
+    let build = markdown_build(width, if done { Vec.new<MdLine>() } else { prefix })
+    let src = if from >= text.len() { "" } else if from == 0 { text } else { text[from..text.len()] }
+    let stream = md.EventStream.new(md.Flavor.Gfm)
+    let feed_closed = from
+    if !src.is_empty() {
+        stream.feed(std.bytes.of_str(src).view_of()) { batch, mut inlines =>
+            markdown_batch(mut build, batch, mut inlines)
+            if !done {
+                let end = markdown_batch_end(batch)
+                if from + end > feed_closed { feed_closed = from + end }
+            }
+        }
+    }
+    let closed_lines = markdown_ready_lines(build)
+    if !src.is_empty() || done {
+        stream.finish() { batch, mut inlines =>
+            markdown_batch(mut build, batch, mut inlines)
+        }
+    }
+    markdown_flush(mut build)
+    if done {
+        return MdParse { lines: build.lines, closed: text.len(), closed_lines: build.lines.len(), parsed }
+    }
+    MdParse { lines: build.lines, closed: feed_closed, closed_lines, parsed }
+}
+
+priv fn markdown_build(cols: u16, move lines: Vec<MdLine>) -> MdBuild {
+    MdBuild {
+        cols,
+        lines,
+        runs: Vec.new<MdRun>(),
+        col: 0,
+        quote: 0,
+        lists: Vec.new<MdList>(),
+        clip: false,
+        line_open: false,
+        style: default_style(),
+        stack: Vec.new<Style>(),
+        link_dest: "",
+        in_link: false,
+        hang: "",
+    }
+}
+
+priv fn markdown_ready_lines(build: MdBuild) -> u64 {
+    build.lines.len() + if build.line_open { 1 } else { 0 }
+}
+
+priv fn markdown_batch_end(batch: md.Batch) -> u64 {
+    let end: u64 = 0
+    for i in 0u64..batch.sources.len() {
+        if batch.sources[i].end > end { end = batch.sources[i].end }
+    }
+    end
+}
+
+priv fn markdown_batch(mut build: MdBuild, batch: md.Batch, mut inlines: md.Inlines) {
+    for i in 0u64..batch.events.len() {
+        markdown_event(mut build, batch, mut inlines, i)
+    }
+}
+
+priv fn markdown_event(mut build: MdBuild, batch: md.Batch, mut inlines: md.Inlines, i: u64) {
+    let ev = batch.events[i]
+    if ev is .Quote { count } {
+        if build.quote == 0 && build.lists.is_empty() { markdown_gap(mut build) }
+        build.quote = build.quote + count
+        return
+    }
+    if ev is .EndQuote { count } {
+        markdown_flush(mut build)
+        if build.quote >= count { build.quote = build.quote - count } else { build.quote = 0 }
+        return
+    }
+    if ev is .Item { kind, position, task } {
+        markdown_item(mut build, kind, position, task)
+        return
+    }
+    if ev is .EndItem {
+        markdown_flush(mut build)
+        build.hang = ""
+        return
+    }
+    if ev is .EndList { kind, count } {
+        let _ = kind
+        markdown_flush(mut build)
+        build.hang = ""
+        let n = count
+        while n > 0 && !build.lists.is_empty() {
+            let _ = build.lists.pop() catch { NotFound => MdList { marker: 0 } }
+            n = n - 1
+        }
+        return
+    }
+    if ev is .Heading { level, text } {
+        let _ = level
+        markdown_gap(mut build)
+        markdown_push_style(mut build, markdown_with_bold(build.style))
+        markdown_inlines(mut build, mut inlines, md.Span.slice(text, batch.text), false)
+        markdown_pop_style(mut build)
+        markdown_flush(mut build)
+        return
+    }
+    if ev is .Para { text, parent } {
+        if parent is .None { markdown_gap(mut build) }
+        markdown_inlines(mut build, mut inlines, md.Span.slice(text, batch.text), false)
+        markdown_flush(mut build)
+        return
+    }
+    if ev is .Rule {
+        markdown_gap(mut build)
+        markdown_rule(mut build)
+        return
+    }
+    if ev is .Code { info, text } {
+        let _ = info
+        markdown_gap(mut build)
+        markdown_code(mut build, md.Span.slice(text, batch.text))
+        return
+    }
+    if ev is .Raw { text } {
+        markdown_gap(mut build)
+        markdown_raw(mut build, md.Span.slice(text, batch.text))
+        return
+    }
+    if ev is .Table { text, layout } {
+        markdown_gap(mut build)
+        markdown_table(mut build, mut inlines, batch, text, layout)
+    }
+}
+
+priv fn markdown_item(mut build: MdBuild, kind: md.ListKind, position: md.ItemPosition, task: md.TaskState) {
+    markdown_flush(mut build)
+    if build.lists.is_empty() && build.quote == 0 { markdown_gap(mut build) }
+    let marker = markdown_marker(kind, task)
+    if position is .First { fit } {
+        let _ = fit
+        build.lists.push(MdList { marker: markdown_width(marker) })
+    } else if !build.lists.is_empty() {
+        let _ = build.lists.pop() catch { NotFound => MdList { marker: 0 } }
+        build.lists.push(MdList { marker: markdown_width(marker) })
+    }
+    build.hang = marker
+}
+
+priv fn markdown_marker(kind: md.ListKind, task: md.TaskState) -> str {
+    let out = ""
+    if kind is .Ordered { start } {
+        std.text.push_u64(mut out, start)
+        out.push(". ")
+    } else {
+        out.push("- ")
+    }
+    if task is .Checked { out.push("[x] ") }
+    if task is .Unchecked { out.push("[ ] ") }
+    out
+}
+
+priv fn markdown_gap(mut build: MdBuild) {
+    if build.lines.is_empty() { return }
+    markdown_flush(mut build)
+    let .Some(last) = build.lines.get_view(build.lines.len() - 1) else { return }
+    if last.runs.is_empty() { return }
+    build.lines.push(markdown_plain_line(""))
+}
+
+priv fn markdown_rule(mut build: MdBuild) {
+    markdown_open(mut build)
+    let i: u16 = 0
+    while i < build.cols {
+        markdown_put(mut build, "-", default_style())
+        i = i + 1
+    }
+    markdown_flush(mut build)
+}
+
+priv fn markdown_code(mut build: MdBuild, bytes: [u8]) {
+    let text = markdown_utf8(bytes)
+    let rows = text.lines()
+    if rows.is_empty() {
+        build.clip = true
+        markdown_open(mut build)
+        markdown_flush(mut build)
+        build.clip = false
+        return
+    }
+    for i in 0u64..rows.len() {
+        let .Some(line) = rows.get_view(i) else { continue }
+        build.clip = true
+        markdown_open(mut build)
+        markdown_write(mut build, line.clone(), markdown_code_style())
+        markdown_flush(mut build)
+        build.clip = false
+    }
+}
+
+priv fn markdown_raw(mut build: MdBuild, bytes: [u8]) {
+    let text = markdown_utf8(bytes)
+    let rows = text.lines()
+    if rows.is_empty() {
+        markdown_open(mut build)
+        markdown_flush(mut build)
+        return
+    }
+    for i in 0u64..rows.len() {
+        let .Some(line) = rows.get_view(i) else { continue }
+        markdown_open(mut build)
+        markdown_write(mut build, line.clone(), default_style())
+        markdown_flush(mut build)
+    }
+}
+
+priv fn markdown_table(mut build: MdBuild, mut inlines: md.Inlines, batch: md.Batch, text: md.Span, layout: md.TableLayout) {
+    let table = md.Span.slice(text, batch.text)
+    markdown_table_header(mut build, mut inlines, batch, table, layout)
+    if layout.body >= table.len() { return }
+    let body = markdown_utf8(table[layout.body..table.len()])
+    let rows = body.lines()
+    for i in 0u64..rows.len() {
+        let .Some(row) = rows.get_view(i) else { continue }
+        if row.is_empty() { continue }
+        markdown_table_body(mut build, mut inlines, row.clone())
+    }
+}
+
+priv fn markdown_table_header(mut build: MdBuild, mut inlines: md.Inlines, batch: md.Batch, table: [u8], layout: md.TableLayout) {
+    markdown_open(mut build)
+    markdown_put(mut build, "|", default_style())
+    for c in layout.start..layout.end {
+        markdown_put(mut build, " ", default_style())
+        if c < batch.columns.len() {
+            let col = batch.columns[c]
+            markdown_inlines(mut build, mut inlines, md.Span.slice(col.cell, table), true)
+        }
+        markdown_put(mut build, " |", default_style())
+    }
+    markdown_flush(mut build)
+}
+
+priv fn markdown_table_body(mut build: MdBuild, mut inlines: md.Inlines, row: str) {
+    let spans = Vec.new<md.Span>()
+    md.split_table_row(std.bytes.of_str(row).view_of(), mut spans)
+    markdown_open(mut build)
+    markdown_put(mut build, "|", default_style())
+    for i in 0u64..spans.len() {
+        markdown_put(mut build, " ", default_style())
+        let .Some(span) = spans.get_cloned(i) else { continue }
+        markdown_inlines(mut build, mut inlines, md.Span.slice(span, std.bytes.of_str(row).view_of()), true)
+        markdown_put(mut build, " |", default_style())
+    }
+    markdown_flush(mut build)
+}
+
+priv fn markdown_inlines(mut build: MdBuild, mut inlines: md.Inlines, bytes: [u8], cell: bool) {
+    if cell {
+        inlines.parse_cell(bytes) { inline => markdown_inline(mut build, inline) }
+    } else {
+        inlines.parse(bytes) { inline => markdown_inline(mut build, inline) }
+    }
+}
+
+priv fn markdown_inline(mut build: MdBuild, inline: md.Inline) {
+    if inline is .Text { text } {
+        markdown_bytes(mut build, text, build.style)
+        return
+    }
+    if inline is .Code { text } {
+        markdown_bytes(mut build, text, markdown_with_code(build.style))
+        return
+    }
+    if inline is .Html { text } {
+        markdown_bytes(mut build, text, build.style)
+        return
+    }
+    if inline is .Autolink { kind, text, safe } {
+        let _ = kind
+        let _ = safe
+        markdown_bytes(mut build, text, build.style)
+        return
+    }
+    if inline is .Open { tag } {
+        markdown_push_style(mut build, markdown_tag_style(build.style, tag))
+        return
+    }
+    if inline is .Close { tag } {
+        let _ = tag
+        markdown_pop_style(mut build)
+        return
+    }
+    if inline is .Link { dest, title, safe } {
+        let _ = title
+        let _ = safe
+        build.in_link = true
+        build.link_dest = markdown_utf8(dest)
+        return
+    }
+    if inline is .EndLink {
+        if build.in_link {
+            markdown_write(mut build, " (", default_style())
+            markdown_write(mut build, build.link_dest.clone(), default_style())
+            markdown_write(mut build, ")", default_style())
+        }
+        build.in_link = false
+        build.link_dest = ""
+        return
+    }
+    if inline is .Image { dest, title, safe } {
+        let _ = dest
+        let _ = title
+        let _ = safe
+        return
+    }
+    if inline is .EndImage { return }
+    if inline is .Break { kind } {
+        if kind is .Hard {
+            markdown_flush(mut build)
+        } else {
+            markdown_write(mut build, " ", build.style)
+        }
+    }
+}
+
+priv fn markdown_bytes(mut build: MdBuild, bytes: [u8], style: Style) {
+    markdown_write(mut build, markdown_utf8(bytes), style)
+}
+
+priv fn markdown_tag_style(style: Style, tag: md.Tag) -> Style {
+    let next = style
+    if tag is .Strong { next.attrs = next.attrs | 1 }
+    if tag is .Em { next.attrs = next.attrs | 4 }
+    if tag is .Del { next.attrs = next.attrs | 32 }
+    next
+}
+
+priv fn markdown_with_bold(style: Style) -> Style {
+    Style { fg: style.fg, bg: style.bg, attrs: style.attrs | 1 }
+}
+
+priv fn markdown_with_code(style: Style) -> Style {
+    Style { fg: Color.Indexed { n: 6 }, bg: style.bg, attrs: style.attrs }
+}
+
+priv fn markdown_push_style(mut build: MdBuild, style: Style) {
+    build.stack.push(build.style)
+    build.style = style
+}
+
+priv fn markdown_pop_style(mut build: MdBuild) {
+    build.style = build.stack.pop() catch { NotFound => default_style() }
+}
+
+priv fn markdown_open(mut build: MdBuild) {
+    if build.line_open { return }
+    build.line_open = true
+    build.runs = Vec.new<MdRun>()
+    build.col = 0
+    markdown_prefix(mut build)
+}
+
+priv fn markdown_prefix(mut build: MdBuild) {
+    let q: u64 = 0
+    while q < build.quote {
+        markdown_put_raw(mut build, "|", default_style())
+        markdown_put_raw(mut build, " ", default_style())
+        q = q + 1
+    }
+    let i: u64 = 0
+    while i + 1 < build.lists.len() {
+        let .Some(item) = build.lists.get_view(i) else { break }
+        markdown_spaces(mut build, item.marker)
+        i = i + 1
+    }
+    if !build.hang.is_empty() {
+        markdown_put_raw(mut build, build.hang.clone(), default_style())
+        build.hang = markdown_spaces_str(markdown_width(build.hang))
+    } else if !build.lists.is_empty() {
+        let .Some(item) = build.lists.get_view(build.lists.len() - 1) else { return }
+        markdown_spaces(mut build, item.marker)
+    }
+}
+
+priv fn markdown_spaces(mut build: MdBuild, n: u64) {
+    markdown_put_raw(mut build, markdown_spaces_str(n), default_style())
+}
+
+priv fn markdown_spaces_str(n: u64) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < n {
+        out.push(" ")
+        i = i + 1
+    }
+    out
+}
+
+priv fn markdown_write(mut build: MdBuild, text: str, style: Style) {
+    markdown_open(mut build)
+    let p: u64 = 0
+    while p < text.len() {
+        if text.byte(p) == 10 {
+            markdown_flush(mut build)
+            markdown_open(mut build)
+            p = p + 1
+            continue
+        }
+        let end = std.text.next_grapheme(text, p)
+        markdown_put(mut build, text[p..end].clone(), style)
+        p = end
+    }
+}
+
+priv fn markdown_put(mut build: MdBuild, text: str, style: Style) {
+    markdown_open(mut build)
+    let w = markdown_width(text)
+    if build.clip {
+        if build.col + w > build.cols.to_u64() {
+            markdown_clip_mark(mut build)
+            return
+        }
+        markdown_put_raw(mut build, text, style)
+        return
+    }
+    if build.col > 0 && build.col + w > build.cols.to_u64() {
+        markdown_flush(mut build)
+        markdown_open(mut build)
+    }
+    markdown_put_raw(mut build, text, style)
+}
+
+priv fn markdown_clip_mark(mut build: MdBuild) {
+    if build.cols == 0 { return }
+    let mark_col = build.cols.to_u64() - 1
+    if build.col > mark_col {
+        markdown_trim_col(mut build, mark_col)
+    }
+    while build.col < mark_col {
+        markdown_put_raw(mut build, " ", markdown_code_style())
+    }
+    markdown_put_raw(mut build, ">", markdown_code_style())
+}
+
+priv fn markdown_trim_col(mut build: MdBuild, limit: u64) {
+    let kept = Vec.new<MdRun>()
+    let col: u64 = 0
+    for i in 0u64..build.runs.len() {
+        let .Some(run) = build.runs.get_view(i) else { continue }
+        let p: u64 = 0
+        let text = ""
+        while p < run.text.len() {
+            let end = std.text.next_grapheme(run.text, p)
+            let piece = run.text[p..end].clone()
+            let w = markdown_width(piece)
+            if col + w > limit { break }
+            text.push(piece)
+            col = col + w
+            p = end
+        }
+        if !text.is_empty() { kept.push(MdRun { text, style: run.style }) }
+        if col >= limit { break }
+    }
+    build.runs = kept
+    build.col = col
+}
+
+priv fn markdown_put_raw(mut build: MdBuild, text: str, style: Style) {
+    if text.is_empty() { return }
+    if !build.runs.is_empty() {
+        let last = build.runs.len() - 1
+        let .Some(run) = build.runs.get_view(last) else { return }
+        if run.style == style {
+            let joined = run.text.clone()
+            joined.push(text)
+            let _ = build.runs.pop() catch { NotFound => MdRun { text: "", style: default_style() } }
+            build.runs.push(MdRun { text: joined, style })
+            build.col = build.col + markdown_width(text)
+            return
+        }
+    }
+    build.runs.push(MdRun { text: text.clone(), style })
+    build.col = build.col + markdown_width(text)
+}
+
+priv fn markdown_flush(mut build: MdBuild) {
+    if !build.line_open { return }
+    if build.clip && build.col > build.cols.to_u64() { markdown_clip_mark(mut build) }
+    build.lines.push(MdLine { runs: build.runs, clip: build.clip })
+    build.runs = Vec.new<MdRun>()
+    build.col = 0
+    build.line_open = false
+}
+
+priv fn markdown_width(text: str) -> u64 {
+    let w: u64 = 0
+    let p: u64 = 0
+    while p < text.len() {
+        let end = std.text.next_grapheme(text, p)
+        w = w + cluster_width(text[p..end].clone()).to_u64()
+        p = end
+    }
+    w
+}
+
+priv fn markdown_paint_row(mut g: Grid, mut t: Tables, row: u16, cols: u16, line: MdLine) {
+    let col: u16 = 0
+    for i in 0u64..line.runs.len() {
+        let .Some(run) = line.runs.get_view(i) else { continue }
+        if col >= cols { break }
+        col = Grid.put(mut g, mut t, row, col, cols, run.text, run.style)
+    }
+    if col < cols {
+        Grid.fill(mut g, mut t, row, col, cols, default_style())
+    }
+}

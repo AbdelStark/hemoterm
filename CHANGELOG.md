@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Prompt editor: cluster-safe insertion, deletion, movement, history, and 1 to 8 row painting.
 - Screen layout: status bar, editor, overlay and transcript regions, with a minimum size message.
 - Transcript: line cache, tail and paged positions, notices and user blocks, and a scroll hint.
+- Streaming markdown: headings, lists, quotes, tables, clipped code blocks, and a final one-shot pass.
 
 ## [0.1.0-alpha.1] - 2026-12-30
 

@@ -351,9 +351,9 @@ pub fn Grid.fill(mut g: Grid, mut t: Tables, row: u16, col: u16, limit: u16, sty
     let c = col
     while c < stop {
         write_glyph(mut g, row, c, 1, 32, style_ix)
-        repair_breaks(mut g, t, row)
         c = c + 1
     }
+    if col < stop { repair_breaks(mut g, t, row) }
 }
 
 /// Width of one grapheme cluster, 1 or 2. Width 0 becomes 1.

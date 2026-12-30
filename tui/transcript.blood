@@ -5,6 +5,7 @@ priv const MAX_CACHE_LINES: u64 = 20000
 @derive(Copy) priv struct TranscriptPlace { start_block: u64, start_line: u64, below: u64 }
 
 priv fn transcript_draw(v: View, mut cache: LineCache, mut g: Grid, mut t: Tables, height: u16, cols: u16) -> (Option<Scroll>, u64) {
+    cache.parsed = 0
     cache_drop_width(mut cache, cols)
     cache_drop_gone(mut cache, v.blocks.len())
     let place = transcript_place(v.blocks, v.scroll, mut cache, height, cols)
@@ -88,8 +89,8 @@ priv fn transcript_paint(blocks: Vec<Block>, cache: LineCache, mut g: Grid, mut 
     let line = place.start_line
     for row in 0u16..height {
         if block >= blocks.len() { break }
-        let text = cache_line(cache, block, line)
-        editor_paint_row(mut g, mut t, row, cols, text)
+        let line_data = cache_line(cache, block, line)
+        markdown_paint_row(mut g, mut t, row, cols, line_data)
         line = line + 1
         if line >= cache_lines(cache, block) {
             block = block + 1
@@ -140,9 +141,10 @@ priv fn cache_ensure(blocks: Vec<Block>, mut cache: LineCache, i: u64, cols: u16
     let rev = transcript_rev(block)
     let found = cache_find(cache, i, cols, rev)
     if found is .Some(n) { return n }
-    let lines = transcript_layout(block, cols)
-    let n = lines.len()
-    cache_store(mut cache, i, cols, rev, lines)
+    let laid = transcript_layout(block, cols, cache, i)
+    cache.parsed = cache.parsed + laid.parsed
+    let n = laid.lines.len()
+    cache_store(mut cache, i, cols, rev, laid)
     n
 }
 
@@ -156,13 +158,22 @@ priv fn cache_find(cache: LineCache, block: u64, width: u16, rev: u64) -> Option
     Option.None
 }
 
-priv fn cache_store(mut cache: LineCache, block: u64, width: u16, rev: u64, move lines: Vec<str>) {
+priv fn cache_store(mut cache: LineCache, block: u64, width: u16, rev: u64, move laid: TranscriptLaid) {
     let kept = Vec.new<CachedBlock>()
     for i in 0u64..cache.entries.len() {
         let .Some(entry) = cache.entries.get_cloned(i) else { continue }
         if entry.block != block { kept.push(entry) }
     }
-    kept.push(CachedBlock { block, width, rev, lines })
+    kept.push(CachedBlock {
+        block,
+        width,
+        rev,
+        lines: laid.lines,
+        closed: laid.closed,
+        closed_lines: laid.closed_lines,
+        prefix_hash: laid.prefix_hash,
+        done: laid.done,
+    })
     cache.entries = kept
 }
 
@@ -174,15 +185,15 @@ priv fn cache_lines(cache: LineCache, block: u64) -> u64 {
     0
 }
 
-priv fn cache_line(cache: LineCache, block: u64, line: u64) -> str {
+priv fn cache_line(cache: LineCache, block: u64, line: u64) -> MdLine {
     for i in 0u64..cache.entries.len() {
         let .Some(entry) = cache.entries.get_view(i) else { continue }
         if entry.block == block {
-            let .Some(text) = entry.lines.get_cloned(line) else { return "" }
-            return text
+            let .Some(found) = entry.lines.get_cloned(line) else { return markdown_plain_line("") }
+            return found
         }
     }
-    ""
+    markdown_plain_line("")
 }
 
 priv fn cache_drop_width(mut cache: LineCache, width: u16) {
@@ -238,15 +249,76 @@ priv fn cache_farthest(cache: LineCache, view_block: u64) -> u64 {
     far
 }
 
-priv fn transcript_layout(block: Block, cols: u16) -> Vec<str> {
+priv struct TranscriptLaid {
+    lines: Vec<MdLine>
+    closed: u64
+    closed_lines: u64
+    prefix_hash: u64
+    parsed: u64
+    done: bool
+}
+
+priv fn transcript_layout(block: Block, cols: u16, cache: LineCache, i: u64) -> TranscriptLaid {
+    if block is .Assistant { text, done } {
+        return transcript_markdown(text, done, cols, cache, i)
+    }
     let text = transcript_text(block)
     let width = if cols < 1 { 1 } else { cols }
     let layout = editor_layout(text, 0, width)
-    let lines = Vec.new<str>()
+    let lines = Vec.new<MdLine>()
     for row in 0u64..layout.place.rows {
-        lines.push(editor_line_from(text, layout.starts, row))
+        lines.push(markdown_plain_line(editor_line_from(text, layout.starts, row)))
     }
-    lines
+    TranscriptLaid { lines, closed: 0, closed_lines: 0, prefix_hash: 0, parsed: 0, done: true }
+}
+
+priv fn transcript_markdown(text: str, done: bool, cols: u16, cache: LineCache, i: u64) -> TranscriptLaid {
+    if done {
+        let parsed = markdown_parse(text, cols, 0, Vec.new<MdLine>(), true)
+        return TranscriptLaid {
+            lines: parsed.lines,
+            closed: parsed.closed,
+            closed_lines: parsed.closed_lines,
+            prefix_hash: markdown_prefix_hash(text, parsed.closed),
+            parsed: parsed.parsed,
+            done: true,
+        }
+    }
+    let reuse = cache_reuse(cache, i, cols, text)
+    let closed = if reuse is .Some(entry) { entry.closed } else { 0 }
+    let prefix = Vec.new<MdLine>()
+    if reuse is .Some(entry) {
+        let n = if entry.closed_lines < entry.lines.len() { entry.closed_lines } else { entry.lines.len() }
+        for k in 0u64..n {
+            let .Some(line) = entry.lines.get_cloned(k) else { break }
+            prefix.push(line)
+        }
+    }
+    let parsed = markdown_parse(text, cols, closed, move prefix, false)
+    TranscriptLaid {
+        lines: parsed.lines,
+        closed: parsed.closed,
+        closed_lines: parsed.closed_lines,
+        prefix_hash: markdown_prefix_hash(text, parsed.closed),
+        parsed: parsed.parsed,
+        done: false,
+    }
+}
+
+priv fn cache_reuse(cache: LineCache, block: u64, width: u16, text: str) -> Option<CachedBlock> {
+    for i in 0u64..cache.entries.len() {
+        let .Some(entry) = cache.entries.get_cloned(i) else { continue }
+        if entry.block != block || entry.width != width || entry.done { continue }
+        if entry.closed > text.len() { continue }
+        if markdown_prefix_hash(text, entry.closed) != entry.prefix_hash { continue }
+        return Option.Some(entry)
+    }
+    Option.None
+}
+
+priv fn markdown_prefix_hash(text: str, closed: u64) -> u64 {
+    if closed == 0 || closed > text.len() { return 0 }
+    std.hash.xxh64(std.bytes.of_str(text[0..closed].clone()), 0)
 }
 
 priv fn transcript_text(block: Block) -> str {

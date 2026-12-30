@@ -32,8 +32,18 @@ pub struct LineCache {
     priv last_height: u16
     priv last_start_block: u64
     priv last_start_line: u64
+    priv parsed: u64
 }
-priv struct CachedBlock { priv block: u64, priv width: u16, priv rev: u64, priv lines: Vec<str> }
+priv struct CachedBlock {
+    priv block: u64
+    priv width: u16
+    priv rev: u64
+    priv lines: Vec<MdLine>
+    priv closed: u64
+    priv closed_lines: u64
+    priv prefix_hash: u64
+    priv done: bool
+}
 
 priv const MIN_COLS: u16 = 20
 priv const MIN_ROWS: u16 = 5
@@ -49,6 +59,7 @@ pub fn LineCache.new() -> LineCache {
         last_height: 0,
         last_start_block: 0,
         last_start_line: 0,
+        parsed: 0,
     }
 }
 

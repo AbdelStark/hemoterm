@@ -1,1 +1,37 @@
 namespace hemoterm.web
+
+priv const CELL: u64 = 8
+priv const FAIL: u32 = 4294967295
+
+priv fn load_grid(bytes: [u8], rows: u16, cols: u16) -> hemoterm.tui.Grid {
+    let cells: Vec<hemoterm.tui.Cell> = []
+    let n = rows.to_u64() * cols.to_u64()
+    for i in 0u64..n {
+        let at = i * CELL
+        cells.push(hemoterm.tui.Cell.make(
+            std.bytes.load_u32_le(bytes, at),
+            std.bytes.load_u16_le(bytes, at + 4),
+            bytes[at + 6]
+        ))
+    }
+    hemoterm.tui.Grid.load(hemoterm.tui.Size { rows, cols }, move cells)
+}
+
+/// Writes the frame that turns `prev` into `next`. Returns the byte count, or
+/// 0xFFFFFFFF if the size is outside 1..=512 by 1..=1024, a grid has the wrong
+/// length, or `out` is too short.
+@export("ht_frame")
+pub fn frame(prev: [u8], next: [u8], rows: u32, cols: u32, mut out: [u8]) -> u32 {
+    if rows < 1 || cols < 1 || rows > 512 || cols > 1024 { return FAIL }
+    let size = rows.to_u64() * cols.to_u64() * CELL
+    if prev.len() != size || next.len() != size { return FAIL }
+    let shown = load_grid(prev, rows.to_u16(), cols.to_u16())
+    let grid = load_grid(next, rows.to_u16(), cols.to_u16())
+    let cursor = hemoterm.tui.Cursor { row: 0, col: 0, visible: true }
+    let renderer = hemoterm.tui.Renderer.ready(move shown, hemoterm.tui.Tables.empty(), cursor, true)
+    let bytes: Vec<u8> = []
+    hemoterm.tui.Renderer.frame(mut renderer, move grid, cursor, Option.None, hemoterm.tui.TermCaps { sync: false }, mut bytes)
+    if bytes.len() > out.len() { return FAIL }
+    for i in 0u64..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_u32()
+}

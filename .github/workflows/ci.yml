@@ -162,6 +162,34 @@ jobs:
       - run: node tools/keys.mjs
       - run: node tools/check-license.mjs
 
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/blood/*.tar.gz
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/downloads.sha256') }}
+      - run: |
+          tools/install-blood.sh "$HOME/blood"
+          echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
+      # Clang and wasm-ld must have the same major version.
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends clang-18 lld-18
+      - run: blood build hemoterm.web --target wasm32-unknown-unknown --emit cdylib --release -o hemoterm.wasm
+        env:
+          BLOOD_CC: /usr/bin/clang-18
+          BLOOD_WASM_LD: /usr/bin/wasm-ld-18
+      - run: node --test parity/wasm.test.mjs
+      - run: node parity/wasm.mjs
+
   # Builds the site on pull requests too, and checks its links.
   site:
     runs-on: ubuntu-24.04

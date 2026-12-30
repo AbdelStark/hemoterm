@@ -10,6 +10,35 @@ You need Blood 0.0.28, Lean 4.37.0, a C compiler, and Node.js 24.
 
 Install the pinned compiler with `blood toolchain install 0.0.28`, or with `tools/install-blood.sh` as CI does. Install Lean with elan or `tools/install-lean.sh`. Both downloads are checked against `tools/downloads.sha256`.
 
+## Wasm toolchain
+
+`hemoterm.wasm` is linked with Clang and `wasm-ld` of the same LLVM major. Both need the wasm32 backend. Apple Clang does not have it.
+
+On Linux, CI installs `clang-18` and `lld-18`:
+
+```sh
+sudo apt-get install -qy --no-install-recommends clang-18 lld-18
+export BLOOD_CC=/usr/bin/clang-18
+export BLOOD_WASM_LD=/usr/bin/wasm-ld-18
+```
+
+On macOS, install Homebrew LLVM and LLD, then point the same variables at those binaries:
+
+```sh
+brew install llvm lld
+export BLOOD_CC="$(brew --prefix llvm)/bin/clang"
+export BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld"
+```
+
+Build and check the module from the repository root:
+
+```sh
+blood build hemoterm.web --target wasm32-unknown-unknown --emit cdylib --release -o hemoterm.wasm
+node parity/wasm.mjs
+```
+
+The gate fails if the import section is not empty, if the module does not instantiate with an empty import object, or if `gzip -9` exceeds `bench/budgets.json`.
+
 ## Run the gates
 
 CI runs these commands from the repository root.
@@ -40,6 +69,9 @@ node docs/check.mjs
 node tools/keys.mjs
 node tools/check-license.mjs
 node tools/release.mjs --dry-run --out /tmp/hemoterm-release
+blood build hemoterm.web --target wasm32-unknown-unknown --emit cdylib --release -o hemoterm.wasm
+node --test parity/wasm.test.mjs
+node parity/wasm.mjs
 ```
 
 ## Change isolation

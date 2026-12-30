@@ -30,4 +30,4 @@ The argument follows the reduced invariant in `docs/spec/evidence/Feasibility.le
 
 A style transition leaves the terminal pen equal to the tracked style. A write then reconstructs a single-scalar cell whose width matches its kind. Cursor tracking keeps a known position equal to the real one after each painted cell.
 
-`paintCols_sound` walks one row under the assumption that erase does not fire. `row_paint_eq` starts that walk at column 0 from a row that still shows `prev`. `frameRows_sound` repeats the walk for every row. Erase, scrolling, and the frame envelope stay out of this proof.
+`paintCols_sound` walks one row, including the erase-to-end-of-line case. `row_paint_eq` starts that walk at column 0 from a row that still shows `prev`. `frameRows_sound` repeats the walk for every row. Scrolling and the frame envelope stay out of this proof.

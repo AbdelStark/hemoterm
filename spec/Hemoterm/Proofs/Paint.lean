@@ -33,6 +33,10 @@ def rowPaintOk (row : Row) : Bool :=
 def gridPaintOk (grid : Grid) : Bool :=
   grid.cells.all rowPaintOk
 
+def tablesPrefix (base grown : Tables) : Prop :=
+  (∃ extra, grown.styles = base.styles ++ extra) ∧
+    (∃ extra, grown.clusters = base.clusters ++ extra)
+
 theorem glyphChars_scalar (tables : Tables) (cell : Cell) (h : cell.glyph < clusterBit) :
     glyphChars tables cell.glyph = [Char.ofNat cell.glyph] := by
   have : ¬ cell.glyph ≥ clusterBit := Nat.not_le_of_lt h
@@ -72,6 +76,42 @@ theorem styleAt_canonical (tables : Tables) (ix : Nat)
     (hc : stylesCanonical tables = true) (hi : ix < tables.styles.length) :
     styleAt tables (internStyle tables (styleAt tables ix)).2 = styleAt tables ix := by
   simp [internStyle_canonical tables ix hc hi]
+
+theorem internStyle_prefix (base grown : Tables) (ix : Nat)
+    (hp : tablesPrefix base grown)
+    (hc : stylesCanonical base = true)
+    (hi : ix < base.styles.length) :
+    internStyle grown (styleAt base ix) = (grown, ix) := by
+  have hfind : base.styles.findIdx? (· == styleAt base ix) = some ix := by
+    have hix := internStyle_canonical base ix hc hi
+    unfold internStyle at hix
+    split at hix
+    · rename_i i hsome
+      simp at hix
+      simpa [hix] using hsome
+    · simp at hix
+      omega
+  obtain ⟨extra, hs⟩ := hp.1
+  have hfindG : grown.styles.findIdx? (· == styleAt base ix) = some ix := by
+    rw [hs, List.findIdx?_append, hfind]
+    simp
+  simp [internStyle, hfindG]
+
+theorem styleAt_prefix (base grown : Tables) (ix : Nat)
+    (hp : tablesPrefix base grown) (hi : ix < base.styles.length) :
+    styleAt grown ix = styleAt base ix := by
+  obtain ⟨extra, hs⟩ := hp.1
+  have hiG : ix < grown.styles.length := by
+    rw [hs]
+    simp
+    omega
+  have hbase : styleAt base ix = base.styles[ix]'(hi) := by
+    simp [styleAt, List.getD, hi]
+  have hgrown : styleAt grown ix = grown.styles[ix]'(hiG) := by
+    simp [styleAt, List.getD, hiG]
+  rw [hbase, hgrown]
+  simp [hs]
+  exact List.getElem_append_left hi
 
 theorem stylesOk_at (tables : Tables) (ix : Nat)
     (hs : stylesOk tables = true) (hi : ix < tables.styles.length) :

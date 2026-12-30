@@ -6,46 +6,6 @@ open Hemoterm.Grid
 open Hemoterm.Style
 open Hemoterm.Width
 
-def tablesPrefix (base grown : Tables) : Prop :=
-  (∃ extra, grown.styles = base.styles ++ extra) ∧
-    (∃ extra, grown.clusters = base.clusters ++ extra)
-
-theorem internStyle_prefix (base grown : Tables) (ix : Nat)
-    (hp : tablesPrefix base grown)
-    (hc : stylesCanonical base = true)
-    (hi : ix < base.styles.length) :
-    internStyle grown (styleAt base ix) = (grown, ix) := by
-  have hfind : base.styles.findIdx? (· == styleAt base ix) = some ix := by
-    have hix := internStyle_canonical base ix hc hi
-    unfold internStyle at hix
-    split at hix
-    · rename_i i hsome
-      simp at hix
-      simpa [hix] using hsome
-    · simp at hix
-      omega
-  obtain ⟨extra, hs⟩ := hp.1
-  have hfindG : grown.styles.findIdx? (· == styleAt base ix) = some ix := by
-    rw [hs, List.findIdx?_append, hfind]
-    simp
-  simp [internStyle, hfindG]
-
-theorem styleAt_prefix (base grown : Tables) (ix : Nat)
-    (hp : tablesPrefix base grown) (hi : ix < base.styles.length) :
-    styleAt grown ix = styleAt base ix := by
-  obtain ⟨extra, hs⟩ := hp.1
-  have hiG : ix < grown.styles.length := by
-    rw [hs]
-    simp
-    omega
-  have hbase : styleAt base ix = base.styles[ix]'(hi) := by
-    simp [styleAt, List.getD, hi]
-  have hgrown : styleAt grown ix = grown.styles[ix]'(hiG) := by
-    simp [styleAt, List.getD, hiG]
-  rw [hbase, hgrown]
-  simp [hs]
-  exact List.getElem_append_left hi
-
 theorem applyWrite_known_row (adv : Adversary) (t : Term) (row col : Nat) (c : Char)
     (hp : t.pos = .known row col)
     (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
@@ -285,7 +245,7 @@ theorem rowPaint_ready (adv : Adversary) (t : Term) (tables : Tables) (next : Gr
 
 theorem rowPaint_run_cell (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
     (row col : Nat)
-    (htables : t.tables = tables)
+    (htables : tablesPrefix tables t.tables)
     (hcanon : stylesCanonical tables = true)
     (hstyles : stylesOk tables = true)
     (hpenOk : styleOk t.pen = true)
@@ -313,7 +273,7 @@ theorem rowPaint_run_cell (adv : Adversary) (t : Term) (tables : Tables) (pen : 
 
 theorem rowPaint_run_tail (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
     (row col : Nat)
-    (htables : t.tables = tables)
+    (htables : tablesPrefix tables t.tables)
     (hcanon : stylesCanonical tables = true)
     (hstyles : stylesOk tables = true)
     (hpenOk : styleOk t.pen = true)
@@ -396,7 +356,176 @@ theorem rowPaint_run_other_row (adv : Adversary) (t : Term) (tables : Tables) (p
         t.grid.cells.getD other []
   rw [applyWrite_other_row adv _ _ other (by rw [hrowOf]; exact hother), hready.2.1]
 
+theorem tablesPrefix_refl (tables : Tables) : tablesPrefix tables tables :=
+  ⟨⟨[], by simp⟩, ⟨[], by simp⟩⟩
+
+theorem tablesPrefix_trans (a b c : Tables)
+    (hab : tablesPrefix a b) (hbc : tablesPrefix b c) : tablesPrefix a c := by
+  obtain ⟨⟨e1, hs1⟩, ⟨c1, hc1⟩⟩ := hab
+  obtain ⟨⟨e2, hs2⟩, ⟨c2, hc2⟩⟩ := hbc
+  exact ⟨⟨e1 ++ e2, by simp [hs1, hs2, List.append_assoc]⟩,
+    ⟨c1 ++ c2, by simp [hc1, hc2, List.append_assoc]⟩⟩
+
+theorem applyWrite_prefix_of (adv : Adversary) (t : Term) (c : Char) (base : Tables)
+    (hp : tablesPrefix base t.tables) :
+    tablesPrefix base (applyWrite adv t c).tables :=
+  tablesPrefix_trans base t.tables _ hp (applyWrite_prefix adv t c)
+
+def lastWalk (prev next : Grid) (row cols c last : Nat) : Nat :=
+  if c ≥ cols then last
+  else if cellAt prev row c == cellAt next row c then lastWalk prev next row cols (c + 1) last
+  else lastWalk prev next row cols (c + 1) (c + 1)
+termination_by cols - c
+
+theorem lastWalk_ge (prev next : Grid) (row cols c last : Nat) (hc : c ≥ cols) :
+    lastWalk prev next row cols c last = last := by
+  rw [lastWalk]
+  simp [hc]
+
+theorem lastWalk_eq_cell (prev next : Grid) (row cols c last : Nat) (hc : ¬ c ≥ cols)
+    (he : (cellAt prev row c == cellAt next row c) = true) :
+    lastWalk prev next row cols c last = lastWalk prev next row cols (c + 1) last := by
+  rw [lastWalk]
+  simp [hc, he]
+
+theorem lastWalk_ne_cell (prev next : Grid) (row cols c last : Nat) (hc : ¬ c ≥ cols)
+    (he : (cellAt prev row c == cellAt next row c) = false) :
+    lastWalk prev next row cols c last = lastWalk prev next row cols (c + 1) (c + 1) := by
+  rw [lastWalk]
+  simp [hc, he]
+
+theorem lastWalk_ge_last (prev next : Grid) (row cols c last : Nat)
+    (hlast : last ≤ cols) (hcl : c ≥ cols ∨ last ≤ c) :
+    last ≤ lastWalk prev next row cols c last := by
+  induction h : cols - c generalizing c last with
+  | zero =>
+    have hc : c ≥ cols := by omega
+    rw [lastWalk_ge prev next row cols c last hc]
+    exact Nat.le_refl last
+  | succ n ih =>
+    by_cases hc : c ≥ cols
+    · rw [lastWalk_ge prev next row cols c last hc]
+      exact Nat.le_refl last
+    · have hlt : c < cols := Nat.lt_of_not_ge hc
+      have hlc : last ≤ c := by
+        cases hcl with
+        | inl hge => omega
+        | inr hle => exact hle
+      by_cases he : (cellAt prev row c == cellAt next row c) = true
+      · rw [lastWalk_eq_cell prev next row cols c last hc he]
+        exact ih (c + 1) last hlast (Or.inr (Nat.le_succ_of_le hlc)) (by omega)
+      · have he' : (cellAt prev row c == cellAt next row c) = false := by
+          cases hbeq : cellAt prev row c == cellAt next row c <;> simp_all
+        rw [lastWalk_ne_cell prev next row cols c last hc he']
+        have hge := ih (c + 1) (c + 1) (Nat.succ_le_of_lt hlt) (Or.inr (Nat.le_refl _)) (by omega)
+        omega
+
+theorem lastWalk_le (prev next : Grid) (row cols c last : Nat) (hlast : last ≤ cols) :
+    lastWalk prev next row cols c last ≤ cols := by
+  induction h : cols - c generalizing c last with
+  | zero =>
+    have hc : c ≥ cols := by omega
+    rw [lastWalk_ge prev next row cols c last hc]
+    exact hlast
+  | succ n ih =>
+    by_cases hc : c ≥ cols
+    · rw [lastWalk_ge prev next row cols c last hc]
+      exact hlast
+    · have hlt : c < cols := Nat.lt_of_not_ge hc
+      by_cases he : (cellAt prev row c == cellAt next row c) = true
+      · rw [lastWalk_eq_cell prev next row cols c last hc he]
+        exact ih (c + 1) last hlast (by omega)
+      · have he' : (cellAt prev row c == cellAt next row c) = false := by
+          cases hbeq : cellAt prev row c == cellAt next row c <;> simp_all
+        rw [lastWalk_ne_cell prev next row cols c last hc he']
+        exact ih (c + 1) (c + 1) (Nat.succ_le_of_lt hlt) (by omega)
+
+theorem lastWalk_eq (prev next : Grid) (row cols j : Nat) :
+    ∀ n c last, cols - c = n →
+      lastWalk prev next row cols c last ≤ j → j < cols → c ≤ j →
+      cellAt prev row j = cellAt next row j := by
+  intro n
+  induction n with
+  | zero =>
+    intro c last h hj hjc hcj
+    have : cols ≤ c := by omega
+    omega
+  | succ n ih =>
+    intro c last h hj hjc hcj
+    by_cases hc : c ≥ cols
+    · omega
+    · have hlt : c < cols := Nat.lt_of_not_ge hc
+      by_cases he : (cellAt prev row c == cellAt next row c) = true
+      · rw [lastWalk_eq_cell prev next row cols c last hc he] at hj
+        by_cases hjc' : j = c
+        · rw [hjc']
+          exact beq_eq he
+        · have hcj' : c + 1 ≤ j := Nat.succ_le_of_lt (Nat.lt_of_le_of_ne hcj (Ne.symm hjc'))
+          exact ih (c + 1) last (by omega) hj hjc hcj'
+      · have he' : (cellAt prev row c == cellAt next row c) = false := by
+          cases hbeq : cellAt prev row c == cellAt next row c <;> simp_all
+        rw [lastWalk_ne_cell prev next row cols c last hc he'] at hj
+        have hne : j ≠ c := by
+          intro eq
+          have hge := lastWalk_ge_last prev next row cols (c + 1) (c + 1)
+            (Nat.succ_le_of_lt hlt) (Or.inr (Nat.le_refl _))
+          rw [eq] at hj
+          omega
+        have hcj' : c + 1 ≤ j := Nat.succ_le_of_lt (Nat.lt_of_le_of_ne hcj (Ne.symm hne))
+        exact ih (c + 1) (c + 1) (by omega) hj hjc hcj'
+
+theorem lastWalk_eq' (prev next : Grid) (row cols c last j : Nat)
+    (hj : lastWalk prev next row cols c last ≤ j) (hjc : j < cols) (hcj : c ≤ j) :
+    cellAt prev row j = cellAt next row j :=
+  lastWalk_eq prev next row cols j (cols - c) c last rfl hj hjc hcj
+
+theorem rowLast_walk_ge (prev next : Grid) (row cols c last : Nat) (hc : c ≥ cols) :
+    rowLast.walk prev next row cols c last = last := by
+  rw [rowLast.walk]
+  simp [hc]
+
+theorem rowLast_walk_eq_cell (prev next : Grid) (row cols c last : Nat) (hc : ¬ c ≥ cols)
+    (he : (cellAt prev row c == cellAt next row c) = true) :
+    rowLast.walk prev next row cols c last = rowLast.walk prev next row cols (c + 1) last := by
+  rw [rowLast.walk]
+  simp [hc, he]
+
+theorem rowLast_walk_ne_cell (prev next : Grid) (row cols c last : Nat) (hc : ¬ c ≥ cols)
+    (he : (cellAt prev row c == cellAt next row c) = false) :
+    rowLast.walk prev next row cols c last = rowLast.walk prev next row cols (c + 1) (c + 1) := by
+  rw [rowLast.walk]
+  simp [hc, he]
+
+theorem rowLast_walk_eq (prev next : Grid) (row cols : Nat) :
+    ∀ n c last, cols - c = n →
+      rowLast.walk prev next row cols c last = lastWalk prev next row cols c last := by
+  intro n
+  induction n with
+  | zero =>
+    intro c last h
+    have hc : c ≥ cols := by omega
+    rw [rowLast_walk_ge prev next row cols c last hc, lastWalk_ge prev next row cols c last hc]
+  | succ n ih =>
+    intro c last h
+    by_cases hc : c ≥ cols
+    · rw [rowLast_walk_ge prev next row cols c last hc, lastWalk_ge prev next row cols c last hc]
+    · by_cases he : (cellAt prev row c == cellAt next row c) = true
+      · rw [rowLast_walk_eq_cell prev next row cols c last hc he,
+          lastWalk_eq_cell prev next row cols c last hc he]
+        exact ih (c + 1) last (by omega)
+      · have he' : (cellAt prev row c == cellAt next row c) = false := by
+          cases hbeq : cellAt prev row c == cellAt next row c <;> simp_all
+        rw [rowLast_walk_ne_cell prev next row cols c last hc he',
+          lastWalk_ne_cell prev next row cols c last hc he']
+        exact ih (c + 1) (c + 1) (by omega)
+
+theorem rowLast_eq_walk (prev next : Grid) (row : Nat) :
+    rowLast prev next row = lastWalk prev next row next.size.cols 0 0 := by
+  simp [rowLast, rowLast_walk_eq prev next row next.size.cols (next.size.cols - 0) 0 0 rfl]
+
 end Hemoterm
+
+
 
 
 

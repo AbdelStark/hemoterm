@@ -533,6 +533,17 @@ theorem intern_paint_style (tables : Tables) (next : Grid) (row col : Nat)
   have h2 := internStyle_canonical tables (cellAt next row col).style hc hi
   exact Prod.ext h1 h2
 
+theorem intern_paint_style_grown (base grown : Tables) (next : Grid) (row col : Nat)
+    (hp : tablesPrefix base grown)
+    (hc : stylesCanonical base = true)
+    (hwf : Grid.wf base next = true)
+    (hr : row < next.size.rows) (hcol : col < next.size.cols)
+    (htail : (cellAt next row col).kind ≠ .tail) :
+    internStyle grown (styleAt base (cellAt next row col).style) =
+      (grown, (cellAt next row col).style) :=
+  internStyle_prefix base grown (cellAt next row col).style hp hc
+    (cell_style_lt base next row col hwf hr hcol htail)
+
 theorem lead_fits (tables : Tables) (grid : Grid) (row col : Nat)
     (hwf : Grid.wf tables grid = true) (hr : row < grid.size.rows) (hc : col < grid.size.cols)
     (hk : (cellAt grid row col).kind = .lead) :
@@ -568,7 +579,7 @@ theorem cellWidth_of_kind (cell : Cell) :
 
 theorem rowPaint_cell (adv : Adversary) (t : Term) (tables : Tables) (next : Grid)
     (row col : Nat)
-    (htables : t.tables = tables)
+    (htables : tablesPrefix tables t.tables)
     (hcanon : stylesCanonical tables = true)
     (hstyles : stylesOk tables = true)
     (hpen : styleOk t.pen = true)
@@ -616,8 +627,8 @@ theorem rowPaint_cell (adv : Adversary) (t : Term) (tables : Tables) (next : Gri
     rw [hstylePos, hmovePos]
   have hreadyGrid : ready.grid = t.grid := by
     rw [hstyleGrid, hmoveGrid]
-  have hreadyTables : ready.tables = tables := by
-    rw [hstyleTables, hmoveTables, htables]
+  have hreadyTables : ready.tables = t.tables := by
+    rw [hstyleTables, hmoveTables]
   have hreadyPen : ready.pen = styleAt tables cell.style := hstylePen
   have hwidth := cellWidthOk_scalar cell hpaint htail
   have hnorm : normalize (String.singleton ch) = String.singleton ch :=
@@ -656,7 +667,7 @@ theorem rowPaint_cell (adv : Adversary) (t : Term) (tables : Tables) (next : Gri
       exact hlen)
     hsafe hwidth.2.2.1 hwideR
   have hglyph : ch.toNat = cell.glyph := char_ofNat_glyph cell hwidth.2.1
-  have hintern := intern_paint_style tables next row col hcanon hn hr hc htail
+  have hintern := intern_paint_style_grown tables t.tables next row col htables hcanon hn hr hc htail
   rw [hreadyTables, hreadyPen, hintern] at hcell
   rw [hglyph, hput] at hcell
   simpa [hreadyGrid] using hcell
@@ -696,7 +707,7 @@ theorem rowPaint_kind (cell : Cell) (hpaint : cellWidthOk cell = true) (htail : 
 
 theorem rowPaint_cell_eq (adv : Adversary) (t : Term) (tables : Tables) (next : Grid)
     (row col : Nat)
-    (htables : t.tables = tables)
+    (htables : tablesPrefix tables t.tables)
     (hcanon : stylesCanonical tables = true)
     (hstyles : stylesOk tables = true)
     (hpen : styleOk t.pen = true)
@@ -722,7 +733,7 @@ theorem rowPaint_cell_eq (adv : Adversary) (t : Term) (tables : Tables) (next : 
 
 theorem rowPaint_tail_eq (adv : Adversary) (t : Term) (tables : Tables) (next : Grid)
     (row col : Nat)
-    (htables : t.tables = tables)
+    (htables : tablesPrefix tables t.tables)
     (hcanon : stylesCanonical tables = true)
     (hstyles : stylesOk tables = true)
     (hpen : styleOk t.pen = true)
@@ -773,8 +784,8 @@ theorem rowPaint_tail_eq (adv : Adversary) (t : Term) (tables : Tables) (next : 
     rw [hstylePos, hmovePos]
   have hreadyGrid : ready.grid = t.grid := by
     rw [hstyleGrid, hmoveGrid]
-  have hreadyTables : ready.tables = tables := by
-    rw [hstyleTables, hmoveTables, htables]
+  have hreadyTables : ready.tables = t.tables := by
+    rw [hstyleTables, hmoveTables]
   have hreadyPen : ready.pen = styleAt tables cell.style := hstylePen
   have hwidth := cellWidthOk_scalar cell hpaint htail
   have hnorm : normalize (String.singleton ch) = String.singleton ch :=
@@ -796,7 +807,7 @@ theorem rowPaint_tail_eq (adv : Adversary) (t : Term) (tables : Tables) (next : 
       rw [hreadyGrid]
       exact hlen)
     hsafe hwidth.2.2.1 hput
-  have hintern := intern_paint_style tables next row col hcanon hn hr hc htail
+  have hintern := intern_paint_style_grown tables t.tables next row col htables hcanon hn hr hc htail
   have hnextTail := rowOk_lead (next.cells.getD row []) col
     (rowOk_of_wf tables next row hn hr)
     (by

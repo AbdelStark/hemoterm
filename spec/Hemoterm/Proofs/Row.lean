@@ -720,7 +720,121 @@ theorem rowPaint_cell_eq (adv : Adversary) (t : Term) (tables : Tables) (next : 
     simp [h] at hcell hkind ⊢
     rw [hcell, hkind]
 
+theorem rowPaint_tail_eq (adv : Adversary) (t : Term) (tables : Tables) (next : Grid)
+    (row col : Nat)
+    (htables : t.tables = tables)
+    (hcanon : stylesCanonical tables = true)
+    (hstyles : stylesOk tables = true)
+    (hpen : styleOk t.pen = true)
+    (hn : Grid.wf tables next = true)
+    (hsize : t.grid.size = next.size)
+    (hr : row < next.size.rows) (hc : col < next.size.cols)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hpaint : cellWidthOk (cellAt next row col) = true)
+    (hlead : (cellAt next row col).kind = .lead)
+    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false) :
+    let cell := cellAt next row col
+    let moved := Term.run adv t (motion t.pos row col)
+    let ready := Term.run adv moved (styleTransition moved.pen (styleAt tables cell.style))
+    getCell ((applyWrite adv ready (Char.ofNat cell.glyph)).grid.cells.getD row []) (col + 1) =
+      cellAt next row (col + 1) := by
+  let cell := cellAt next row col
+  let ch := Char.ofNat cell.glyph
+  let moved := Term.run adv t (motion t.pos row col)
+  let ready := Term.run adv moved (styleTransition moved.pen (styleAt tables cell.style))
+  have htail : cell.kind ≠ .tail := by
+    simp [cell, hlead]
+  have hrT : row < t.grid.size.rows := by
+    rw [hsize]
+    exact hr
+  have hfit := lead_fits tables next row col hn hr hc hlead
+  have hc1 : col + 1 < t.grid.size.cols := by
+    rw [hsize]
+    exact hfit
+  have hmovePos : moved.pos = .known row col :=
+    run_motion_known adv t row col hrT (by
+      rw [hsize]
+      exact hc)
+  have hmoveGrid : moved.grid = t.grid := run_motion_grid adv t row col
+  have hmoveTables : moved.tables = t.tables :=
+    run_tables_motion adv t _ (motion_ops t.pos row col)
+  have hmovePen : moved.pen = t.pen :=
+    run_pen_move adv t _ (motion_move t.pos row col)
+  have hdst := rowPaint_style_ok tables next row col hn hstyles hr hc htail
+  have hstylePen : ready.pen = styleAt tables cell.style :=
+    run_styleTransition adv moved _ (by simpa [hmovePen] using hpen) hdst
+  have hstyleGrid : ready.grid = moved.grid := run_style_grid adv moved _
+  have hstyleTables : ready.tables = moved.tables :=
+    run_tables_motion adv moved _ (styleTransition_ops moved.pen _)
+  have hstylePos : ready.pos = moved.pos :=
+    run_pos_style adv moved _ (styleTransition_styleOps moved.pen _)
+  have hreadyPos : ready.pos = .known row col := by
+    rw [hstylePos, hmovePos]
+  have hreadyGrid : ready.grid = t.grid := by
+    rw [hstyleGrid, hmoveGrid]
+  have hreadyTables : ready.tables = tables := by
+    rw [hstyleTables, hmoveTables, htables]
+  have hreadyPen : ready.pen = styleAt tables cell.style := hstylePen
+  have hwidth := cellWidthOk_scalar cell hpaint htail
+  have hnorm : normalize (String.singleton ch) = String.singleton ch :=
+    normalize_scalar ch hsafe hwidth.2.2.1
+  have hput : putWidth (String.singleton ch) = 2 := by
+    have := hwidth.2.2.2
+    rw [hnorm] at this
+    have hk : cell.kind = .lead := by simpa [cell] using hlead
+    simpa [cellWidth, hk] using this
+  have hrR : row < ready.grid.size.rows := by
+    rw [hreadyGrid]
+    exact hrT
+  have hcR : col + 1 < ready.grid.size.cols := by
+    rw [hreadyGrid]
+    exact hc1
+  have htailW := applyWrite_known_tail adv ready row col ch hreadyPos hrR hcR
+    (by simpa [hreadyGrid] using hne)
+    (by
+      rw [hreadyGrid]
+      exact hlen)
+    hsafe hwidth.2.2.1 hput
+  have hintern := intern_paint_style tables next row col hcanon hn hr hc htail
+  have hnextTail := rowOk_lead (next.cells.getD row []) col
+    (rowOk_of_wf tables next row hn hr)
+    (by
+      have := cells_getD_wf tables next row hn hr
+      rw [this]
+      exact hc)
+    (by simpa [cellAt] using hlead)
+  rw [hreadyTables, hreadyPen, hintern] at htailW
+  have hgoal :
+      getCell ((applyWrite adv ready ch).grid.cells.getD row []) (col + 1) =
+        { glyph := 0, style := cell.style, kind := .tail } := by
+    simpa [hreadyGrid] using htailW
+  have hnext :
+      cellAt next row (col + 1) = { glyph := 0, style := cell.style, kind := .tail } := by
+    cases hcell : cellAt next row (col + 1) with
+    | mk glyph style kind =>
+      have hget : cellAt next row (col + 1) =
+          getCell (next.cells.getD row []) (col + 1) := rfl
+      have hk : kind = .tail := by
+        have := hnextTail.2.1
+        rw [← hget, hcell] at this
+        exact this
+      have hg : glyph = 0 := by
+        have := hnextTail.2.2.1
+        rw [← hget, hcell] at this
+        exact this
+      have hs : style = cell.style := by
+        have := hnextTail.2.2.2
+        have hleadCell : getCell (next.cells.getD row []) col = cell := rfl
+        rw [← hget, hcell, hleadCell] at this
+        exact this
+      simp [hk, hg, hs]
+  change getCell ((applyWrite adv ready ch).grid.cells.getD row []) (col + 1) =
+    cellAt next row (col + 1)
+  rw [hgoal, hnext]
+
 end Hemoterm
+
 
 
 

@@ -17,5 +17,6 @@ import Hemoterm.Proofs.Erase
 import Hemoterm.Proofs.Diff
 import Hemoterm.Patch
 import Hemoterm.Commit
+import Hemoterm.Proofs.Patch
 import Hemoterm.Session
 import Hemoterm.Audit

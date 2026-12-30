@@ -21,3 +21,4 @@ checkpoints/
 .lake/
 node_modules/
 .blood/
+spec/data/.ucd/

@@ -8,5 +8,5 @@ Package {
     ]
     test_deps: [Dep { name: "vt", source: .Blood }, Dep { name: "verify", source: .Blood }]
     caps: [.Fs, .Stdio]
-    src: "src"
+    src: "gen"
 }

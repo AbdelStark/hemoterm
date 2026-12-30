@@ -12,6 +12,21 @@ lake exe hemoterm-spec check --kind diff < ../parity/golden/diff.jsonl
 
 `check --kind KIND` reads JSON Lines on stdin. Each line holds the inputs and the output that Blood produced. Lean recomputes the output and compares. Exit code 0 means every line matched, 1 means the first mismatch, and 2 means the input was invalid. A mismatch is printed as `mismatch line N: ...`.
 
+Random frames:
+
+```sh
+node parity/run.mjs --kind golden
+node parity/run.mjs --kind diff --cases 2000
+```
+
+The runner prints the seed. Repeat a failure with the same seed:
+
+```sh
+node parity/run.mjs --kind diff --cases 2000 --seed SEED
+```
+
+A mismatch prints the seed, the case, the first differing byte, the cell when the cursor is known, and the decoded operations around that byte.
+
 JSON objects use the key order shown below, with no extra spaces. Byte strings are lowercase hex. `null` means absent.
 
 ## diff

@@ -26,10 +26,13 @@ blood lint
 blood test
 tools/check-core.sh
 node --test tools/fetch.test.mjs
-node --test parity/*.test.mjs tools/release.test.mjs
+node --test parity/gates.test.mjs parity/isolation.test.mjs parity/refused.test.mjs tools/release.test.mjs
+node --test parity/run.test.mjs
 node parity/gates.mjs
 node parity/refused.mjs
 node parity/isolation.mjs
+node parity/run.mjs --kind golden
+node parity/run.mjs --kind diff --cases 2000
 node tools/workflow-lint.mjs
 node --test docs/check.test.mjs tools/check-license.test.mjs
 node docs/check.mjs

@@ -11,7 +11,7 @@ namespace hemoterm.tui
 @derive(Copy, Eq, Show) pub struct Size { pub rows: u16, pub cols: u16 }
 /// styles[0] is the default style. clusters holds multi-scalar graphemes.
 pub struct Tables { priv styles: Vec<Style>, priv clusters: Vec<str> }
-/// cells are row-major. Only put and fill write them.
+/// cells are row-major. put, fill and load write them. load restores INV-GRID and INV-SAFE.
 pub struct Grid { priv size: Size, priv cells: Vec<Cell> }
 
 priv const CLUSTER_BIT: u32 = 2147483648
@@ -214,6 +214,51 @@ pub fn Tables.empty() -> Tables {
     Tables { styles, clusters: Vec.new<str>() }
 }
 
+pub fn Tables.style_len(t: Tables) -> u64 {
+    t.styles.len()
+}
+
+pub fn Tables.style(t: Tables, i: u16) -> Style {
+    style_at(t, i)
+}
+
+pub fn Tables.cluster_len(t: Tables) -> u64 {
+    t.clusters.len()
+}
+
+pub fn Tables.cluster(t: Tables, i: u64) -> str {
+    if i < t.clusters.len() { t.clusters[i].clone() } else { " " }
+}
+
+pub fn Tables.load(move styles: Vec<Style>, move clusters: Vec<str>) -> Tables {
+    if styles.len() == 0 {
+        styles.push(default_style())
+    } else if styles[0] != default_style() {
+        styles[0] = default_style()
+    }
+    let clean = Vec.new<str>()
+    for i in 0u64..clusters.len() {
+        clean.push(normalize(clusters[i].clone()))
+    }
+    Tables { styles, clusters: clean }
+}
+
+pub fn Cell.make(glyph: u32, style: u16, kind: u8) -> Cell {
+    Cell { glyph, style, kind }
+}
+
+pub fn Cell.glyph(c: Cell) -> u32 {
+    c.glyph
+}
+
+pub fn Cell.style_ix(c: Cell) -> u16 {
+    c.style
+}
+
+pub fn Cell.kind(c: Cell) -> u8 {
+    c.kind
+}
+
 /// Blank grid of spaces in the default style. Size is clamped to 1..=512 by 1..=1024.
 pub fn Grid.blank(size: Size) -> Grid {
     let rows = clamp_rows(size.rows)
@@ -222,6 +267,65 @@ pub fn Grid.blank(size: Size) -> Grid {
         size: Size { rows, cols },
         cells: Vec.filled(rows.to_u64() * cols.to_u64(), blank_cell()),
     }
+}
+
+pub fn Grid.rows(g: Grid) -> u16 {
+    g.size.rows
+}
+
+pub fn Grid.cols(g: Grid) -> u16 {
+    g.size.cols
+}
+
+pub fn Grid.cell(g: Grid, row: u16, col: u16) -> Cell {
+    cell_at(g, row, col)
+}
+
+priv fn loaded_cell(cell: Cell) -> Cell {
+    if cell.kind == 0 { return cell }
+    let kind: u8 = if cell.kind == 2 { 2 } else { 1 }
+    if cell.glyph >= CLUSTER_BIT { return Cell { glyph: cell.glyph, style: cell.style, kind } }
+    if cell.glyph > 0x10FFFF || unsafe_scalar(cell.glyph) {
+        return Cell { glyph: 0xFFFD, style: cell.style, kind: 1 }
+    }
+    Cell { glyph: cell.glyph, style: cell.style, kind }
+}
+
+priv fn repair_loaded_row(mut g: Grid, row: u16) {
+    let cols = g.size.cols
+    let c: u16 = 0
+    while c < cols {
+        let cell = loaded_cell(cell_at(g, row, c))
+        set_cell(mut g, row, c, cell)
+        if cell.kind == 2 {
+            if c + 1 < cols && cell_at(g, row, c + 1).kind == 0 {
+                set_cell(mut g, row, c + 1, Cell { glyph: 0, style: cell.style, kind: 0 })
+                c = c + 2
+            } else {
+                set_cell(mut g, row, c, blank_cell())
+                c = c + 1
+            }
+        } else if cell.kind == 0 {
+            set_cell(mut g, row, c, blank_cell())
+            c = c + 1
+        } else {
+            c = c + 1
+        }
+    }
+}
+
+pub fn Grid.load(size: Size, move cells: Vec<Cell>) -> Grid {
+    let rows = clamp_rows(size.rows)
+    let cols = clamp_cols(size.cols)
+    let need = rows.to_u64() * cols.to_u64()
+    if cells.len() != need {
+        return Grid.blank(Size { rows, cols })
+    }
+    let g = Grid { size: Size { rows, cols }, cells }
+    for r in 0u16..rows {
+        repair_loaded_row(mut g, r)
+    }
+    g
 }
 
 /// Writes `text` from (row, col) and stops at `limit` (exclusive column). Returns the column after the last cell.
@@ -605,6 +709,10 @@ priv fn reset_full_tables(mut r: Renderer) {
 /// Blank renderer of `size`. The next frame is fresh.
 pub fn Renderer.blank(size: Size) -> Renderer {
     Renderer { shown: Grid.blank(size), cursor: home_cursor(), tables: Tables.empty(), fresh: true }
+}
+
+pub fn Renderer.ready(move shown: Grid, move tables: Tables, cursor: Cursor, fresh: bool) -> Renderer {
+    Renderer { shown, cursor, tables, fresh }
 }
 
 /// Forgets the terminal's state. The next frame repaints everything.

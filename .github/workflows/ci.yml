@@ -90,7 +90,7 @@ jobs:
       - run: |
           tools/install-blood.sh "$HOME/blood"
           echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
-      - run: node --test parity/*.test.mjs tools/release.test.mjs
+      - run: node --test parity/gates.test.mjs parity/isolation.test.mjs parity/refused.test.mjs tools/release.test.mjs
       - run: node parity/gates.mjs
       - run: node parity/refused.mjs
       - run: node parity/isolation.mjs
@@ -98,6 +98,42 @@ jobs:
           ISOLATION_BASE: ${{ github.event.pull_request.base.sha }}
       - run: node tools/workflow-lint.mjs
       - run: node tools/release.mjs --dry-run --out /tmp/hemoterm-release
+
+  parity:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    name: parity (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/lean/*.zip
+          key: lean-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/downloads.sha256') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/blood/*.tar.gz
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/downloads.sha256') }}
+      - run: |
+          tools/install-lean.sh "$HOME/lean"
+          echo "$HOME/lean/toolchain/bin" >> "$GITHUB_PATH"
+      - run: |
+          tools/install-blood.sh "$HOME/blood"
+          echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
+      - run: lake build
+        working-directory: spec
+      - run: node --test parity/run.test.mjs
+      - run: node parity/run.mjs --kind golden
+      - if: matrix.os == 'ubuntu-24.04'
+        run: node parity/run.mjs --kind diff --cases 2000
 
   docs:
     runs-on: ubuntu-24.04
@@ -155,7 +191,7 @@ jobs:
   # Builds the release files after every required job. A tag publishes them.
   release:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    needs: [spec, build-test, gates, docs, site]
+    needs: [spec, build-test, gates, parity, docs, site]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -191,7 +227,7 @@ jobs:
   # Publishes the site of a commit on main whose other jobs all passed.
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [spec, build-test, gates, docs, site]
+    needs: [spec, build-test, gates, parity, docs, site]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -1,0 +1,285 @@
+namespace hemoterm.tui
+
+priv const MAX_CACHE_LINES: u64 = 20000
+
+@derive(Copy) priv struct TranscriptPlace { start_block: u64, start_line: u64, below: u64 }
+
+priv fn transcript_draw(v: View, mut cache: LineCache, mut g: Grid, mut t: Tables, height: u16, cols: u16) -> (Option<Scroll>, u64) {
+    cache_drop_width(mut cache, cols)
+    cache_drop_gone(mut cache, v.blocks.len())
+    let place = transcript_place(v.blocks, v.scroll, mut cache, height, cols)
+    transcript_paint(v.blocks, cache, mut g, mut t, place, height, cols)
+    let hint = transcript_hint(mut cache, v.blocks, v.scroll, place, height, cols)
+    cache_evict(mut cache, place.start_block)
+    (hint, place.below)
+}
+
+priv fn transcript_place(blocks: Vec<Block>, scroll: ScrollPos, mut cache: LineCache, height: u16, cols: u16) -> TranscriptPlace {
+    if blocks.is_empty() || height == 0 {
+        return TranscriptPlace { start_block: 0, start_line: 0, below: 0 }
+    }
+    if scroll is .Tail {
+        return transcript_tail(blocks, mut cache, height, cols)
+    }
+    if scroll is .At { block, line } {
+        return transcript_at(blocks, mut cache, block, line, height, cols)
+    }
+    transcript_tail(blocks, mut cache, height, cols)
+}
+
+priv fn transcript_tail(blocks: Vec<Block>, mut cache: LineCache, height: u16, cols: u16) -> TranscriptPlace {
+    let need = height.to_u64()
+    let acc: u64 = 0
+    let i = blocks.len()
+    while i > 0 && acc < need {
+        i = i - 1
+        acc = acc + cache_ensure(blocks, mut cache, i, cols)
+    }
+    let start_block = i
+    let start_line: u64 = 0
+    if acc > need {
+        let skip = acc - need
+        start_line = skip
+        let n = cache_lines(cache, start_block)
+        if start_line >= n {
+            start_line = if n == 0 { 0 } else { n - 1 }
+        }
+    }
+    if start_block > 0 {
+        let _ = cache_ensure(blocks, mut cache, start_block - 1, cols)
+    }
+    TranscriptPlace { start_block, start_line, below: 0 }
+}
+
+priv fn transcript_at(blocks: Vec<Block>, mut cache: LineCache, block: u64, line: u64, height: u16, cols: u16) -> TranscriptPlace {
+    let last = blocks.len() - 1
+    let start_block = if block > last { last } else { block }
+    let n = cache_ensure(blocks, mut cache, start_block, cols)
+    let start_line = if n == 0 { 0 } else if line >= n { n - 1 } else { line }
+    if start_block > 0 {
+        let _ = cache_ensure(blocks, mut cache, start_block - 1, cols)
+    }
+    let seen = n - start_line
+    let i = start_block + 1
+    while i < blocks.len() && seen < height.to_u64() {
+        seen = seen + cache_ensure(blocks, mut cache, i, cols)
+        i = i + 1
+    }
+    if i < blocks.len() {
+        let _ = cache_ensure(blocks, mut cache, i, cols)
+    }
+    let below = transcript_below(blocks, mut cache, start_block, start_line, height, cols)
+    TranscriptPlace { start_block, start_line, below }
+}
+
+priv fn transcript_below(blocks: Vec<Block>, mut cache: LineCache, start_block: u64, start_line: u64, height: u16, cols: u16) -> u64 {
+    let rest: u64 = 0
+    for i in start_block..blocks.len() {
+        rest = rest + cache_ensure(blocks, mut cache, i, cols)
+    }
+    if rest <= start_line { return 0 }
+    rest = rest - start_line
+    let shown = height.to_u64()
+    if rest <= shown { 0 } else { rest - shown }
+}
+
+priv fn transcript_paint(blocks: Vec<Block>, cache: LineCache, mut g: Grid, mut t: Tables, place: TranscriptPlace, height: u16, cols: u16) {
+    let block = place.start_block
+    let line = place.start_line
+    for row in 0u16..height {
+        if block >= blocks.len() { break }
+        let text = cache_line(cache, block, line)
+        editor_paint_row(mut g, mut t, row, cols, text)
+        line = line + 1
+        if line >= cache_lines(cache, block) {
+            block = block + 1
+            line = 0
+        }
+    }
+}
+
+priv fn transcript_hint(mut cache: LineCache, blocks: Vec<Block>, scroll: ScrollPos, place: TranscriptPlace, height: u16, cols: u16) -> Option<Scroll> {
+    let tail = scroll is .Tail
+    let hint = Option.None
+    if cache.last_ready && tail && cache.last_tail && cache.last_width == cols && cache.last_height == height {
+        let n = transcript_shift(blocks, cache, cache.last_start_block, cache.last_start_line, place.start_block, place.start_line)
+        if n >= 1 && n < height.to_u64() {
+            hint = Option.Some(Scroll { top: 0, bottom: height, n: n.to_u16() })
+        }
+    }
+    cache.last_ready = true
+    cache.last_tail = tail
+    cache.last_width = cols
+    cache.last_height = height
+    cache.last_start_block = place.start_block
+    cache.last_start_line = place.start_line
+    hint
+}
+
+priv fn transcript_shift(blocks: Vec<Block>, cache: LineCache, from_block: u64, from_line: u64, to_block: u64, to_line: u64) -> u64 {
+    if to_block < from_block { return 0 }
+    if to_block == from_block {
+        if to_line < from_line { return 0 }
+        return to_line - from_line
+    }
+    let from_n = cache_lines(cache, from_block)
+    if from_n < from_line { return 0 }
+    let n = from_n - from_line
+    let i = from_block + 1
+    while i < to_block {
+        let h = cache_lines(cache, i)
+        if h == 0 && i < blocks.len() { return 0 }
+        n = n + h
+        i = i + 1
+    }
+    n + to_line
+}
+
+priv fn cache_ensure(blocks: Vec<Block>, mut cache: LineCache, i: u64, cols: u16) -> u64 {
+    let .Some(block) = blocks.get_view(i) else { return 0 }
+    let rev = transcript_rev(block)
+    let found = cache_find(cache, i, cols, rev)
+    if found is .Some(n) { return n }
+    let lines = transcript_layout(block, cols)
+    let n = lines.len()
+    cache_store(mut cache, i, cols, rev, lines)
+    n
+}
+
+priv fn cache_find(cache: LineCache, block: u64, width: u16, rev: u64) -> Option<u64> {
+    for i in 0u64..cache.entries.len() {
+        let .Some(entry) = cache.entries.get_view(i) else { continue }
+        if entry.block == block && entry.width == width && entry.rev == rev {
+            return Option.Some(entry.lines.len())
+        }
+    }
+    Option.None
+}
+
+priv fn cache_store(mut cache: LineCache, block: u64, width: u16, rev: u64, move lines: Vec<str>) {
+    let kept = Vec.new<CachedBlock>()
+    for i in 0u64..cache.entries.len() {
+        let .Some(entry) = cache.entries.get_cloned(i) else { continue }
+        if entry.block != block { kept.push(entry) }
+    }
+    kept.push(CachedBlock { block, width, rev, lines })
+    cache.entries = kept
+}
+
+priv fn cache_lines(cache: LineCache, block: u64) -> u64 {
+    for i in 0u64..cache.entries.len() {
+        let .Some(entry) = cache.entries.get_view(i) else { continue }
+        if entry.block == block { return entry.lines.len() }
+    }
+    0
+}
+
+priv fn cache_line(cache: LineCache, block: u64, line: u64) -> str {
+    for i in 0u64..cache.entries.len() {
+        let .Some(entry) = cache.entries.get_view(i) else { continue }
+        if entry.block == block {
+            let .Some(text) = entry.lines.get_cloned(line) else { return "" }
+            return text
+        }
+    }
+    ""
+}
+
+priv fn cache_drop_width(mut cache: LineCache, width: u16) {
+    let kept = Vec.new<CachedBlock>()
+    for i in 0u64..cache.entries.len() {
+        let .Some(entry) = cache.entries.get_cloned(i) else { continue }
+        if entry.width == width { kept.push(entry) }
+    }
+    cache.entries = kept
+}
+
+priv fn cache_drop_gone(mut cache: LineCache, n: u64) {
+    let kept = Vec.new<CachedBlock>()
+    for i in 0u64..cache.entries.len() {
+        let .Some(entry) = cache.entries.get_cloned(i) else { continue }
+        if entry.block < n { kept.push(entry) }
+    }
+    cache.entries = kept
+}
+
+priv fn cache_evict(mut cache: LineCache, view_block: u64) {
+    while cache_line_count(cache) > MAX_CACHE_LINES && cache.entries.len() > 1 {
+        let far = cache_farthest(cache, view_block)
+        let kept = Vec.new<CachedBlock>()
+        for i in 0u64..cache.entries.len() {
+            let .Some(entry) = cache.entries.get_cloned(i) else { continue }
+            if i != far { kept.push(entry) }
+        }
+        cache.entries = kept
+    }
+}
+
+priv fn cache_line_count(cache: LineCache) -> u64 {
+    let n: u64 = 0
+    for i in 0u64..cache.entries.len() {
+        let .Some(entry) = cache.entries.get_view(i) else { continue }
+        n = n + entry.lines.len()
+    }
+    n
+}
+
+priv fn cache_farthest(cache: LineCache, view_block: u64) -> u64 {
+    let far: u64 = 0
+    let best: u64 = 0
+    for i in 0u64..cache.entries.len() {
+        let .Some(entry) = cache.entries.get_view(i) else { continue }
+        let dist = if entry.block > view_block { entry.block - view_block } else { view_block - entry.block }
+        if i == 0 || dist > best {
+            far = i
+            best = dist
+        }
+    }
+    far
+}
+
+priv fn transcript_layout(block: Block, cols: u16) -> Vec<str> {
+    let text = transcript_text(block)
+    let width = if cols < 1 { 1 } else { cols }
+    let layout = editor_layout(text, 0, width)
+    let lines = Vec.new<str>()
+    for row in 0u64..layout.place.rows {
+        lines.push(editor_line_from(text, layout.starts, row))
+    }
+    lines
+}
+
+priv fn transcript_text(block: Block) -> str {
+    if block is .User(text) { return text.clone() }
+    if block is .Assistant { text, done } {
+        let _ = done
+        return text.clone()
+    }
+    if block is .Tool { card } { return card.title.clone() }
+    if block is .Notice { level, text } {
+        let out = transcript_level(level)
+        out.push(": ")
+        out.push(text)
+        return out
+    }
+    ""
+}
+
+priv fn transcript_level(level: Level) -> str {
+    if level is .Info { return "info" }
+    if level is .Warn { return "warn" }
+    "error"
+}
+
+priv fn transcript_rev(block: Block) -> u64 {
+    let key = transcript_text(block)
+    if block is .Assistant { text, done } {
+        let _ = text
+        key.push(if done { " 1" } else { " 0" })
+    }
+    if block is .Tool { card } {
+        key.push(if card.expanded { " 1" } else { " 0" })
+        std.text.push_u64(mut key, card.id)
+    }
+    std.hash.xxh64(std.bytes.of_str(key), 0)
+}

@@ -1,0 +1,5 @@
+namespace hemoterm.agent
+
+test "loads" {
+    assert true
+}

@@ -1,0 +1,5 @@
+namespace hemoterm.bench
+
+test "loads" {
+    assert true
+}

@@ -1,0 +1,11 @@
+Package {
+    name: "hemoterm.web"
+    deps: [
+        Dep { name: "hemoterm.tui" }
+        Dep { name: "hemoterm.tx" }
+        Dep { name: "hemoterm.session" }
+        Dep { name: "hemoterm.agent" }
+    ]
+    caps: []
+    ffi: Ffi { symbols: ["ht_*"] }
+}

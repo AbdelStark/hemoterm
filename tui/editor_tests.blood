@@ -1,0 +1,225 @@
+namespace hemoterm.tui
+
+fn editor_clusters(text: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    let p: u64 = 0
+    while p < text.len() {
+        let end = std.text.next_grapheme(text, p)
+        out.push(text[p..end].clone())
+        p = end
+    }
+    out
+}
+
+fn editor_index(text: str, at: u64) -> u64 {
+    let n: u64 = 0
+    let p: u64 = 0
+    while p < at && p < text.len() {
+        p = std.text.next_grapheme(text, p)
+        n = n + 1
+    }
+    n
+}
+
+fn editor_join(clusters: Vec<str>) -> str {
+    let out = ""
+    for i in 0u64..clusters.len() {
+        let .Some(part) = clusters.get_view(i) else { break }
+        out.push(part)
+    }
+    out
+}
+
+fn editor_ref_insert(mut clusters: Vec<str>, at: u64, cluster: str) -> u64 {
+    let next = Vec.new<str>()
+    for i in 0u64..clusters.len() {
+        if i == at { next.push(cluster.clone()) }
+        let .Some(part) = clusters.get_cloned(i) else { break }
+        next.push(part)
+    }
+    if at == clusters.len() { next.push(cluster.clone()) }
+    clusters.clear()
+    for i in 0u64..next.len() {
+        let .Some(part) = next.get_cloned(i) else { break }
+        clusters.push(part)
+    }
+    at + 1
+}
+
+fn editor_same(e: Editor, clusters: Vec<str>, at: u64) {
+    assert e.text == editor_join(clusters)
+    assert editor_index(e.text, e.at) == at
+    assert e.at == editor_snap(e.text, e.at)
+}
+
+test "editor cjk and combining keep cluster boundaries" {
+    let e = Editor.new()
+    Editor.insert(mut e, "漢")
+    Editor.insert(mut e, "e\u{0301}")
+    Editor.insert(mut e, "字")
+    assert e.text == "漢e\u{0301}字"
+    assert e.at == e.text.len()
+    Editor.move_left(mut e)
+    assert editor_cluster(e.text, e.at) == "字"
+    Editor.move_left(mut e)
+    assert e.at == "漢".len()
+    assert editor_cluster(e.text, e.at) == "e\u{0301}"
+    Editor.delete_back(mut e)
+    assert e.text == "e\u{0301}字"
+    assert e.at == 0
+    Editor.delete_forward(mut e)
+    assert e.text == "字"
+    Editor.insert(mut e, "a")
+    Editor.insert(mut e, "\u{0301}")
+    assert e.text == "a\u{0301}字"
+    assert e.at == "a\u{0301}".len()
+    Editor.delete_back(mut e)
+    assert e.text == "字"
+    assert e.at == 0
+}
+
+test "editor random keys match a cluster list" {
+    let pool = Vec.new<str>()
+    pool.push("a")
+    pool.push("Z")
+    pool.push("漢")
+    pool.push("字")
+    pool.push("e\u{0301}")
+    pool.push("\n")
+    let rng = std.rand.seeded(32)
+    let e = Editor.new()
+    let clusters = Vec.new<str>()
+    let at: u64 = 0
+    for _ in 0u64..400 {
+        let op = rng.below(8)
+        if op == 0 {
+            let .Some(cluster) = pool.get_cloned(rng.below(pool.len())) else { break }
+            Editor.insert(mut e, cluster)
+            at = editor_ref_insert(mut clusters, at, cluster)
+        } else if op == 1 {
+            Editor.delete_back(mut e)
+            if at > 0 {
+                let next = Vec.new<str>()
+                for i in 0u64..clusters.len() {
+                    if i != at - 1 {
+                        let .Some(part) = clusters.get_cloned(i) else { break }
+                        next.push(part)
+                    }
+                }
+                clusters.clear()
+                for i in 0u64..next.len() {
+                    let .Some(part) = next.get_cloned(i) else { break }
+                    clusters.push(part)
+                }
+                at = at - 1
+            }
+        } else if op == 2 {
+            Editor.delete_forward(mut e)
+            if at < clusters.len() {
+                let next = Vec.new<str>()
+                for i in 0u64..clusters.len() {
+                    if i != at {
+                        let .Some(part) = clusters.get_cloned(i) else { break }
+                        next.push(part)
+                    }
+                }
+                clusters.clear()
+                for i in 0u64..next.len() {
+                    let .Some(part) = next.get_cloned(i) else { break }
+                    clusters.push(part)
+                }
+            }
+        } else if op == 3 {
+            Editor.move_left(mut e)
+            if at > 0 { at = at - 1 }
+        } else if op == 4 {
+            Editor.move_right(mut e)
+            if at < clusters.len() { at = at + 1 }
+        } else if op == 5 {
+            Editor.line_start(mut e)
+            while at > 0 {
+                let .Some(prev) = clusters.get_view(at - 1) else { break }
+                if prev == "\n" { break }
+                at = at - 1
+            }
+        } else if op == 6 {
+            Editor.line_end(mut e)
+            while at < clusters.len() {
+                let .Some(cur) = clusters.get_view(at) else { break }
+                if cur == "\n" { break }
+                at = at + 1
+            }
+        } else {
+            Editor.key(mut e, Key.Char { c: 98 }, 40)
+            at = editor_ref_insert(mut clusters, at, "b")
+        }
+        editor_same(e, clusters, at)
+        assert editor_clusters(e.text).len() == clusters.len()
+    }
+}
+
+test "editor paste of 1 MiB paints one frame under 16 ms" {
+    let paste = ""
+    let chunk = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    while paste.len() < 1048576 { paste.push(chunk) }
+    let e = Editor.new()
+    let size = Size { rows: 24, cols: 80 }
+    let g = Grid.blank(size)
+    let t = Tables.empty()
+    let r = Renderer.blank(size)
+    let start = std.perf.now_ns()
+    Editor.insert(mut e, paste)
+    let cursor = Editor.paint(e, mut g, mut t, 16, 80)
+    let out = Vec.new<u8>()
+    Renderer.frame(mut r, move g, cursor, Option.None, TermCaps { sync: false }, mut out)
+    let elapsed = std.perf.now_ns() - start
+    assert e.text.len() == 1048576
+    assert elapsed < 16000000
+}
+
+test "editor home end and ctrl auk edit the current line" {
+    let e = Editor.new()
+    Editor.insert(mut e, "ab\ncd")
+    Editor.key(mut e, Key.Home, 40)
+    assert e.at == 3
+    Editor.key(mut e, Key.End, 40)
+    assert e.at == 5
+    Editor.key(mut e, Key.Ctrl { c: 1 }, 40)
+    assert e.at == 3
+    Editor.key(mut e, Key.Ctrl { c: 11 }, 40)
+    assert e.text == "ab\n"
+    Editor.insert(mut e, "xy")
+    Editor.key(mut e, Key.Ctrl { c: 21 }, 40)
+    assert e.text == "ab\n"
+    assert e.at == 3
+}
+
+test "editor history recalls one line and restores the draft" {
+    let e = Editor.new()
+    Editor.insert(mut e, "one")
+    let _ = Editor.submit(mut e)
+    Editor.insert(mut e, "two")
+    let _ = Editor.submit(mut e)
+    Editor.insert(mut e, "draft")
+    Editor.key(mut e, Key.Up, 40)
+    assert e.text == "two"
+    Editor.key(mut e, Key.Up, 40)
+    assert e.text == "one"
+    Editor.key(mut e, Key.Down, 40)
+    assert e.text == "two"
+    Editor.key(mut e, Key.Down, 40)
+    assert e.text == "draft"
+}
+
+test "editor wraps to at most 8 rows and keeps the cursor visible" {
+    let e = Editor.new()
+    let line = "abcdefghij"
+    for _ in 0u64..12 { Editor.insert(mut e, line) }
+    assert Editor.rows(e, 10) == 8
+    let g = Grid.blank(Size { rows: 10, cols: 10 })
+    let t = Tables.empty()
+    let cursor = Editor.paint(e, mut g, mut t, 1, 10)
+    assert cursor.row == 8
+    assert cursor.col == 0
+    assert glyph_text(t, Grid.cell(g, 7, 0).glyph()) == "a"
+}

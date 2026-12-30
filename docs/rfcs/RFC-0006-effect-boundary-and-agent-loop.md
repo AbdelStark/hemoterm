@@ -93,7 +93,7 @@ pub fn App.close(move a: App) needs { LlmStream, ToolExec, hemoterm.session.Sess
 | `Running` | `ChildHandle` | Exit, or 2 seconds after a timeout or interrupt |
 | `Backoff` | retry deadline | Deadline or interrupt |
 
-A turn is: append the user record; open a stream; on `Done`, append the assistant record; execute its tool calls in order, appending one result each; if there were tool calls, open the next stream; otherwise return to `Idle`. A turn stops after `max_rounds` model replies, by default 50, with a notice.
+A turn is: append the user record; open a stream; on `Done`, append the assistant record; if the stop reason is `ToolUse`, execute its tool calls in order, append one result each, and open the next stream; otherwise return to `Idle`. Tool calls of a reply that stopped for another reason are not executed ([RFC-0011](RFC-0011-model-providers.md#wire-formats)). A turn stops after `max_rounds` model replies, by default 50, with a notice.
 
 ### Invariants
 
@@ -110,7 +110,7 @@ Esc cancels the stream, discards a pending patch, records results for the curren
 
 ### System prompt
 
-The request starts with a fixed text that describes the four tools and the workspace path, followed by the optional `system_append` string of the user's configuration. The text is versioned as `prompt/1` and recorded in the session root.
+The request starts with a fixed text that describes the four tools and the workspace path, followed by the optional `system_append` string of the user's configuration. The text is versioned as `prompt/1` and recorded in the session root. It contains no date or other changing value, because requests are append-only ([RFC-0011](RFC-0011-model-providers.md#append-only-requests)).
 
 ### Failure modes
 

@@ -90,7 +90,7 @@ After a normal return, each changed file becomes a `Patch` in `ExtReply.changes`
 
 Authority is compared on the parsed manifest: every network rule, mount, secret, clock mode and limit of the new one must be equal to or contained in one of the old. If containment is not obvious, it counts as larger. A changed module with unchanged authority does not ask, because the sandbox bounds it equally.
 
-Extensions change only between turns. Calls recorded in the log name the module digest.
+Extensions change only between turns. A changed tool list drops earlier reasoning parts from later requests ([RFC-0011](RFC-0011-model-providers.md#append-only-requests)), so the confirmation of a load says this when the session has any. Calls recorded in the log name the module digest.
 
 ### Status
 

@@ -53,10 +53,20 @@ pub enum StreamEvent {
     Failed { error: LlmError, retry_after_ms: Option<u32> }
 }
 @derive(Copy, Eq, Show) pub enum StopReason { EndTurn, ToolUse, MaxTokens, ContextFull, Refused, Other }
-@derive(Copy, Eq, Show) pub enum LlmError { Config, Auth, RateLimited, Overloaded, BadRequest, ContextTooLong, Transport, Protocol, Timeout, Cancelled }
+@derive(Copy, Eq, Show) pub enum LlmError { Config, Auth, Quota, RateLimited, Overloaded, BadRequest, ContextTooLong, Transport, Protocol, Timeout, Cancelled }
 ```
 
-Event order: any number of parts, each `Text*`, or `ToolStart ToolArgs* PartEnd`, or `Opaque`; `Usage` at any point; then exactly one `Done` or `Failed`. Tool arguments are parsed only after `PartEnd`. Reasoning text is not shown. When a provider requires it back, it travels as `Opaque` and is stored in the session. Opaque parts are sent only to the wire format that produced them.
+Event order: any number of parts, each `Text*`, or `ToolStart ToolArgs* PartEnd`, or `Opaque`; `Usage` at any point, with totals for the reply so far that replace earlier ones; then exactly one `Done` or `Failed`. If the provider leaves a tool call open at the end, the parser closes it. Tool arguments are parsed only after `PartEnd`. Reasoning text is not shown. When a provider requires it back, it travels as `Opaque`, is stored in the session, and is returned byte for byte, including parts whose text is empty.
+
+### Append-only requests
+
+Some providers sign reasoning together with everything before it: the system text, the tool list and all earlier messages. A later request that changes any of these is rejected, or continues from reasoning about content that no longer exists. hemoterm therefore treats a conversation as append-only.
+
+- INV-PREFIX: a request that contains an opaque part repeats, unchanged and in order, the system text, the tool list and the messages that preceded the part when it was produced.
+
+The session tree gives this for messages, because a path never changes. The system text and tool list can change: through `/ext`, a new configuration, or `/model`. Each `assistant` record therefore stores `epoch`, the SHA-256 of provider name, model id, system text and serialized tool list. A request includes opaque parts only from the replies after the last change of `epoch` on the path, up to the present, and only if that epoch is the current one. Text, tool calls and results are always included. An opaque part of an interrupted reply is stored only if it was complete.
+
+Reasoning from before a change is thus lost to the model. This is the price of loading an extension in the middle of a session, and the `/ext` confirmation says so.
 
 ### Configuration
 
@@ -71,15 +81,27 @@ Event order: any number of parts, each `Text*`, or `ToolStart ToolArgs* PartEnd`
 | | `messages` | `chat` |
 |---|---|---|
 | Request | `POST {base_url}/v1/messages` | `POST {base_url}/chat/completions` |
-| Key header | `x-api-key`, plus `anthropic-version: 2023-06-01` | `authorization: Bearer` |
+| Key header | `x-api-key`, plus `anthropic-version: 2026-10-21` | `authorization: Bearer` |
 | Stream | Server-sent events with typed content blocks | Server-sent events with choice deltas, ended by `[DONE]` |
 | Tool arguments | `input_json_delta` | `tool_calls[i].function.arguments` |
 | Unknown event types | Ignored | Ignored fields |
 | Unknown stop reason | `Other` | `Other` |
+| Errors inside a stream | `error` event, mapped by its `type` | `error` object in a chunk |
+| Status | Checked against the public documentation on 2026-12-30 | From general knowledge; to be checked in its issue |
 
-The parsers are pure functions in `agent`, `fn WireParser.feed(mut p: WireParser, bytes: [u8], mut out: Vec<StreamEvent>)`, tested with recorded responses. An event or line above 1 MiB, a response above 16 MiB, malformed JSON, or an end of stream without a final event gives `Protocol`.
+| `StopReason` | `messages` | `chat` |
+|---|---|---|
+| `EndTurn` | `end_turn`, `stop_sequence` | `stop` |
+| `ToolUse` | `tool_use` | `tool_calls` |
+| `MaxTokens` | `max_tokens` | `length` |
+| `ContextFull` | `model_context_window_exceeded` | none |
+| `Refused` | `refusal` | `content_filter` |
 
-A turn that ends with `Other` or `Refused` stops the loop and shows the reason.
+Sampling parameters such as temperature are not sent; the `messages` format rejects them.
+
+The parsers are pure functions in `agent`, `fn WireParser.feed(mut p: WireParser, bytes: [u8], mut out: Vec<StreamEvent>)`, tested with fixtures. An event or line above 1 MiB, a response above 16 MiB, malformed JSON, or an end of stream without a final event gives `Protocol`.
+
+Tool calls are executed only after `ToolUse`. After any other reason, each call in the reply gets the result `not run: <reason>`, and the turn ends with a notice.
 
 ### Transport
 
@@ -92,6 +114,8 @@ A turn that ends with `Other` or `Refused` stops the loop and shows the reason.
 ### Retries
 
 The agent retries `RateLimited`, `Overloaded`, `Transport` and `Timeout` only when no event has arrived yet: up to 4 times after 1, 2, 4 and 8 seconds, or after `retry_after_ms` if it is longer, at most 60 seconds. Each delay is multiplied by a factor from 0.75 to 1.25 drawn from the run seed. After the first event, a failure ends the turn, because a retry would show text twice.
+
+Status 429 gives `RateLimited`; 408, 409 and 500 or above give `Overloaded`. If the response has `x-should-retry: false`, or a 429 names a spending limit in its error code, the error is `Quota` for 429 and `BadRequest` otherwise. Neither is retried.
 
 ### LlmReplay
 
@@ -117,6 +141,8 @@ The agent retries `RateLimited`, `Overloaded`, `Transport` and `Timeout` only wh
 - **Poll the socket from the main loop.** No threads. Rejected: DNS and connect block in the library, which would freeze the interface.
 - **A C TLS library.** Audited. Rejected by the no-FFI rule of RFC-0001; a local proxy gives users the same choice.
 - **Retry after partial output.** Rejected: output differs between attempts.
+- **Announce changed tools in a later message instead of changing the tool list.** One provider supports this and it would keep earlier reasoning valid. Rejected for v0.1: it is specific to one format, and extensions change rarely within a session.
+- **Never send reasoning back.** Simple. Rejected: within a tool loop the `messages` format requires it.
 
 ## Drawbacks
 
@@ -130,9 +156,11 @@ The agent retries `RateLimited`, `Overloaded`, `Transport` and `Timeout` only wh
 
 ## Testing Strategy
 
-- Recorded responses per wire format: text, one and two tool calls, empty arguments, usage, error event, early close, unknown event. Each is fed whole, byte by byte, and in 100 random chunkings with equal results.
+- Fixtures per wire format: text, one and two tool calls, empty arguments, a call left open at the end, usage, error event, early close, unknown event, every stop reason. Each is fed whole, byte by byte, and in 100 random chunkings with equal results.
 - A loopback server covers 401, 429 with `retry-after`, 529, a redirect, a stall and a mid-stream reset.
 - The key's value is searched for in the session file, the frames, the child environment and all error texts of the run. It must not appear.
+- INV-PREFIX: over random sessions with forks, head moves, model changes, extension loads and interrupts, a checker compares each request with those that produced its opaque parts.
+- A reply cut at `MaxTokens` in the middle of a tool call runs nothing.
 - `cancel` closes the connection within 1 second, observed by the server.
 - Retry timing under a virtual clock is exact for a fixed seed.
 - `Local`: greedy output for one prompt equals the `bloodtorch` command line's.
@@ -145,3 +173,4 @@ The agent retries `RateLimited`, `Overloaded`, `Transport` and `Timeout` only wh
 
 - PRD section 2 (`LlmStream`), M4.
 - WHATWG HTML, server-sent events.
+- Public documentation of the `messages` format: streaming, stop reasons, errors, versioning, and prefix checks on reasoning blocks; read on 2026-12-30.

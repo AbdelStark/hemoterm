@@ -56,7 +56,7 @@ pub struct BranchName { priv node: u64, priv name: str }
 pub enum Body {
     Session { schema: str, workspace: str, prompt: str, build: str }
     User { text: str }
-    Assistant { json: str, interrupted: bool }
+    Assistant { json: str, epoch: [u8; 32], interrupted: bool }
     ToolCall { call: str, tool: str, args_json: str }
     Approval { call: str, approved: bool, source: str }
     Intent { call: str, patch: hemoterm.tx.Patch, reverts: Option<u64> }
@@ -111,6 +111,7 @@ pub struct AppConfig { pub model: ModelRef, pub mode: str, pub max_rounds: u32, 
 | INV-HOLD | Linear values exist only in `Deciding` and `Running` | RFC-0006 | Compiler, layer counters |
 | INV-FIVE | The core needs at most five services | RFC-0006 | Compiler, source gate |
 | INV-BOUND | Queues are bounded | RFC-0006 | Stress test |
+| INV-PREFIX | Opaque parts are sent only behind an unchanged prefix | RFC-0011 | Property test |
 | INV-APPEND | Complete log lines never change | RFC-0008 | Property test |
 | INV-PARENT | A parent precedes its child | RFC-0008 | Loader; Lean `WF` |
 | INV-CHAIN | The hash chain verifies | RFC-0008 | Loader |

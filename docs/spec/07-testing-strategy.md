@@ -42,7 +42,7 @@ A pull request runs mutants only for the subsystem it changes.
 | Set | Source |
 |---|---|
 | `parity/golden` | Lean executable |
-| `agent/fixtures/messages`, `agent/fixtures/chat` | Hand-written from the public format documentation, without account data |
+| `agent/fixtures/messages`, `agent/fixtures/chat` | Hand-written from the public format documentation |
 | `site/scenarios` | Hand-written; also used by `e2e` |
 | `ext/fixtures` | Small guests in WAT with their manifests |
 

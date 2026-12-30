@@ -43,6 +43,7 @@ Each error shown to a person or a script has a code, a short sentence and, where
 | HT504 | `Protocol` | Position in the stream |
 | HT505 | `ContextTooLong` | Suggests `/fork` from an earlier node |
 | HT506 | `BadRequest` | First 500 characters of the reply, key removed |
+| HT507 | `LlmError.Quota` | Account limit reached; not retried |
 | HT601 | Extension manifest invalid | JSON path and rule |
 | HT602 | Load refused by `hematome` | Its error name, such as `NotGranted` |
 | HT603 | Call failed | Trap, fuel or result, with the tool name |

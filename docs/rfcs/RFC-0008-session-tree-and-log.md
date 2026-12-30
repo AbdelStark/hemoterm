@@ -57,7 +57,7 @@ Keys appear in this order with no spaces. Integers only; strings use the shortes
 |---|---|---|
 | `session` | yes, id 0 | schema, workspace path, prompt version, build id |
 | `user` | yes | text |
-| `assistant` | yes | parts (text, opaque provider parts, tool calls), model, usage, stop reason, `interrupted` |
+| `assistant` | yes | parts (text, opaque provider parts, tool calls), model, usage, stop reason, `epoch`, `interrupted` |
 | `tool_call` | yes | call id, tool, arguments |
 | `approval` | yes | call id, verdict, source (`user`, `auto`, `policy:<rule>`) |
 | `intent` | yes | call id, patch, `reverts` |

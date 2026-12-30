@@ -26,6 +26,20 @@ pub fn Command.parse(line: str) -> Command fails { CommandError } {
     fail .Unknown { name: name.clone() }
 }
 
+/// Command names without the leading slash, in table order.
+pub fn command_names() -> Vec<str> {
+    let out = Vec.new<str>()
+    out.push("tree")
+    out.push("fork")
+    out.push("undo")
+    out.push("model")
+    out.push("ext")
+    out.push("replay")
+    out.push("help")
+    out.push("quit")
+    out
+}
+
 /// `None` when the line is sent to the model. A slash line that is not a command fails.
 pub fn Command.from_line(line: str) -> Option<Command> fails { CommandError } {
     if !line.starts_with("/") { return Option.None }

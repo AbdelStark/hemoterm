@@ -1,0 +1,125 @@
+namespace hemoterm.tui
+
+priv const PICKER_LIMIT: u64 = 50
+
+/// File picker over a caller-held path list. Ranking does not read the disk.
+pub fn Picker.files(move items: Vec<str>) -> Picker {
+    let p = Picker { query: "", items, ranked: Vec.new<u64>(), selected: 0 }
+    Picker.rank(mut p)
+    p
+}
+
+/// Command picker over the slash command names.
+pub fn Picker.commands() -> Picker {
+    Picker.files(command_names())
+}
+
+/// Replaces the query and ranks again, keeping at most 50 lines.
+pub fn Picker.set_query(mut p: Picker, query: str) {
+    p.query = query.clone()
+    Picker.rank(mut p)
+}
+
+/// Ranks `items` with `fuzzy.Matcher.rank_lines` and a limit of 50.
+pub fn Picker.rank(mut p: Picker) {
+    let matcher = fuzzy.Matcher.new(fuzzy.CaseMode.Smart)
+    let rows = matcher.rank_lines(p.query, p.items.view_of(), PICKER_LIMIT, fuzzy.QueryMode.Fuzzy)
+    let ranked = Vec.new<u64>()
+    for i in 0u64..rows.len() {
+        let .Some(row) = rows.get_view(i) else { continue }
+        ranked.push(row.index)
+    }
+    p.ranked = ranked
+    if p.ranked.is_empty() {
+        p.selected = 0
+    } else if p.selected >= p.ranked.len() {
+        p.selected = p.ranked.len() - 1
+    }
+}
+
+/// Moves the selection by one row and stops at the ends.
+pub fn Picker.step(mut p: Picker, down: bool) {
+    if p.ranked.is_empty() { return }
+    if down {
+        if p.selected + 1 < p.ranked.len() { p.selected = p.selected + 1 }
+        return
+    }
+    if p.selected > 0 { p.selected = p.selected - 1 }
+}
+
+/// The selected item, or `None` when nothing ranked.
+pub fn Picker.choice(p: Picker) -> Option<str> {
+    let .Some(ix) = p.ranked.get_cloned(p.selected) else { return Option.None }
+    let .Some(item) = p.items.get_cloned(ix) else { return Option.None }
+    Option.Some(item)
+}
+
+/// `@` opens the file picker only at a word start.
+pub fn picker_opens_file(text: str, at: u64) -> bool {
+    if at == 0 || at > text.len() { return false }
+    if text.byte(at - 1) != 64 { return false }
+    picker_word_start(text, at - 1)
+}
+
+/// `/` opens the command picker only when the editor was empty.
+pub fn picker_opens_command(text_before: str) -> bool {
+    text_before.is_empty()
+}
+
+/// Replaces the `@` token at the cursor with `path`, spaces unchanged.
+pub fn picker_insert_file(mut e: Editor, path: str) {
+    editor_ready(mut e)
+    let start = picker_file_token_start(e.text, e.at)
+    let end = picker_token_end(e.text, e.at)
+    picker_replace(mut e, start, end, path)
+}
+
+/// Replaces the editor with `/` plus the command name.
+pub fn picker_insert_command(mut e: Editor, name: str) {
+    let line = "/"
+    if name.starts_with("/") {
+        line = name.clone()
+    } else {
+        line.push(name)
+    }
+    e.text = line
+    e.at = e.text.len()
+    e.hist = Option.None
+    e.draft = ""
+}
+
+priv fn picker_word_start(text: str, at: u64) -> bool {
+    if at == 0 { return true }
+    let prev = text.byte(at - 1)
+    prev == 32 || prev == 9 || prev == 10
+}
+
+priv fn picker_file_token_start(text: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 {
+        i = i - 1
+        if text.byte(i) == 64 && picker_word_start(text, i) { return i }
+        if text.byte(i) == 32 || text.byte(i) == 9 || text.byte(i) == 10 { break }
+    }
+    at
+}
+
+priv fn picker_token_end(text: str, at: u64) -> u64 {
+    let i = at
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 32 || b == 9 || b == 10 { break }
+        i = i + 1
+    }
+    i
+}
+
+priv fn picker_replace(mut e: Editor, start: u64, end: u64, inserted: str) {
+    let next = e.text[0..start].clone()
+    next.push(inserted)
+    next.push(e.text[end..e.text.len()])
+    e.text = next
+    e.at = start + inserted.len()
+    e.hist = Option.None
+    e.draft = ""
+}

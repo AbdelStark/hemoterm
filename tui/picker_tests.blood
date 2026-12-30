@@ -1,0 +1,86 @@
+namespace hemoterm.tui
+
+fn picker_paths(n: u64) -> Vec<str> {
+    let items = Vec.new<str>()
+    for i in 0u64..n {
+        let path = "src/file"
+        std.text.push_u64(mut path, i)
+        path.push(".blood")
+        items.push(path)
+    }
+    items
+}
+
+test "picker at inside a word does not open" {
+    let e = Editor.new()
+    Editor.insert(mut e, "mail")
+    Editor.insert(mut e, "@")
+    assert !picker_opens_file(e.text, e.at)
+    let start = Editor.new()
+    Editor.insert(mut start, "@")
+    assert picker_opens_file(start.text, start.at)
+    let spaced = Editor.new()
+    Editor.insert(mut spaced, "see @")
+    assert picker_opens_file(spaced.text, spaced.at)
+}
+
+test "picker slash opens only from an empty editor" {
+    assert picker_opens_command("")
+    assert !picker_opens_command("x")
+    assert !picker_opens_command("/")
+}
+
+test "picker ranking 50000 paths is reported and keeps 50" {
+    let items = picker_paths(50000)
+    let p = Picker.files(items)
+    Picker.set_query(mut p, "file123")
+    let start = std.perf.now_ns()
+    Picker.rank(mut p)
+    let elapsed = std.perf.now_ns() - start
+    dbg(elapsed)
+    assert p.ranked.len() <= 50
+    assert p.ranked.len() > 0
+}
+
+test "picker paths with spaces are inserted unchanged" {
+    let e = Editor.new()
+    Editor.insert(mut e, "see @ma")
+    picker_insert_file(mut e, "my file.blood")
+    assert e.text == "see my file.blood"
+    assert e.at == e.text.len()
+}
+
+test "picker ranks files and inserts the command name" {
+    let items = Vec.new<str>()
+    items.push("tui/layout.blood")
+    items.push("tui/picker.blood")
+    items.push("README.md")
+    let p = Picker.files(items)
+    Picker.set_query(mut p, "pick")
+    let .Some(choice) = Picker.choice(p) else { assert false }
+    assert choice == "tui/picker.blood"
+    let commands = Picker.commands()
+    Picker.set_query(mut commands, "he")
+    let .Some(name) = Picker.choice(commands) else { assert false }
+    assert name == "help"
+    let e = Editor.new()
+    Editor.insert(mut e, "/he")
+    picker_insert_command(mut e, name)
+    assert e.text == "/help"
+}
+
+test "picker selection moves and stops at the ends" {
+    let items = Vec.new<str>()
+    items.push("a")
+    items.push("b")
+    items.push("c")
+    let p = Picker.files(items)
+    assert p.selected == 0
+    Picker.step(mut p, true)
+    assert p.selected == 1
+    Picker.step(mut p, true)
+    Picker.step(mut p, true)
+    assert p.selected == 2
+    Picker.step(mut p, false)
+    assert p.selected == 1
+}

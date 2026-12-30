@@ -31,17 +31,20 @@ The same binary logic runs in a native terminal and in a browser tab. PRD sectio
     Enter, AltEnter, Tab, BackTab, Backspace, Delete, Escape
     Up, Down, Left, Right, Home, End, PageUp, PageDown
 }
-@derive(Eq, Show) pub enum Input { Key { key: Key }, Paste { text: str } }
+@derive(Eq, Show) pub enum Input {
+    Key { key: Key }, Paste { text: str }, Reply { bytes: Vec<u8> }, Notice { text: str }
+}
 
 pub struct Decoder { priv pending: Vec<u8>, priv since_ms: u64, priv paste: Option<Vec<u8>> }
+pub fn Decoder.new() -> Decoder
 pub fn Decoder.feed(mut d: Decoder, bytes: [u8], now_ms: u64, mut out: Vec<Input>)
 /// Resolves a lone ESC after 25 ms.
 pub fn Decoder.tick(mut d: Decoder, now_ms: u64, mut out: Vec<Input>)
 ```
 
-The decoder accepts UTF-8, C0 controls, `ESC` plus a character as Alt, and the CSI and SS3 forms of the keys above with optional modifier parameters. An unknown but complete sequence is dropped. `ESC` alone waits 25 ms for a continuation. Invalid UTF-8 becomes U+FFFD. Between `CSI 200 ~` and `CSI 201 ~`, all bytes are paste content, limited to 1 MiB; the excess is dropped with a notice.
+The decoder accepts UTF-8, C0 controls, `ESC` plus a character as Alt, and the CSI and SS3 forms of the keys above with optional modifier parameters. `Ctrl.c` is the C0 byte. `Alt.c` is the scalar after `ESC`. Modifier parameters other than those that select `BackTab` or `AltEnter` leave the base key unchanged. An unknown but complete sequence is dropped. `ESC` alone waits 25 ms for a continuation. An incomplete escape sequence that is still unfinished after 25 ms becomes `Escape`, and the remaining bytes are decoded as ordinary input. Invalid UTF-8 becomes U+FFFD. Between `CSI 200 ~` and `CSI 201 ~`, all bytes are paste content, limited to 1 MiB; the excess is dropped and the decoder emits `Notice` with the text `paste truncated at 1 MiB`.
 
-Terminal replies to queries, such as the mode 2026 report, are recognized and passed to the host, not to the editor.
+Terminal replies to queries are recognized and passed to the host as `Input.Reply`, not to the editor. A reply is a complete CSI sequence whose final byte is `R`, `c` or `n`, or a private mode report ending in `$ y`, such as the mode 2026 report.
 
 ### Keymap
 

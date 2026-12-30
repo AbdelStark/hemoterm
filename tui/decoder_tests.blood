@@ -1,0 +1,251 @@
+namespace hemoterm.tui
+
+fn dec_hex(hex: str) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    let i: u64 = 0
+    while i + 1 < hex.len() {
+        out.push((dec_nibble(hex.byte(i)) << 4) | dec_nibble(hex.byte(i + 1)))
+        i = i + 2
+    }
+    out
+}
+
+fn dec_nibble(c: u8) -> u8 {
+    if c >= 48 && c <= 57 { return c - 48 }
+    c - 87
+}
+
+fn dec_feed(hex: str) -> Vec<Input> {
+    let d = Decoder.new()
+    let out = Vec.new<Input>()
+    Decoder.feed(mut d, dec_hex(hex).view_of(), 0, mut out)
+    out
+}
+
+fn dec_one(hex: str) -> Input {
+    let out = dec_feed(hex)
+    assert out.len() == 1
+    let .Some(input) = out.get_cloned(0) else { assert false; return Input.Key { key: Key.Escape } }
+    input
+}
+
+fn dec_key(hex: str) -> Key {
+    let input = dec_one(hex)
+    let .Key { key } = input else { assert false; return Key.Escape }
+    key
+}
+
+fn dec_same(a: Vec<Input>, b: Vec<Input>) {
+    assert a.len() == b.len()
+    for i in 0u64..a.len() { assert a[i] == b[i] }
+}
+
+fn dec_chunked(hex: str) -> Vec<Input> {
+    let bytes = dec_hex(hex)
+    let d = Decoder.new()
+    let out = Vec.new<Input>()
+    for i in 0u64..bytes.len() {
+        let one = Vec.new<u8>()
+        one.push(bytes[i])
+        Decoder.feed(mut d, one.view_of(), 0, mut out)
+    }
+    out
+}
+
+test "decoder ascii letters" {
+    assert dec_key("61") == Key.Char { c: 97 }
+    assert dec_key("7a") == Key.Char { c: 122 }
+    assert dec_key("41") == Key.Char { c: 65 }
+    assert dec_key("30") == Key.Char { c: 48 }
+    assert dec_key("20") == Key.Char { c: 32 }
+}
+
+test "decoder controls" {
+    assert dec_key("0d") == Key.Enter
+    assert dec_key("09") == Key.Tab
+    assert dec_key("7f") == Key.Backspace
+    assert dec_key("08") == Key.Backspace
+    assert dec_key("01") == Key.Ctrl { c: 1 }
+    assert dec_key("03") == Key.Ctrl { c: 3 }
+    assert dec_key("0a") == Key.Ctrl { c: 10 }
+    assert dec_key("05") == Key.Ctrl { c: 5 }
+    assert dec_key("07") == Key.Ctrl { c: 7 }
+    assert dec_key("15") == Key.Ctrl { c: 21 }
+    assert dec_key("0b") == Key.Ctrl { c: 11 }
+}
+
+test "decoder arrows csi and ss3" {
+    assert dec_key("1b5b41") == Key.Up
+    assert dec_key("1b5b42") == Key.Down
+    assert dec_key("1b5b43") == Key.Right
+    assert dec_key("1b5b44") == Key.Left
+    assert dec_key("1b4f41") == Key.Up
+    assert dec_key("1b4f42") == Key.Down
+    assert dec_key("1b4f43") == Key.Right
+    assert dec_key("1b4f44") == Key.Left
+    assert dec_key("1b5b48") == Key.Home
+    assert dec_key("1b5b46") == Key.End
+    assert dec_key("1b4f48") == Key.Home
+    assert dec_key("1b4f46") == Key.End
+}
+
+test "decoder editing keys" {
+    assert dec_key("1b5b317e") == Key.Home
+    assert dec_key("1b5b377e") == Key.Home
+    assert dec_key("1b5b347e") == Key.End
+    assert dec_key("1b5b387e") == Key.End
+    assert dec_key("1b5b357e") == Key.PageUp
+    assert dec_key("1b5b367e") == Key.PageDown
+    assert dec_key("1b5b337e") == Key.Delete
+    assert dec_key("1b5b5a") == Key.BackTab
+}
+
+test "decoder modified arrows keep the base key" {
+    assert dec_key("1b5b313b3541") == Key.Up
+    assert dec_key("1b5b313b3242") == Key.Down
+    assert dec_key("1b5b313b3543") == Key.Right
+    assert dec_key("1b5b313b3544") == Key.Left
+}
+
+test "decoder alt and alt enter" {
+    assert dec_key("1b61") == Key.Alt { c: 97 }
+    assert dec_key("1b41") == Key.Alt { c: 65 }
+    assert dec_key("1b0d") == Key.AltEnter
+    assert dec_key("1b5b31333b337e") == Key.AltEnter
+    assert dec_key("1bc3a9") == Key.Alt { c: 233 }
+}
+
+test "decoder utf8" {
+    assert dec_key("c3a9") == Key.Char { c: 233 }
+    assert dec_key("e4b8ad") == Key.Char { c: 20013 }
+    assert dec_key("f09f9880") == Key.Char { c: 128512 }
+    assert dec_key("ff") == Key.Char { c: 65533 }
+    let bad = dec_feed("c328")
+    assert bad.len() == 2
+    assert bad[0] == Input.Key { key: Key.Char { c: 65533 } }
+    assert bad[1] == Input.Key { key: Key.Char { c: 40 } }
+}
+
+test "decoder unknown complete sequence is dropped" {
+    assert dec_feed("1b5b327e").len() == 0
+    assert dec_feed("1b4f50").len() == 0
+    assert dec_feed("1b5b49").len() == 0
+}
+
+test "decoder reply is passed through" {
+    let mode = dec_one("1b5b3f323032363b312479")
+    let .Reply { bytes } = mode else { assert false; return }
+    assert bytes.len() == 11
+    let cpr = dec_one("1b5b31323b343052")
+    assert cpr is .Reply { bytes: _ }
+    let da = dec_one("1b5b3f363263")
+    assert da is .Reply { bytes: _ }
+}
+
+test "decoder lone esc waits 25 ms" {
+    let d = Decoder.new()
+    let out = Vec.new<Input>()
+    Decoder.feed(mut d, dec_hex("1b").view_of(), 0, mut out)
+    assert out.len() == 0
+    Decoder.tick(mut d, 24, mut out)
+    assert out.len() == 0
+    Decoder.tick(mut d, 25, mut out)
+    assert out.len() == 1
+    assert out[0] == Input.Key { key: Key.Escape }
+}
+
+test "decoder split arrow equals one feed" {
+    dec_same(dec_feed("1b5b41"), dec_chunked("1b5b41"))
+    dec_same(dec_feed("1b5b313b3541"), dec_chunked("1b5b313b3541"))
+    dec_same(dec_feed("e4b8ad"), dec_chunked("e4b8ad"))
+    dec_same(dec_feed("1b5b3230307e2f756e646f1b5b3230317e"), dec_chunked("1b5b3230307e2f756e646f1b5b3230317e"))
+}
+
+test "decoder paste with undo does not submit" {
+    let out = dec_feed("1b5b3230307e0a2f756e646f0a1b5b3230317e")
+    assert out.len() == 1
+    let .Paste { text } = out[0] else { assert false; return }
+    assert text == "\n/undo\n"
+}
+
+test "decoder paste keeps nested start marker as text" {
+    let out = dec_feed("1b5b3230307e1b5b3230307e781b5b3230317e")
+    assert out.len() == 1
+    let .Paste { text } = out[0] else { assert false; return }
+    assert text == "\u{1b}[200~x"
+}
+
+test "decoder paste truncates at 1 MiB" {
+    let d = Decoder.new()
+    let out = Vec.new<Input>()
+    Decoder.feed(mut d, dec_hex("1b5b3230307e").view_of(), 0, mut out)
+    let chunk = Vec.filled<u8>(1024, 97)
+    let n: u64 = 0
+    while n < 1024 {
+        Decoder.feed(mut d, chunk.view_of(), 0, mut out)
+        n += 1
+    }
+    let extra = Vec.new<u8>()
+    extra.push(98)
+    Decoder.feed(mut d, extra.view_of(), 0, mut out)
+    Decoder.feed(mut d, dec_hex("1b5b3230317e").view_of(), 0, mut out)
+    assert out.len() == 2
+    let .Paste { text } = out[0] else { assert false; return }
+    assert text.len() == 1048576
+    assert out[1] == Input.Notice { text: "paste truncated at 1 MiB" }
+}
+
+test "decoder incomplete csi becomes escape after 25 ms" {
+    let d = Decoder.new()
+    let out = Vec.new<Input>()
+    Decoder.feed(mut d, dec_hex("1b5b").view_of(), 0, mut out)
+    assert out.len() == 0
+    Decoder.tick(mut d, 25, mut out)
+    assert out.len() == 2
+    assert out[0] == Input.Key { key: Key.Escape }
+    assert out[1] == Input.Key { key: Key.Char { c: 91 } }
+}
+
+test "decoder table has at least 80 sequences" {
+    let n: u64 = 0
+    for cp in 97u32..123u32 {
+        let bytes = Vec.new<u8>()
+        bytes.push(cp.to_u8())
+        let d = Decoder.new()
+        let out = Vec.new<Input>()
+        Decoder.feed(mut d, bytes.view_of(), 0, mut out)
+        assert out.len() == 1
+        assert out[0] == Input.Key { key: Key.Char { c: cp } }
+        n += 1
+    }
+    for cp in 65u32..91u32 {
+        let bytes = Vec.new<u8>()
+        bytes.push(cp.to_u8())
+        let d = Decoder.new()
+        let out = Vec.new<Input>()
+        Decoder.feed(mut d, bytes.view_of(), 0, mut out)
+        assert out.len() == 1
+        assert out[0] == Input.Key { key: Key.Char { c: cp } }
+        n += 1
+    }
+    for b in 1u8..27u8 {
+        if b == 8 || b == 9 || b == 10 || b == 13 { continue }
+        let bytes = Vec.new<u8>()
+        bytes.push(b)
+        let d = Decoder.new()
+        let out = Vec.new<Input>()
+        Decoder.feed(mut d, bytes.view_of(), 0, mut out)
+        assert out.len() == 1
+        assert out[0] == Input.Key { key: Key.Ctrl { c: b } }
+        n += 1
+    }
+    assert dec_key("0d") == Key.Enter
+    assert dec_key("09") == Key.Tab
+    assert dec_key("7f") == Key.Backspace
+    assert dec_key("1b5b41") == Key.Up
+    assert dec_key("1b5b42") == Key.Down
+    assert dec_key("1b5b43") == Key.Right
+    assert dec_key("1b5b44") == Key.Left
+    n += 7
+    assert n >= 80
+}

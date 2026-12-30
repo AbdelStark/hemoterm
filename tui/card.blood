@@ -1,0 +1,250 @@
+namespace hemoterm.tui
+
+priv const CARD_COLLAPSE_OVER: u64 = 12
+priv const CARD_COLLAPSE_KEEP: u64 = 3
+
+priv fn card_status_word(status: CardStatus) -> str {
+    if status is .Waiting { return "waiting" }
+    if status is .Running { return "running" }
+    if status is .Ok { return "ok" }
+    if status is .Failed { return "failed" }
+    if status is .Denied { return "denied" }
+    "interrupted"
+}
+
+priv fn card_is_diff(card: ToolCard) -> bool {
+    card.body is .Diff
+}
+
+priv fn card_open(card: ToolCard, approve: bool) -> bool {
+    if card.expanded { return true }
+    approve && card_is_diff(card)
+}
+
+priv fn card_sanitize(text: str) -> str {
+    let out = ""
+    let p: u64 = 0
+    while p < text.len() {
+        let end = std.text.next_grapheme(text, p)
+        out.push(normalize(text[p..end].clone()))
+        p = end
+    }
+    out
+}
+
+priv fn card_wrap_text(text: str, cols: u16) -> Vec<str> {
+    let width = if cols < 1 { 1 } else { cols }
+    let clean = card_sanitize(text)
+    let layout = editor_layout(clean, 0, width)
+    let rows = Vec.new<str>()
+    for row in 0u64..layout.place.rows {
+        rows.push(editor_line_from(clean, layout.starts, row))
+    }
+    rows
+}
+
+priv fn card_push_wrapped(mut lines: Vec<MdLine>, text: str, cols: u16) {
+    let rows = card_wrap_text(text, cols)
+    for i in 0u64..rows.len() {
+        let .Some(row) = rows.get_cloned(i) else { continue }
+        lines.push(markdown_plain_line(row))
+    }
+}
+
+priv fn card_counts(hunks: Vec<DiffLine>) -> (u64, u64) {
+    let added: u64 = 0
+    let removed: u64 = 0
+    for i in 0u64..hunks.len() {
+        let .Some(line) = hunks.get_view(i) else { continue }
+        if line.sign is .Add { added = added + 1 }
+        if line.sign is .Remove { removed = removed + 1 }
+    }
+    (added, removed)
+}
+
+priv fn card_title_line(card: ToolCard) -> str {
+    let out = "["
+    out.push(card_status_word(card.status))
+    out.push("] ")
+    out.push(card.title)
+    if card.body is .Diff { hunks } {
+        let (added, removed) = card_counts(hunks)
+        out.push(" +")
+        std.text.push_u64(mut out, added)
+        out.push(" -")
+        std.text.push_u64(mut out, removed)
+    }
+    out
+}
+
+priv fn card_text_lines(text: str) -> Vec<str> {
+    if text.is_empty() { return Vec.new<str>() }
+    text.lines()
+}
+
+priv fn card_digits(n: u32) -> u64 {
+    let v = n.to_u64()
+    let d: u64 = 1
+    while v >= 10 {
+        v = v / 10
+        d = d + 1
+    }
+    d
+}
+
+priv fn card_num_width(hunks: Vec<DiffLine>) -> u64 {
+    let w: u64 = 1
+    for i in 0u64..hunks.len() {
+        let .Some(line) = hunks.get_view(i) else { continue }
+        let old_w = card_digits(line.old_no)
+        let new_w = card_digits(line.new_no)
+        if old_w > w { w = old_w }
+        if new_w > w { w = new_w }
+    }
+    w
+}
+
+priv fn card_pad_num(n: u32, width: u64) -> str {
+    let s = ""
+    std.text.push_u64(mut s, n.to_u64())
+    while s.len() < width {
+        let padded = " "
+        padded.push(s)
+        s = padded
+    }
+    s
+}
+
+priv fn card_spaces(width: u64) -> str {
+    let s = ""
+    let i: u64 = 0
+    while i < width {
+        s.push(" ")
+        i = i + 1
+    }
+    s
+}
+
+priv fn card_sign_char(sign: LineSign) -> str {
+    if sign is .Add { return "+" }
+    if sign is .Remove { return "-" }
+    if sign is .Gap { return " " }
+    " "
+}
+
+priv fn card_diff_text(line: DiffLine, num_w: u64) -> str {
+    if line.sign is .Gap { return "..." }
+    let out = card_sign_char(line.sign)
+    out.push(" ")
+    if line.sign is .Add {
+        out.push(card_spaces(num_w))
+    } else {
+        out.push(card_pad_num(line.old_no, num_w))
+    }
+    out.push(" ")
+    if line.sign is .Remove {
+        out.push(card_spaces(num_w))
+    } else {
+        out.push(card_pad_num(line.new_no, num_w))
+    }
+    out.push(" ")
+    out.push(line.text)
+    out
+}
+
+priv fn card_body_count(card: ToolCard) -> u64 {
+    if card.body is .Text { text } { return card_text_lines(text).len() }
+    if card.body is .Diff { hunks } { return hunks.len() }
+    0
+}
+
+priv fn card_more_line(hidden: u64) -> str {
+    let out = "... "
+    std.text.push_u64(mut out, hidden)
+    if hidden == 1 {
+        out.push(" more line (Ctrl+E)")
+    } else {
+        out.push(" more lines (Ctrl+E)")
+    }
+    out
+}
+
+priv fn card_push_text_body(mut lines: Vec<MdLine>, text: str, keep: u64, cols: u16) {
+    let rows = card_text_lines(text)
+    let n = if keep < rows.len() { keep } else { rows.len() }
+    for i in 0u64..n {
+        let .Some(row) = rows.get_view(i) else { break }
+        card_push_wrapped(mut lines, row.to_owned(), cols)
+    }
+}
+
+priv fn card_push_diff_body(mut lines: Vec<MdLine>, hunks: Vec<DiffLine>, keep: u64, cols: u16) {
+    let num_w = card_num_width(hunks)
+    let n = if keep < hunks.len() { keep } else { hunks.len() }
+    for i in 0u64..n {
+        let .Some(line) = hunks.get_view(i) else { break }
+        card_push_wrapped(mut lines, card_diff_text(line, num_w), cols)
+    }
+}
+
+priv fn card_layout(card: ToolCard, cols: u16, approve: bool) -> Vec<MdLine> {
+    let lines = Vec.new<MdLine>()
+    card_push_wrapped(mut lines, card_title_line(card), cols)
+    let total = card_body_count(card)
+    let collapsed = !card_open(card, approve) && total > CARD_COLLAPSE_OVER
+    let keep = if collapsed { CARD_COLLAPSE_KEEP } else { total }
+    if card.body is .Text { text } {
+        card_push_text_body(mut lines, text, keep, cols)
+    }
+    if card.body is .Diff { hunks } {
+        card_push_diff_body(mut lines, hunks, keep, cols)
+    }
+    if collapsed {
+        card_push_wrapped(mut lines, card_more_line(total - CARD_COLLAPSE_KEEP), cols)
+    }
+    lines
+}
+
+priv fn card_approve_rows(panel: ApprovePanel, cols: u16) -> Vec<str> {
+    let rows = Vec.new<str>()
+    let title = card_wrap_text(panel.title, cols)
+    for i in 0u64..title.len() {
+        let .Some(row) = title.get_cloned(i) else { continue }
+        rows.push(row)
+    }
+    let num_w = card_num_width(panel.lines)
+    for i in 0u64..panel.lines.len() {
+        let .Some(line) = panel.lines.get_view(i) else { continue }
+        let wrapped = card_wrap_text(card_diff_text(line, num_w), cols)
+        for j in 0u64..wrapped.len() {
+            let .Some(row) = wrapped.get_cloned(j) else { continue }
+            rows.push(row)
+        }
+    }
+    rows
+}
+
+priv fn card_rev_key(card: ToolCard, approve: bool) -> str {
+    let key = card_title_line(card)
+    key.push(if card.expanded { " 1" } else { " 0" })
+    key.push(if approve { " 1" } else { " 0" })
+    std.text.push_u64(mut key, card.id)
+    if card.body is .Text { text } {
+        key.push(" t ")
+        key.push(text)
+    }
+    if card.body is .Diff { hunks } {
+        key.push(" d")
+        for i in 0u64..hunks.len() {
+            let .Some(line) = hunks.get_view(i) else { continue }
+            key.push(" ")
+            key.push(card_sign_char(line.sign))
+            std.text.push_u64(mut key, line.old_no.to_u64())
+            key.push(":")
+            std.text.push_u64(mut key, line.new_no.to_u64())
+            key.push(":")
+            key.push(line.text)
+        }
+    }
+    key
+}

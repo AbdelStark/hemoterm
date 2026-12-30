@@ -74,7 +74,7 @@ pub fn draw(v: View, mut cache: LineCache, mut g: Grid, mut t: Tables) -> (Curso
         let _ = Grid.put(mut g, mut t, 0, 0, cols, TOO_SMALL, default_style())
         return (Cursor { row: 0, col: 0, visible: false }, Option.None)
     }
-    let regions = layout_regions(rows, Editor.rows(v.editor, cols), layout_overlay_want(v.overlay))
+    let regions = layout_regions(rows, Editor.rows(v.editor, cols), layout_overlay_want(v.overlay, cols))
     let (hint, below) = transcript_draw(v, mut cache, mut g, mut t, regions.transcript, cols)
     layout_overlay(v.overlay, mut g, mut t, regions.transcript, regions.overlay, cols)
     let editor_top = regions.transcript + regions.overlay
@@ -92,13 +92,13 @@ priv fn layout_clear(mut g: Grid, mut t: Tables) {
     }
 }
 
-priv fn layout_overlay_want(overlay: Overlay) -> u16 {
+priv fn layout_overlay_want(overlay: Overlay, cols: u16) -> u16 {
     if overlay is .None { return 0 }
     if overlay is .Picker(p) {
         let n = if p.ranked.len() > 0 { p.ranked.len() } else { p.items.len() }
         return layout_cap_u16(1 + n)
     }
-    if overlay is .Approve(a) { return layout_cap_u16(1 + a.lines.len()) }
+    if overlay is .Approve(a) { return layout_cap_u16(card_approve_rows(a, cols).len()) }
     0
 }
 
@@ -136,11 +136,12 @@ priv fn layout_overlay(overlay: Overlay, mut g: Grid, mut t: Tables, top: u16, h
         return
     }
     if overlay is .Approve(a) {
-        layout_overlay_line(mut g, mut t, top, cols, a.title)
+        let rows = card_approve_rows(a, cols)
+        let start = if a.scroll < rows.len() { a.scroll } else { 0 }
         let i: u64 = 0
-        while i < a.lines.len() && i + 1 < height.to_u64() {
-            let .Some(line) = a.lines.get_view(i) else { break }
-            layout_overlay_line(mut g, mut t, top + (i + 1).to_u16(), cols, line.text)
+        while start + i < rows.len() && i < height.to_u64() {
+            let .Some(text) = rows.get_view(start + i) else { break }
+            layout_overlay_line(mut g, mut t, top + i.to_u16(), cols, text.to_owned())
             i = i + 1
         }
     }

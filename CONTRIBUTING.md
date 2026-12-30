@@ -29,6 +29,7 @@ node --test tools/fetch.test.mjs
 node --test parity/*.test.mjs
 node parity/gates.mjs
 node parity/refused.mjs
+node parity/isolation.mjs
 node tools/workflow-lint.mjs
 node --test docs/check.test.mjs
 node docs/check.mjs
@@ -40,7 +41,7 @@ A pull request may change the specification or the implementation, not both. Ora
 
 A change of behaviour takes two steps: first the specification with new golden files, then the implementation. Between the two, the affected golden cases are listed in `parity/pending.txt`. That file must be empty for a release.
 
-A pull request that must touch both kinds of path needs the `spec-change` label and must name the RFC sentence it changes. [RFC-0015](docs/rfcs/RFC-0015-parity-and-change-isolation.md#change-isolation) has the rule.
+A pull request that must touch both kinds of path needs the `spec-change` label and must name the RFC sentence it changes. CI runs `node parity/isolation.mjs` on pull requests. [RFC-0015](docs/rfcs/RFC-0015-parity-and-change-isolation.md#change-isolation) has the rule.
 
 ## RFC changes
 

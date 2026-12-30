@@ -1,0 +1,318 @@
+namespace hemoterm.tui
+
+fn frame_out(mut r: Renderer, move next: Grid, cursor: Cursor, hint: Option<Scroll>, caps: TermCaps) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    Renderer.frame(mut r, move next, cursor, hint, caps, mut out)
+    out
+}
+
+fn frame_has_clear(out: Vec<u8>) -> bool {
+    let i: u64 = 0
+    while i + 3 < out.len() {
+        if out[i] == 0x1B && out[i + 1] == 0x5B && out[i + 2] == 0x32 && out[i + 3] == 0x4A { return true }
+        i = i + 1
+    }
+    false
+}
+
+fn frame_color_eq(want: Color, got: vt.Color) -> bool {
+    if want is .Default { return got is .Default }
+    if want is .Indexed { n } {
+        if got is .Indexed(m) { return n == m }
+        return false
+    }
+    let .Rgb { r, g, b } = want else { return false }
+    if got is .Rgb { r: gr, g: gg, b: gb } { return r == gr && g == gg && b == gb }
+    false
+}
+
+fn frame_style_eq(want: Style, got: vt.Style) -> bool {
+    if !frame_color_eq(want.fg, vt.Color.from_packed(got.fg)) { return false }
+    if !frame_color_eq(want.bg, vt.Color.from_packed(got.bg)) { return false }
+    if (got.attrs & vt.ATTR_BOLD != 0) != (want.attrs & 1 != 0) { return false }
+    if (got.attrs & vt.ATTR_DIM != 0) != (want.attrs & 2 != 0) { return false }
+    if (got.attrs & vt.ATTR_ITALIC != 0) != (want.attrs & 4 != 0) { return false }
+    if (got.underline is .Single) != (want.attrs & 8 != 0) { return false }
+    if (got.attrs & vt.ATTR_REVERSE != 0) != (want.attrs & 16 != 0) { return false }
+    if (got.attrs & vt.ATTR_STRIKE != 0) != (want.attrs & 32 != 0) { return false }
+    true
+}
+
+fn frame_glyph_eq(term: vt.Terminal, row: u16, col: u16, want: str) -> bool {
+    let got = term.grapheme_at(row.to_u64(), col.to_u64())
+    if !got.is_empty() { return got == want }
+    if std.text.char_count(want) != 1 { return false }
+    let cp = vt.Cell.codepoint(term.cell(row.to_u64(), col.to_u64()))
+    let scalar: u32 = std.text.decode_char(want, 0).c
+    if cp == scalar { return true }
+    want == " " && cp == 0
+}
+
+fn frame_vt_eq(term: vt.Terminal, g: Grid, t: Tables) -> bool {
+    for row in 0u16..g.size.rows {
+        for col in 0u16..g.size.cols {
+            let cell = cell_at(g, row, col)
+            if cell.kind == 0 { continue }
+            if !frame_glyph_eq(term, row, col, glyph_text(t, cell.glyph)) { return false }
+            if !frame_style_eq(style_at(t, cell.style), term.style_at(row.to_u64(), col.to_u64())) { return false }
+        }
+    }
+    true
+}
+
+fn frame_fill_styles(mut t: Tables) {
+    for i in 0u64..4095 {
+        let style = Style { fg: Color.Indexed { n: (i % 256).to_u8() }, bg: Color.Indexed { n: ((i / 256) % 256).to_u8() }, attrs: 0 }
+        t.styles.push(style)
+    }
+}
+
+test "frame golden unchanged empty" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 8)
+    let r = emit_ready(prev, Tables.empty(), emit_home())
+    let out = frame_out(mut r, move next, emit_home(), Option.None, emit_no_sync())
+    assert out.len() == 0
+}
+
+test "frame golden hello" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 8)
+    let t = Tables.empty()
+    Grid.put(mut next, mut t, 0, 0, 8, "hello", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let cursor = Cursor { row: 0, col: 5, visible: true }
+    let out = frame_out(mut r, move next, cursor, Option.None, emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b4868656c6c6f1b5b3f323568")
+}
+
+test "frame golden hallo from hello" {
+    let prev = emit_blank(2, 8)
+    let t = Tables.empty()
+    Grid.put(mut prev, mut t, 0, 0, 8, "hello", default_style())
+    let next = emit_blank(2, 8)
+    Grid.put(mut next, mut t, 0, 0, 8, "hallo", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let cursor = Cursor { row: 0, col: 5, visible: true }
+    let out = frame_out(mut r, move next, cursor, Option.None, emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b313b3248611b5b33431b5b3f323568")
+}
+
+test "frame golden cjk then ascii" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 8)
+    let t = Tables.empty()
+    Grid.put(mut next, mut t, 0, 0, 8, "中a", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let out = frame_out(mut r, move next, emit_home(), Option.None, emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b48e4b8ad611b5b481b5b3f323568")
+}
+
+test "frame golden emoji then ascii" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 8)
+    let t = Tables.empty()
+    Grid.put(mut next, mut t, 0, 0, 8, "😀x", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let out = frame_out(mut r, move next, emit_home(), Option.None, emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b48f09f98801b5b313b3348781b5b481b5b3f323568")
+}
+
+test "frame golden combining cluster" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 8)
+    let t = Tables.empty()
+    Grid.put(mut next, mut t, 0, 0, 8, "e\u{0301}", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let out = frame_out(mut r, move next, emit_home(), Option.None, emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b4865cc811b5b481b5b3f323568")
+}
+
+test "frame golden bold restyle" {
+    let prev = emit_blank(2, 8)
+    let t = Tables.empty()
+    Grid.put(mut prev, mut t, 0, 0, 8, "hello", default_style())
+    let next = emit_blank(2, 8)
+    let bold = Style { fg: Color.Default, bg: Color.Default, attrs: 1 }
+    Grid.put(mut next, mut t, 0, 0, 8, "hello", bold)
+    let r = emit_ready(prev, t, emit_home())
+    let out = frame_out(mut r, move next, emit_home(), Option.None, emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b481b5b316d68656c6c6f1b5b6d1b5b481b5b3f323568")
+}
+
+test "frame golden scroll hint" {
+    let prev = emit_blank(3, 10)
+    let t = Tables.empty()
+    Grid.put(mut prev, mut t, 0, 0, 10, "abcdefghij", default_style())
+    Grid.put(mut prev, mut t, 1, 0, 10, "klmnopqrst", default_style())
+    Grid.put(mut prev, mut t, 2, 0, 10, "uvwxyz", default_style())
+    let next = emit_blank(3, 10)
+    Grid.put(mut next, mut t, 0, 0, 10, "klmnopqrst", default_style())
+    Grid.put(mut next, mut t, 1, 0, 10, "uvwxyz", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let hint = Option.Some(Scroll { top: 0, bottom: 3, n: 1 })
+    let out = frame_out(mut r, move next, emit_home(), hint, emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b313b33721b5b31531b5b721b5b481b5b3f323568")
+}
+
+test "frame golden erase trailing blanks" {
+    let prev = emit_blank(1, 8)
+    let t = Tables.empty()
+    Grid.put(mut prev, mut t, 0, 0, 8, "abcdef", default_style())
+    let next = emit_blank(1, 8)
+    Grid.put(mut next, mut t, 0, 0, 8, "ab", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let out = frame_out(mut r, move next, emit_home(), Option.None, emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b313b33481b5b4b1b5b481b5b3f323568")
+}
+
+test "frame golden glyph ending in the last column" {
+    let prev = emit_blank(1, 4)
+    let t = Tables.empty()
+    Grid.put(mut prev, mut t, 0, 0, 4, "abc", default_style())
+    let next = emit_blank(1, 4)
+    Grid.put(mut next, mut t, 0, 0, 4, "abcd", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let cursor = Cursor { row: 0, col: 3, visible: true }
+    let out = frame_out(mut r, move next, cursor, Option.None, emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b313b3448641b5b313b34481b5b3f323568")
+}
+
+test "frame golden hide cursor with sync" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 8)
+    let r = emit_ready(prev, Tables.empty(), emit_home())
+    let out = frame_out(mut r, move next, emit_hidden(), Option.None, emit_sync())
+    assert emit_bytes_eq(out, "1b5b3f32303236681b5b3f32356c1b5b3f323032366c")
+}
+
+test "frame golden fresh resize" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 6)
+    let r = Renderer { shown: prev, cursor: emit_home(), tables: Tables.empty(), fresh: true }
+    let out = frame_out(mut r, move next, emit_home(), Option.None, emit_no_sync())
+    assert emit_bytes_eq(out, "1b5b3f32356c1b5b6d1b5b481b5b324a1b5b3f323568")
+}
+
+test "frame unchanged emits no bytes" {
+    let prev = emit_blank(2, 8)
+    let t = Tables.empty()
+    Grid.put(mut prev, mut t, 0, 0, 8, "hello", default_style())
+    let next = emit_blank(2, 8)
+    Grid.put(mut next, mut t, 0, 0, 8, "hello", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let out = frame_out(mut r, move next, emit_home(), Option.None, emit_no_sync())
+    assert out.len() == 0
+}
+
+test "frame invalidate repaints" {
+    let prev = emit_blank(1, 4)
+    let t = Tables.empty()
+    Grid.put(mut prev, mut t, 0, 0, 4, "abcd", default_style())
+    let next = emit_blank(1, 4)
+    Grid.put(mut next, mut t, 0, 0, 4, "abcd", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    Renderer.invalidate(mut r)
+    let out = frame_out(mut r, move next, emit_home(), Option.None, emit_no_sync())
+    assert frame_has_clear(out)
+}
+
+test "frame size change is fresh" {
+    let prev = emit_blank(2, 8)
+    let next = emit_blank(2, 6)
+    let r = emit_ready(prev, Tables.empty(), emit_home())
+    let out = frame_out(mut r, move next, emit_home(), Option.None, emit_no_sync())
+    assert frame_has_clear(out)
+}
+
+test "frame table reset repaints" {
+    let prev = emit_blank(1, 4)
+    let t = Tables.empty()
+    Grid.put(mut prev, mut t, 0, 0, 4, "abcd", default_style())
+    frame_fill_styles(mut t)
+    assert t.styles.len() == 4096
+    let next = emit_blank(1, 4)
+    Grid.put(mut next, mut t, 0, 0, 4, "abcd", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let first = frame_out(mut r, move next, emit_home(), Option.None, emit_no_sync())
+    assert first.len() == 0
+    assert r.tables.styles.len() == 1
+    assert r.fresh
+    let rebuilt = emit_blank(1, 4)
+    Grid.put(mut rebuilt, mut r.tables, 0, 0, 4, "abcd", default_style())
+    let out = frame_out(mut r, move rebuilt, emit_home(), Option.None, emit_no_sync())
+    assert frame_has_clear(out)
+}
+
+test "frame cluster table reset repaints" {
+    let prev = emit_blank(1, 4)
+    let t = Tables.empty()
+    Grid.put(mut prev, mut t, 0, 0, 4, "abcd", default_style())
+    for i in 0u64..65536 {
+        let tagged = combining_cluster("x", 1)
+        std.text.push_u64(mut tagged, i)
+        t.clusters.push(tagged)
+    }
+    assert t.clusters.len() == 65536
+    let next = emit_blank(1, 4)
+    Grid.put(mut next, mut t, 0, 0, 4, "abcd", default_style())
+    let r = emit_ready(prev, t, emit_home())
+    let first = frame_out(mut r, move next, emit_home(), Option.None, emit_no_sync())
+    assert first.len() == 0
+    assert r.tables.clusters.len() == 0
+    assert r.fresh
+    let rebuilt = emit_blank(1, 4)
+    Grid.put(mut rebuilt, mut r.tables, 0, 0, 4, "abcd", default_style())
+    let out = frame_out(mut r, move rebuilt, emit_home(), Option.None, emit_no_sync())
+    assert frame_has_clear(out)
+}
+
+test "frame wrong hint still gives the right grid in vt" {
+    let t = Tables.empty()
+    let term = vt.Terminal.new(3, 8)
+    let r = Renderer.blank(Size { rows: 3, cols: 8 })
+    r.tables = t
+    let first = emit_blank(3, 8)
+    Grid.put(mut first, mut r.tables, 0, 0, 8, "aaaa", default_style())
+    Grid.put(mut first, mut r.tables, 1, 0, 8, "bbbb", default_style())
+    Grid.put(mut first, mut r.tables, 2, 0, 8, "cccc", default_style())
+    let painted = frame_out(mut r, move first, emit_home(), Option.None, emit_no_sync())
+    term.feed(painted)
+    let next = emit_blank(3, 8)
+    let bold = Style { fg: Color.Default, bg: Color.Default, attrs: 1 }
+    Grid.put(mut next, mut r.tables, 0, 0, 8, "zzzz", bold)
+    Grid.put(mut next, mut r.tables, 1, 0, 8, "yyyy", default_style())
+    Grid.put(mut next, mut r.tables, 2, 0, 8, "xxxx", default_style())
+    let hint = Option.Some(Scroll { top: 0, bottom: 3, n: 1 })
+    let out = frame_out(mut r, move next, emit_home(), hint, emit_no_sync())
+    term.feed(out)
+    assert frame_vt_eq(term, r.shown, r.tables)
+}
+
+test "frame no CSI 2 J when not fresh over 1000 frames" {
+    let r = Renderer.blank(Size { rows: 4, cols: 8 })
+    let warm = emit_blank(4, 8)
+    Grid.put(mut warm, mut r.tables, 0, 0, 8, "warm", default_style())
+    let _ = frame_out(mut r, move warm, emit_home(), Option.None, emit_no_sync())
+    let rng = std.rand.seeded(26)
+    for i in 0u64..1000 {
+        let next = emit_blank(4, 8)
+        for row in 0u16..4 {
+            for col in 0u16..8 {
+                let cell = cell_at(r.shown, row, col)
+                if cell.kind != 0 {
+                    Grid.put(mut next, mut r.tables, row, col, 8, glyph_text(r.tables, cell.glyph), style_at(r.tables, cell.style))
+                }
+            }
+        }
+        let row = (rng.next() % 4).to_u16()
+        let col = (rng.next() % 8).to_u16()
+        let ch = (97 + (rng.next() % 26)).to_u8()
+        let text = ""
+        std.text.push_char(mut text, std.text.Char(ch.to_u32()))
+        Grid.put(mut next, mut r.tables, row, col, 8, text, default_style())
+        let cursor = Cursor { row, col, visible: i % 2 == 0 }
+        let out = frame_out(mut r, move next, cursor, Option.None, emit_no_sync())
+        assert !frame_has_clear(out)
+    }
+}

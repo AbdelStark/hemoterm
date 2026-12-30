@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 ### Added
 
 - Cell grid with `put`, `fill` and `cluster_width`. Text is normalized so controls cannot enter a cell.
+- Row emitter: `Renderer.frame` paints changed cells with the RFC-0003 motion, style and erase rules.
 
 ## [0.1.0-alpha.1] - 2026-12-30
 

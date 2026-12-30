@@ -14,6 +14,7 @@ import Hemoterm.Proofs.Inv
 import Hemoterm.Proofs.PaintCols
 import Hemoterm.Proofs.PaintSound
 import Hemoterm.Proofs.Erase
+import Hemoterm.Proofs.Diff
 import Hemoterm.Patch
 import Hemoterm.Commit
 import Hemoterm.Session

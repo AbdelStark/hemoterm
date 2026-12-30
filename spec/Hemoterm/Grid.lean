@@ -22,7 +22,7 @@ structure Cell where
 structure Size where
   rows : Nat
   cols : Nat
-  deriving DecidableEq, Repr, BEq
+  deriving DecidableEq, Repr, BEq, ReflBEq, LawfulBEq
 
 structure Tables where
   styles : List Style
@@ -32,7 +32,7 @@ structure Tables where
 structure Grid where
   size : Size
   cells : List (List Cell)
-  deriving DecidableEq, Repr, BEq
+  deriving DecidableEq, Repr, BEq, ReflBEq, LawfulBEq
 
 abbrev Row := List Cell
 

@@ -1027,7 +1027,7 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
     (hpenOk : styleOk t.pen = true)
     (hpref : tablesPrefix tables t.tables)
     (hgrid : t.grid.cells = prev.cells)
-    (hpend : t.pending = []) :
+    (hpend : t.pending = [] ∨ ∃ r, pen.pos = .arbitrary r) :
     let pen' := frameRows tables pen prev next
     let t' := Term.run adv t (pen'.ops.drop pen.ops.length)
     t'.grid.cells = next.cells ∧
@@ -1052,7 +1052,8 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
       (∀ r, r < row → t.grid.cells.getD r [] = next.cells.getD r []) →
       (∀ r, row ≤ r → r < next.size.rows →
         t.grid.cells.getD r [] = prev.cells.getD r []) →
-      (t.pending = [] ∨ ∀ r, row ≤ r → ∀ col, t.pos ≠ .known r col) →
+      (t.pending = [] ∨ (∃ r, pen.pos = .arbitrary r) ∨
+        ∀ r, row ≤ r → ∀ col, t.pos ≠ .known r col) →
       let pen' := frameRows.walk tables prev next pen row
       let t' := Term.run adv t (pen'.ops.drop pen.ops.length)
       (∀ r, r < next.size.rows → t'.grid.cells.getD r [] = next.cells.getD r []) ∧
@@ -1084,11 +1085,24 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
         have hready :
             pendingReady tables t next row 0 ∨ ∃ r, pen.pos = .arbitrary r := by
           cases hpos with
-          | inl _ =>
-            exact Or.inl (pendingReady_of_cursor tables t next row (by
-              cases hcur with
-              | inl hempty => exact Or.inl hempty
-              | inr hpos' => exact Or.inr (hpos' row (Nat.le_refl _))))
+          | inl heq =>
+            cases hpenPos : pen.pos with
+            | arbitrary r =>
+              refine Or.inl (pendingReady_of_pos_other tables t next row 0 ?_)
+              intro j
+              rw [heq, hpenPos]
+              simp
+            | known r c =>
+              exact Or.inl (pendingReady_of_cursor tables t next row (by
+                cases hcur with
+                | inl hempty => exact Or.inl hempty
+                | inr hrest =>
+                  cases hrest with
+                  | inl harb =>
+                    obtain ⟨r', hr'⟩ := harb
+                    rw [hpenPos] at hr'
+                    cases hr'
+                  | inr hpos' => exact Or.inr (hpos' row (Nat.le_refl _))))
           | inr harb => exact Or.inr harb
         have hpainted :=
           row_paint_eq adv tables prev next t pen row hp hn hcanon hcanonC hstyles hsize hr
@@ -1121,27 +1135,39 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
           have hne : r ≠ row := by omega
           rw [hother1 r hne]
           exact hrest r (by omega) hr'
-        have hcur1 : t1.pending = [] ∨ ∀ r, row + 1 ≤ r → ∀ col, t1.pos ≠ .known r col := by
+        have hcur1 :
+            t1.pending = [] ∨ (∃ r, painted.pos = .arbitrary r) ∨
+              ∀ r, row + 1 ≤ r → ∀ col, t1.pos ≠ .known r col := by
           by_cases hidle : painted.ops = pen.ops
           · have ht1 : t1 = t := by
               have : painted.ops.drop pen.ops.length = [] := by
                 rw [hidle]
                 simp
               simp [t1, this, Term.run]
+            have hposPaint : painted.pos = pen.pos := by
+              have := paintCols_idle_pos tables prev next row last hn hr
+                (rowLast_le prev next row) (last - 0) pen 0 rfl hidle
+              simpa [painted, last] using this
             rw [ht1]
             cases hcur with
             | inl hempty => exact Or.inl hempty
-            | inr hpos' =>
-              refine Or.inr ?_
-              intro r hr' col
-              exact hpos' r (Nat.le_of_succ_le hr') col
+            | inr hrest =>
+              cases hrest with
+              | inl harb =>
+                refine Or.inr (Or.inl ?_)
+                rw [hposPaint]
+                exact harb
+              | inr hpos' =>
+                refine Or.inr (Or.inr ?_)
+                intro r hr' col
+                exact hpos' r (Nat.le_of_succ_le hr') col
           · have hposEq : t1.pos = painted.pos := by
               cases hidle1 with
               | inl h => exact (hidle h).elim
               | inr h => exact h
             have hposPaint :=
               paintCols_pos tables prev next row last (last - 0) pen 0 rfl
-            refine Or.inr ?_
+            refine Or.inr (Or.inr ?_)
             intro r hr' col hp
             cases hposPaint with
             | inl hidle' => exact (hidle hidle'.1).elim
@@ -1221,7 +1247,10 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
     simp [hgrid]
   have hwalk0 :=
     hwalk (next.size.rows - 0) t pen 0 rfl htsize hlen0 hpen hpos hpenOk hpref hdone0 hrest0
-      (Or.inl hpend)
+      (by
+        cases hpend with
+        | inl hempty => exact Or.inl hempty
+        | inr harb => exact Or.inr (Or.inl harb))
   obtain ⟨hrows, hlenF, hpenF, hposF, hokF, hprefF, hsizeF⟩ := hwalk0
   have hframe : frameRows tables pen prev next = frameRows.walk tables prev next pen 0 := rfl
   let t' := Term.run adv t ((frameRows tables pen prev next).ops.drop pen.ops.length)

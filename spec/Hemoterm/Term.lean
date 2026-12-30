@@ -15,17 +15,17 @@ structure Cursor where
   row : Nat
   col : Nat
   visible : Bool
-  deriving DecidableEq, Repr, BEq
+  deriving DecidableEq, Repr, BEq, ReflBEq, LawfulBEq
 
 inductive Pos where
   | known (row col : Nat)
   | arbitrary (row : Nat)
-  deriving DecidableEq, Repr, BEq
+  deriving DecidableEq, Repr, BEq, ReflBEq, LawfulBEq
 
 structure Region where
   top : Nat
   bottom : Nat
-  deriving DecidableEq, Repr, BEq
+  deriving DecidableEq, Repr, BEq, ReflBEq, LawfulBEq
 
 structure Adversary where
   junk : Nat → Nat → Nat → Nat × Style

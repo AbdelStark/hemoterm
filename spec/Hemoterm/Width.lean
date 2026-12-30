@@ -47,7 +47,8 @@ def extendRanges : Array FlagRange :=
   (dataLines (include_str "../data/extend.tsv")).map parseFlagLine |>.toArray
 
 def inFlag (ranges : Array FlagRange) (cp : Nat) : Bool :=
-  ranges.any fun r => r.start ≤ cp && cp ≤ r.stop
+  if cp = 0x20 then false
+  else ranges.any fun r => r.start ≤ cp && cp ≤ r.stop
 
 def scalarWidthNat (cp : Nat) : Nat :=
   if cp = 0x20 || cp = 0xFFFD then 1

@@ -39,14 +39,6 @@ def styleAt (tables : Tables) (ix : Nat) : Style :=
 def cellWidth (cell : Cell) : Nat :=
   if cell.kind = .lead then 2 else 1
 
-def glyphChars (tables : Tables) (glyph : Nat) : List Char :=
-  if glyph ≥ clusterBit then
-    match tables.clusters[glyph - clusterBit]? with
-    | some text => text.toList
-    | none => [' ']
-  else
-    [Char.ofNat glyph]
-
 def stableCell (tables : Tables) (cell : Cell) : Bool :=
   if cell.glyph ≥ clusterBit then false
   else

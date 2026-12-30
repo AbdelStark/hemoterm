@@ -28,10 +28,12 @@ def classOf (ranges : Array ClassRange) (cp : Nat) : Nat :=
   | none => 0
 
 def gcb (c : Char) : Nat :=
-  classOf gcbRanges c.toNat
+  if c.toNat = 0x20 then 0
+  else classOf gcbRanges c.toNat
 
 def incb (c : Char) : Nat :=
-  classOf incbRanges c.toNat
+  if c.toNat = 0x20 then 0
+  else classOf incbRanges c.toNat
 
 def isControlClass (cls : Nat) : Bool :=
   cls = 1 || cls = 2 || cls = 3

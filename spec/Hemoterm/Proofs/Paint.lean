@@ -33,30 +33,6 @@ def rowPaintOk (row : Row) : Bool :=
 def cellChar (cell : Cell) : Char :=
   Char.ofNat cell.glyph
 
-def cellLead (tables : Tables) (cell : Cell) : Char :=
-  (glyphChars tables cell.glyph).headD ' '
-
-def breaksFrom (tables : Tables) (prev next : Cell) : Bool :=
-  next.kind = .tail ||
-    !Hemoterm.Grapheme.continuesCluster (glyphChars tables prev.glyph) (cellLead tables next)
-
-def rowBreakWalk (tables : Tables) (row : Row) (prev : Option Cell) (i : Nat) : Bool :=
-  if i ≥ row.length then true
-  else
-    let cell := getCell row i
-    if cell.kind = .tail then rowBreakWalk tables row prev (i + 1)
-    else
-      match prev with
-      | none => rowBreakWalk tables row (some cell) (i + 1)
-      | some p => breaksFrom tables p cell && rowBreakWalk tables row (some cell) (i + 1)
-termination_by row.length - i
-
-def rowBreakOk (tables : Tables) (row : Row) : Bool :=
-  rowBreakWalk tables row none 0
-
-def gridBreakOk (tables : Tables) (grid : Grid) : Bool :=
-  grid.cells.all (rowBreakOk tables)
-
 def gridPaintOk (tables : Tables) (grid : Grid) : Bool :=
   gridBreakOk tables grid
 
@@ -1055,7 +1031,7 @@ theorem cell_ok_at (tables : Tables) (grid : Grid) (row col : Nat)
   have hi : col < grid.cells[row].length := by
     rw [hrow.1]
     exact hc
-  have hok := rowSafe_get tables grid.cells[row] col hrow.2.2 hi
+  have hok := rowSafe_get tables grid.cells[row] col hrow.2.2.1 hi
   simpa [cellAt_getElem grid row col hrowlt] using hok
 
 theorem cell_style_lt (tables : Tables) (grid : Grid) (row col : Nat)

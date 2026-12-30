@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Row emitter: `Renderer.frame` paints changed cells with the RFC-0003 motion, style and erase rules.
 - Frame envelope: synchronized output, `fresh` repaint, `invalidate`, scroll hints and table reset.
 - Parity runner compares Blood frame bytes with Lean on golden files and random frames.
+- Hostile reference terminal checks generated frames against `vt` and three adversary seeds.
 
 ## [0.1.0-alpha.1] - 2026-12-30
 

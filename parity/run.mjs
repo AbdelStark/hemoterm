@@ -256,8 +256,21 @@ export function main(argv = process.argv.slice(2)) {
     console.log(`golden diff cases matched`);
     return;
   }
+  if (kind === "terminals") {
+    const usedSeed = seed === "" ? String(Date.now()) : String(seed);
+    console.log(`seed ${usedSeed}`);
+    const result = run("blood", ["run", "hemoterm.parity.main"], {
+      input: `terminals ${usedSeed} ${cases}\n`,
+    });
+    if (result.status !== 0) {
+      process.stderr.write(result.stderr || result.stdout || "terminals comparison failed\n");
+      process.exit(result.status ?? 1);
+    }
+    process.stdout.write(result.stdout);
+    return;
+  }
   if (kind !== "diff") {
-    console.error("usage: node parity/run.mjs --kind golden|diff [--cases N] [--seed N] [--plant-wrong-byte]");
+    console.error("usage: node parity/run.mjs --kind golden|diff|terminals [--cases N] [--seed N] [--plant-wrong-byte]");
     process.exit(2);
   }
   const usedSeed = seed === "" ? String(Date.now()) : String(seed);

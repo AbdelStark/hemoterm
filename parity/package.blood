@@ -5,8 +5,10 @@ Package {
         Dep { name: "hemoterm.tx" }
         Dep { name: "hemoterm.session" }
         Dep { name: "hemoterm.agent" }
+        Dep { name: "vt", source: .Blood }
     ]
-    test_deps: [Dep { name: "vt", source: .Blood }, Dep { name: "verify", source: .Blood }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
     caps: [.Fs, .Stdio]
-    src: "gen"
+    src: "."
+    unloaded: ["parity/refused"]
 }

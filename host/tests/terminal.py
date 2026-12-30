@@ -91,35 +91,79 @@ def attach_slave(slave):
 def spawn(probe, args):
     master, slave = pty.openpty()
     set_winsize(slave)
-    pid = os.fork()
-    if pid == 0:
+    status_r, status_w = os.pipe()
+    done_r, done_w = os.pipe()
+    leader = os.fork()
+    if leader == 0:
         os.close(master)
+        os.close(status_r)
+        os.close(done_w)
         attach_slave(slave)
-        os.execv(probe, [probe] + args)
-        os._exit(127)
-    return pid, master, slave
-
-
-def close_pty(master, slave):
-    os.close(master)
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        child = os.fork()
+        if child == 0:
+            os.close(status_w)
+            os.close(done_r)
+            signal.signal(signal.SIGHUP, signal.SIG_DFL)
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+            os.execv(probe, [probe] + args)
+            os._exit(127)
+        os.write(status_w, struct.pack("i", child))
+        _, status = os.waitpid(child, 0)
+        os.write(status_w, struct.pack("i", status))
+        os.close(status_w)
+        os.read(done_r, 1)
+        os._exit(0)
     os.close(slave)
+    os.close(status_w)
+    os.close(done_r)
+    raw = os.read(status_r, 4)
+    expect(len(raw) == 4, "probe pid missing")
+    pid = struct.unpack("i", raw)[0]
+    return {
+        "pid": pid,
+        "leader": leader,
+        "master": master,
+        "status_r": status_r,
+        "done_w": done_w,
+    }
 
 
-def wait_exit(pid, fd, out, timeout=3.0):
+def finish(session):
+    try:
+        os.write(session["done_w"], b"x")
+    except OSError:
+        pass
+    os.waitpid(session["leader"], 0)
+    os.close(session["master"])
+    os.close(session["status_r"])
+    os.close(session["done_w"])
+
+
+def wait_exit(session, out, timeout=3.0):
     deadline = time.time() + timeout
     status = None
+    master = session["master"]
+    status_r = session["status_r"]
     while time.time() < deadline:
-        chunk = read_some(fd, 0.05)
-        if chunk:
-            out += chunk
-        waited, st = os.waitpid(pid, os.WNOHANG)
-        if waited:
-            status = st
-            out = drain(fd, out)
+        ready, _, _ = select.select([master, status_r], [], [], 0.05)
+        if master in ready:
+            chunk = read_some(master, 0)
+            if chunk:
+                out += chunk
+        if status_r in ready:
+            raw = os.read(status_r, 4)
+            expect(len(raw) == 4, "probe status missing")
+            status = struct.unpack("i", raw)[0]
+            out = drain(master, out)
             break
     if status is None:
-        os.kill(pid, signal.SIGKILL)
-        os.waitpid(pid, 0)
+        os.kill(session["pid"], signal.SIGKILL)
+        os.kill(session["leader"], signal.SIGKILL)
+        os.waitpid(session["leader"], 0)
         fail("probe did not exit")
     return out, status
 
@@ -146,11 +190,12 @@ def test_not_terminal(probe):
 
 def test_unanswered(probe):
     start = time.time()
-    pid, fd, slave = spawn(probe, ["once"])
+    session = spawn(probe, ["once"])
+    fd = session["master"]
     out = read_until(fd, lambda b: ENTER in b, 2.0)
     expect(ENTER in out, f"setup bytes missing: {out!r}")
     expect(not is_cooked(fd), "terminal stayed cooked after open")
-    out, status = wait_exit(pid, fd, out)
+    out, status = wait_exit(session, out)
     elapsed = time.time() - start
     expect(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, f"unanswered status {status}")
     expect(b"SYNC=0" in out, f"unanswered query set sync: {out!r}")
@@ -158,52 +203,60 @@ def test_unanswered(probe):
     expect(is_cooked(fd), "terminal not restored after normal exit")
     expect(elapsed >= 0.08, f"query returned too quickly: {elapsed:.3f}s")
     expect(elapsed < 2.0, f"query waited too long: {elapsed:.3f}s")
-    close_pty(fd, slave)
+    finish(session)
 
 
 def test_answered(probe):
-    pid, fd, slave = spawn(probe, ["once"])
+    session = spawn(probe, ["once"])
+    fd = session["master"]
     out = read_until(fd, lambda b: ENTER in b, 2.0)
     expect(ENTER in out, f"setup bytes missing: {out!r}")
     os.write(fd, QUERY_REPLY)
-    out, status = wait_exit(pid, fd, out)
+    out, status = wait_exit(session, out)
     expect(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, f"answered status {status}")
     expect(b"SYNC=1" in out, f"supported reply did not set sync: {out!r}")
     expect(EXIT in out, f"exit bytes missing: {out!r}")
     expect(is_cooked(fd), "terminal not restored after answered query")
-    close_pty(fd, slave)
+    finish(session)
 
 
 def test_present(probe):
-    pid, fd, slave = spawn(probe, ["present"])
-    out, status = wait_exit(pid, fd, b"")
+    session = spawn(probe, ["present"])
+    fd = session["master"]
+    out, status = wait_exit(session, b"")
     expect(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, f"present status {status}")
     expect(b"FRAME" in out, f"TtyRender did not write the frame: {out!r}")
     expect(EXIT in out, f"exit bytes missing after present: {out!r}")
     expect(is_cooked(fd), "terminal not restored after present")
-    close_pty(fd, slave)
+    finish(session)
 
 
 def test_trap(probe):
-    pid, fd, slave = spawn(probe, ["trap"])
-    out, status = wait_exit(pid, fd, b"")
+    session = spawn(probe, ["trap"])
+    fd = session["master"]
+    out, status = wait_exit(session, b"")
     expect(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 101, f"trap status {status}")
     expect(EXIT in out, f"exit bytes missing after trap: {out!r}")
     expect(is_cooked(fd), "terminal not restored after trap")
-    close_pty(fd, slave)
+    finish(session)
 
 
 def test_signal(probe, sig, name):
-    pid, fd, slave = spawn(probe, ["hold"])
+    session = spawn(probe, ["hold"])
+    fd = session["master"]
     out = read_until(fd, lambda b: b"SYNC=" in b, 2.0)
     expect(b"SYNC=" in out, f"{name}: open did not finish: {out!r}")
     expect(not is_cooked(fd), f"{name}: terminal stayed cooked after open")
-    os.kill(pid, sig)
-    out, status = wait_exit(pid, fd, out)
-    expect(os.WIFSIGNALED(status) and os.WTERMSIG(status) == sig, f"{name} status {status}")
-    expect(EXIT in out, f"exit bytes missing after {name}: {out!r}")
-    expect(is_cooked(fd), f"terminal not restored after {name}")
-    close_pty(fd, slave)
+    os.kill(session["pid"], sig)
+    out, status = wait_exit(session, out)
+    cooked = is_cooked(fd)
+    expect(
+        os.WIFSIGNALED(status) and os.WTERMSIG(status) == sig,
+        f"{name} status {status}",
+    )
+    expect(EXIT in out, f"exit bytes missing after {name}: cooked={cooked} {out!r}")
+    expect(cooked, f"terminal not restored after {name}")
+    finish(session)
 
 
 def main():

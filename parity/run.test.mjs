@@ -30,6 +30,8 @@ test("a planted wrong byte is reported at its cell", () => {
 
 test("the printed seed repeats the failure", () => {
   const first = runParity(["--kind", "diff", "--cases", "8", "--seed", "1", "--plant-wrong-byte"]);
+  assert.equal(first.status, 1);
+  assert.match(first.stderr, /cell \d+ \d+/);
   const seed = first.stdout.match(/seed (\S+)/)[1];
   const second = runParity(["--kind", "diff", "--cases", "8", "--seed", seed, "--plant-wrong-byte"]);
   assert.equal(second.status, 1);

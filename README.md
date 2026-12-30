@@ -7,6 +7,8 @@
 
 A terminal interface and a small coding agent, written in Blood.
 
+[Website and documentation](https://abdelstark.github.io/hemoterm/)
+
 The specification is in [SPEC.md](SPEC.md). The work is tracked in [docs/roadmap/IMPLEMENTATION.md](docs/roadmap/IMPLEMENTATION.md).
 
 ## Setup

@@ -661,7 +661,68 @@ theorem rowPaint_cell (adv : Adversary) (t : Term) (tables : Tables) (next : Gri
   rw [hglyph, hput] at hcell
   simpa [hreadyGrid] using hcell
 
+theorem rowPaint_ops_ready (tables : Tables) (pen : Pen) (next : Grid) (row col : Nat)
+    (hpaint : cellWidthOk (cellAt next row col) = true)
+    (htail : (cellAt next row col).kind ≠ .tail) :
+    (rowPaint tables pen next row col).ops.drop pen.ops.length =
+      motion pen.pos row col ++
+        styleTransition pen.style (styleAt tables (cellAt next row col).style) ++
+        [.write (Char.ofNat (cellAt next row col).glyph)] := by
+  have hscalar := (cellWidthOk_scalar (cellAt next row col) hpaint htail).1
+  rw [rowPaint_newOps, glyphChars_scalar tables (cellAt next row col) hscalar]
+  simp
+
+theorem rowPaint_run (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
+    (row col : Nat)
+    (hpen : t.pen = pen.style) (hpos : t.pos = pen.pos)
+    (hpaint : cellWidthOk (cellAt next row col) = true)
+    (htail : (cellAt next row col).kind ≠ .tail) :
+    Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length) =
+      Term.run adv
+        (Term.run adv
+          (Term.run adv t (motion t.pos row col))
+          (styleTransition t.pen (styleAt tables (cellAt next row col).style)))
+        [.write (Char.ofNat (cellAt next row col).glyph)] := by
+  rw [rowPaint_ops_ready tables pen next row col hpaint htail, hpos, hpen]
+  simp [run_append]
+
+theorem rowPaint_kind (cell : Cell) (hpaint : cellWidthOk cell = true) (htail : cell.kind ≠ .tail) :
+    (if cellWidth cell = 2 then Kind.lead else Kind.narrow) = cell.kind := by
+  have hput := (cellWidthOk_scalar cell hpaint htail).2.2.2
+  cases hk : cell.kind with
+  | tail => cases htail hk
+  | lead => simp [cellWidth, hk]
+  | narrow => simp [cellWidth, hk]
+
+theorem rowPaint_cell_eq (adv : Adversary) (t : Term) (tables : Tables) (next : Grid)
+    (row col : Nat)
+    (htables : t.tables = tables)
+    (hcanon : stylesCanonical tables = true)
+    (hstyles : stylesOk tables = true)
+    (hpen : styleOk t.pen = true)
+    (hn : Grid.wf tables next = true)
+    (hsize : t.grid.size = next.size)
+    (hr : row < next.size.rows) (hc : col < next.size.cols)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hpaint : cellWidthOk (cellAt next row col) = true)
+    (htail : (cellAt next row col).kind ≠ .tail)
+    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false) :
+    let cell := cellAt next row col
+    let moved := Term.run adv t (motion t.pos row col)
+    let ready := Term.run adv moved (styleTransition moved.pen (styleAt tables cell.style))
+    getCell ((applyWrite adv ready (Char.ofNat cell.glyph)).grid.cells.getD row []) col = cell := by
+  have hcell := rowPaint_cell adv t tables next row col htables hcanon hstyles hpen hn hsize
+    hr hc hne hlen hpaint htail hsafe
+  have hkind := rowPaint_kind (cellAt next row col) hpaint htail
+  cases h : cellAt next row col with
+  | mk glyph style kind =>
+    simp [h] at hcell hkind ⊢
+    rw [hcell, hkind]
+
 end Hemoterm
+
+
 
 
 

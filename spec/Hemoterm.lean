@@ -7,6 +7,7 @@ import Hemoterm.Emit
 import Hemoterm.Proofs.Style
 import Hemoterm.Proofs.Rows
 import Hemoterm.Proofs.Paint
+import Hemoterm.Proofs.Row
 import Hemoterm.Patch
 import Hemoterm.Commit
 import Hemoterm.Session

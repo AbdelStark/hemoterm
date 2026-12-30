@@ -36,6 +36,15 @@ def cellChar (cell : Cell) : Char :=
 def gridPaintOk (tables : Tables) (grid : Grid) : Bool :=
   gridBreakOk tables grid
 
+theorem gridPaintOk_of_wf (tables : Tables) (grid : Grid)
+    (h : Grid.wf tables grid = true) :
+    gridPaintOk tables grid = true := by
+  have hp := wf_unpack tables grid h
+  unfold gridPaintOk gridBreakOk
+  apply List.all_eq_true.mpr
+  intro row hmem
+  exact (hp.2.2.2.2.2.1 row hmem).2.2.2
+
 def pendingReady (tables : Tables) (t : Term) (next : Grid) (row col : Nat) : Prop :=
   t.pending = [] ∨
     ∀ j, col ≤ j → j < next.size.cols →

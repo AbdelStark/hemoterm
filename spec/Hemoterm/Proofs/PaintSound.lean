@@ -225,14 +225,13 @@ theorem pendingReady_of_pos_other (tables : Tables) (t : Term) (next : Grid) (ro
 
 theorem next_break_ok (tables : Tables) (next : Grid) (row : Nat)
     (hwf : Grid.wf tables next = true)
-    (hpaint : gridPaintOk tables next = true)
     (hr : row < next.size.rows) :
     rowBreakOk tables (next.cells.getD row []) = true := by
   have hlen : next.cells.length = next.size.rows := (wf_unpack tables next hwf).2.2.2.2.1
   have hrow : row < next.cells.length := by omega
   have hget := cells_getD_eq next row hrow
   rw [hget]
-  exact gridBreakOk_row tables next row hpaint hrow
+  exact gridBreakOk_row tables next row (gridPaintOk_of_wf tables next hwf) hrow
 
 theorem rowPaint_run_pending (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen)
     (next : Grid) (row col : Nat)
@@ -289,14 +288,13 @@ theorem rowPaint_run_pending (adv : Adversary) (t : Term) (tables : Tables) (pen
 theorem pendingReady_after_paint (tables : Tables) (next : Grid) (t1 : Term)
     (row col : Nat)
     (hn : Grid.wf tables next = true)
-    (hpaint : gridPaintOk tables next = true)
     (hr : row < next.size.rows) (hc : col < next.size.cols)
     (htail : (cellAt next row col).kind ≠ .tail)
     (hpos : t1.pos = cursorTrust tables next.size.cols row col (cellAt next row col))
     (hpend : t1.pending = glyphChars tables (cellAt next row col).glyph) :
     pendingReady tables t1 next row (col + 1) := by
   have hnext := row_of_wf tables next row hn hr
-  have hbreak := next_break_ok tables next row hn hpaint hr
+  have hbreak := next_break_ok tables next row hn hr
   have hlen : (next.cells.getD row []).length = next.size.cols := hnext.1
   have hok : rowOk (next.cells.getD row []) = true := hnext.2.1
   unfold cursorTrust at hpos
@@ -388,7 +386,6 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
     (hcanon : stylesCanonical tables = true)
     (hcanonC : clustersCanonical tables = true)
     (hstyles : stylesOk tables = true)
-    (hpaint : gridPaintOk tables next = true)
     (_hsize : prev.size = next.size)
     (hr : row < next.size.rows)
     (hlast : last = rowLast prev next row)
@@ -556,7 +553,7 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
           rowPaint_run_cluster_pending adv t tables pen next row col hpenOk hpen hpos hn
             hstyles htsize hr hcol htail hready
         have ht1ready : pendingReady tables t1 next row (col + 1) :=
-          pendingReady_after_paint tables next t1 row col hn hpaint hr hcol htail
+          pendingReady_after_paint tables next t1 row col hn hr hcol htail
             (by
               rw [ht1pos]
               simp [painted, rowPaint_pos_eq])
@@ -625,7 +622,6 @@ theorem row_paint_eq (adv : Adversary) (tables : Tables) (prev next : Grid)
     (hcanon : stylesCanonical tables = true)
     (hcanonC : clustersCanonical tables = true)
     (hstyles : stylesOk tables = true)
-    (hpaint : gridPaintOk tables next = true)
     (hsize : prev.size = next.size)
     (hr : row < next.size.rows)
     (hnoerase : ∀ col, col < rowLast prev next row →
@@ -661,7 +657,7 @@ theorem row_paint_eq (adv : Adversary) (tables : Tables) (prev next : Grid)
       rw [hprev.1, hsize]
     exact rowInv_init _ _ _ hprev.2.1 hnext.2.1 hprevLen hnext.1
   have hsound :=
-    paintCols_sound adv tables prev next row last hp hn hcanon hcanonC hstyles hpaint hsize hr rfl
+    paintCols_sound adv tables prev next row last hp hn hcanon hcanonC hstyles hsize hr rfl
       hnoerase (last - 0) t pen 0 rfl (Nat.zero_le _) htsize hpen hpos hpenOk hpref hinv
       hready
   obtain ⟨hinvL, hpenL, hposL, hokL, hprefL, hsizeL, hlenL, hotherL⟩ := hsound
@@ -815,7 +811,6 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
     (hcanon : stylesCanonical tables = true)
     (hcanonC : clustersCanonical tables = true)
     (hstyles : stylesOk tables = true)
-    (hpaint : gridPaintOk tables next = true)
     (hsize : prev.size = next.size)
     (hnoerase : ∀ row col, row < next.size.rows →
       col < rowLast prev next row →
@@ -886,7 +881,7 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
             | inl hempty => exact Or.inl hempty
             | inr hpos' => exact Or.inr (hpos' row (Nat.le_refl _)))
         have hpainted :=
-          row_paint_eq adv tables prev next t pen row hp hn hcanon hcanonC hstyles hpaint hsize hr
+          row_paint_eq adv tables prev next t pen row hp hn hcanon hcanonC hstyles hsize hr
             (fun col hcol => hnoerase row col hr hcol) htsize hpen hpos hpenOk hpref hrow
             hready
         let last := rowLast prev next row

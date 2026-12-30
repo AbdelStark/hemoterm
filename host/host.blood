@@ -1,1 +1,174 @@
 namespace hemoterm.host
+
+@derive(Copy, Eq, Show) pub enum StartError { NotTerminal }
+
+pub struct Terminal {
+    priv mode: std.sys.TtyMode
+    priv caps: hemoterm.tui.TermCaps
+    priv decoder: hemoterm.tui.Decoder
+    priv pending: Vec<hemoterm.tui.Input>
+}
+
+@derive(Copy) pub struct TtyRender {}
+
+priv const QUERY_NS: u64 = 100000000
+priv const ENTER: [u8] = b"\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?2026$p"
+priv const EXIT: [u8] = b"\x1b[?2026l\x1b[m\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l"
+
+/// HT703 text for a start that has no terminal.
+pub fn not_terminal_text() -> str {
+    "error[HT703]: standard input or output is not a terminal; try hemoterm run"
+}
+
+/// Capabilities recorded when the terminal opened.
+pub fn Terminal.caps(t: Terminal) -> hemoterm.tui.TermCaps {
+    t.caps
+}
+
+/// Inputs read while waiting for the synchronized-output reply.
+pub fn Terminal.take_pending(mut t: Terminal) -> Vec<hemoterm.tui.Input> {
+    std.mem.take(mut t.pending)
+}
+
+/// Opens the terminal: cooked mode is saved, raw mode is entered, RFC-0016 setup bytes are written, and synchronized output is queried for 100 ms. Fails `NotTerminal` when stdin or stdout is not a terminal.
+pub fn Terminal.open() -> Terminal needs { std.sys.Tty, std.sys.Stdio, std.sys.Poll, std.sys.Clock, std.os.ExitCleanup } fails { StartError, std.sys.IoError } {
+    if !is_tty(0) || !is_tty(1) { fail .NotTerminal }
+    register_exit()?
+    let fd = std.os.from_raw(0)
+    let mode = std.sys.Tty.raw_mode(fd) catch { e => {
+        let _ = std.os.ExitCleanup.clear()
+        let _ = std.os.into_raw(move fd)
+        fail e
+    } }
+    std.sys.Stdio.write_out(ENTER) catch { e => {
+        restore_now(move fd, mode)
+        fail e
+    } }
+    let decoder = hemoterm.tui.Decoder.new()
+    let pending: Vec<hemoterm.tui.Input> = []
+    let sync = query_sync(mut decoder, mut pending) catch { e => {
+        restore_now(move fd, mode)
+        fail e
+    } }
+    let _ = std.os.into_raw(move fd)
+    Terminal {
+        mode,
+        caps: hemoterm.tui.TermCaps { sync },
+        decoder,
+        pending
+    }
+}
+
+/// Writes the RFC-0016 exit bytes, restores cooked mode, and drops the exit hook.
+pub fn Terminal.close(move t: Terminal) needs { std.sys.Tty, std.sys.Stdio, std.os.ExitCleanup } fails { std.sys.IoError } {
+    let written = try std.sys.Stdio.write_out(EXIT)
+    let fd = std.os.from_raw(0)
+    let restored = try std.sys.Tty.restore(fd, t.mode)
+    let _ = std.os.into_raw(move fd)
+    let _ = std.os.ExitCleanup.clear()
+    written?
+    restored?
+}
+
+/// Writes one frame and retries until every byte is out.
+pub fn TtyRender.present(bytes: [u8]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(bytes)?
+}
+
+priv fn is_tty(raw: i32) -> bool needs { std.sys.Tty } {
+    let fd = std.os.from_raw(raw)
+    let ok = match (try std.sys.Tty.winsize(fd)) {
+        .Ok(_) => true
+        .Err(_) => false
+    }
+    let _ = std.os.into_raw(move fd)
+    ok
+}
+
+priv fn register_exit() -> () needs { std.os.ExitCleanup } fails { std.sys.IoError } {
+    let rc = std.os.ExitCleanup.register(1, EXIT, 0, 0) catch { std.os.Errno { .. } => fail std.sys.IoError { kind: .Other { code: 1 }, path: "exit cleanup" } }
+    if rc != 0 {
+        fail std.sys.IoError { kind: .Other { code: rc }, path: "exit cleanup" }
+    }
+}
+
+priv fn restore_now(move fd: std.os.Fd, mode: std.sys.TtyMode) needs { std.sys.Tty, std.os.ExitCleanup } {
+    let restored = try std.sys.Tty.restore(fd, mode)
+    let _ = std.os.into_raw(move fd)
+    let _ = std.os.ExitCleanup.finish()
+    let _ = restored
+}
+
+priv fn query_sync(mut decoder: hemoterm.tui.Decoder, mut pending: Vec<hemoterm.tui.Input>) -> bool needs { std.sys.Stdio, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let start = std.sys.Clock.now()
+    let poller = std.sys.Poll.open()?
+    let token = std.sys.Token { raw: 1 }
+    std.sys.Poll.register(mut poller, 0, token, std.sys.Interest.of(.Readable)) catch { e => {
+        std.sys.Poll.close(mut poller)?
+        fail e
+    } }
+    let found = wait_reply(mut poller, start, mut decoder, mut pending) catch { e => {
+        std.sys.Poll.close(mut poller)?
+        fail e
+    } }
+    std.sys.Poll.close(mut poller)?
+    found
+}
+
+priv fn wait_reply(mut poller: std.sys.Poller, start: u64, mut decoder: hemoterm.tui.Decoder, mut pending: Vec<hemoterm.tui.Input>) -> bool needs { std.sys.Stdio, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= start + QUERY_NS { return false }
+        let left = start + QUERY_NS - now
+        let events: Vec<std.sys.PollEvent> = []
+        let n = std.sys.Poll.wait(mut poller, mut events, Option.Some(left))?
+        if n == 0 { continue }
+        let buf = std.bytes.Bytes.new()
+        let got = std.sys.Stdio.read_in(mut buf)?
+        if got == 0 { return false }
+        let inputs: Vec<hemoterm.tui.Input> = []
+        hemoterm.tui.Decoder.feed(mut decoder, buf.view_of(), 0, mut inputs)
+        let sync = take_sync(inputs, mut pending)
+        if sync is .Some(v) { return v }
+    }
+}
+
+priv fn take_sync(inputs: Vec<hemoterm.tui.Input>, mut pending: Vec<hemoterm.tui.Input>) -> Option<bool> {
+    let found: Option<bool> = Option.None
+    for i in 0u64..inputs.len() {
+        let item = inputs[i].clone()
+        if found is .None {
+            if item is .Reply { bytes } {
+                let parsed = reply_sync(bytes.view_of())
+                if parsed is .Some(v) {
+                    found = Option.Some(v)
+                    continue
+                }
+            }
+        }
+        pending.push(item)
+    }
+    found
+}
+
+priv fn reply_sync(bytes: [u8]) -> Option<bool> {
+    if bytes.len() < 11 { return Option.None }
+    if bytes[0] != 27 || bytes[1] != 91 || bytes[2] != 63 { return Option.None }
+    if bytes[bytes.len() - 2] != 36 || bytes[bytes.len() - 1] != 121 { return Option.None }
+    let i: u64 = 3
+    let mode: u64 = 0
+    while i < bytes.len() && bytes[i] >= 48 && bytes[i] <= 57 {
+        mode = mode * 10 + (bytes[i] - 48).to_u64()
+        i += 1
+    }
+    if mode != 2026 || i >= bytes.len() || bytes[i] != 59 { return Option.None }
+    i += 1
+    if i >= bytes.len() || bytes[i] < 48 || bytes[i] > 57 { return Option.None }
+    let ps: u64 = 0
+    while i < bytes.len() && bytes[i] >= 48 && bytes[i] <= 57 {
+        ps = ps * 10 + (bytes[i] - 48).to_u64()
+        i += 1
+    }
+    if i + 2 != bytes.len() { return Option.None }
+    Option.Some(ps >= 1 && ps <= 4)
+}

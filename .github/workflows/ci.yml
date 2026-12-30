@@ -70,6 +70,7 @@ jobs:
           echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
       - run: blood check && blood lint && blood test
       - run: tools/check-core.sh
+      - run: python3 host/tests/terminal.py
       - run: node --test tools/fetch.test.mjs
 
   gates:

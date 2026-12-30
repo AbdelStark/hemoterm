@@ -4,7 +4,7 @@ For coding agents, and for people in a hurry. [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## What this is
 
-The design of a small coding agent for the terminal, a Lean 4 model of its renderer, and prototypes. **The agent does not exist yet**. The `tui` package holds the cell grid, the row emitter, the frame envelope, the input decoder, the keymap, the command parser, the prompt editor, the screen layout, the transcript line cache, streaming markdown, tool cards and pickers. The `web` package builds `hemoterm.wasm` with test exports around the renderer and JSON diff cases. Do not write documentation that describes the agent as if it ran.
+The design of a small coding agent for the terminal, a Lean 4 model of its renderer, and prototypes. **The agent does not exist yet**. The `tui` package holds the cell grid, the row emitter, the frame envelope, the input decoder, the keymap, the command parser, the prompt editor, the screen layout, the transcript line cache, streaming markdown, tool cards and pickers. The `web` package builds `hemoterm.wasm` with test exports around the renderer and JSON diff cases. The `host` package opens the terminal, queries synchronized output, and restores the terminal on exit. Do not write documentation that describes the agent as if it ran.
 
 ## Which source wins
 
@@ -20,6 +20,7 @@ blood check
 blood lint
 blood test
 tools/check-core.sh
+python3 host/tests/terminal.py
 node parity/gates.mjs
 node parity/refused.mjs                     # programs that must not compile
 node parity/run.mjs --kind golden

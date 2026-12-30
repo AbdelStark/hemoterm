@@ -482,30 +482,6 @@ theorem paintCell_rowOk (t : Term) (row col width glyph styleIx : Nat) (adv : Ad
   exact writeRow_ok adv t.tables (t.grid.cells.getD row []) t.step row col width glyph styleIx
     hok hw hfit
 
-theorem paintCell_pen (t : Term) (row col width glyph styleIx : Nat) (adv : Adversary) :
-    (paintCell t row col width glyph styleIx adv).pen = t.pen := by
-  unfold paintCell
-  split
-  · rfl
-  · split <;> rfl
-
-theorem paintText_pen (adv : Adversary) (t : Term) (row col : Nat) (text : String) :
-    (paintText adv t row col text).pen = t.pen := by
-  unfold paintText
-  exact paintCell_pen _ _ _ _ _ _ _
-
-theorem applyWrite_pen (adv : Adversary) (t : Term) (c : Char) :
-    (applyWrite adv t c).pen = t.pen := by
-  unfold applyWrite
-  by_cases hcont : Hemoterm.Grapheme.continuesCluster t.pending c = true
-  · simp [hcont, paintText_pen]
-  · have hfalse : Hemoterm.Grapheme.continuesCluster t.pending c = false := by
-      cases h : Hemoterm.Grapheme.continuesCluster t.pending c <;> simp_all
-    simp [hfalse]
-    by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
-    · simp [hb]
-    · simp [hb, paintText_pen]
-
 theorem run_write_pen (adv : Adversary) (t : Term) (c : Char) :
     (Term.run adv t [.write c]).pen = t.pen := by
   simp [run_write, applyWrite_pen]

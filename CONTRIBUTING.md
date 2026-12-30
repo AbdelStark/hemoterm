@@ -26,7 +26,7 @@ blood lint
 blood test
 tools/check-core.sh
 node --test tools/fetch.test.mjs
-node --test parity/*.test.mjs
+node --test parity/*.test.mjs tools/release.test.mjs
 node parity/gates.mjs
 node parity/refused.mjs
 node parity/isolation.mjs
@@ -34,6 +34,7 @@ node tools/workflow-lint.mjs
 node --test docs/check.test.mjs tools/check-license.test.mjs
 node docs/check.mjs
 node tools/check-license.mjs
+node tools/release.mjs --dry-run --out /tmp/hemoterm-release
 ```
 
 ## Change isolation
@@ -58,6 +59,20 @@ Put the program in `parity/refused/<case>.blood`. The first two lines name the c
 ```
 
 Add a twin `parity/refused/<case>.ok.blood` that fixes the mistake and compiles. The harness builds a temporary workspace that depends on the core, runs `blood --json check --all-errors`, and requires that code and name. Run `node parity/refused.mjs`.
+
+## Release
+
+Milestones are tagged `v0.1.0-alpha.1` to `v0.1.0-alpha.4`, then `v0.1.0`. A version pull request moves the changelog entries to that version and sets `VERSION`. `parity/pending.txt` must be empty. From M2, the nightly set must pass on the merge commit. A maintainer then pushes the tag.
+
+The release job runs after every required job. It checks `LICENSE`, `parity/pending.txt` and the changelog, builds the specification archive, writes `SHA256SUMS`, and publishes a pre-release with provenance attestations. At M1 there is no command-line binary. Later milestones add the CLI and `hemoterm.wasm`.
+
+A dry run builds the same files and does not publish:
+
+```sh
+node tools/release.mjs --dry-run --out /tmp/hemoterm-release
+```
+
+CI can also run the dry run with the `dry_run` workflow dispatch. [RFC-0019](docs/rfcs/RFC-0019-ci-and-release.md#release) has the steps.
 
 ## License
 

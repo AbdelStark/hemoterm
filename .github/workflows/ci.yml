@@ -4,6 +4,13 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build release files without publishing
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -83,13 +90,14 @@ jobs:
       - run: |
           tools/install-blood.sh "$HOME/blood"
           echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
-      - run: node --test parity/*.test.mjs
+      - run: node --test parity/*.test.mjs tools/release.test.mjs
       - run: node parity/gates.mjs
       - run: node parity/refused.mjs
       - run: node parity/isolation.mjs
         env:
           ISOLATION_BASE: ${{ github.event.pull_request.base.sha }}
       - run: node tools/workflow-lint.mjs
+      - run: node tools/release.mjs --dry-run --out /tmp/hemoterm-release
 
   docs:
     runs-on: ubuntu-24.04
@@ -143,6 +151,42 @@ jobs:
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site/dist
+
+  # Builds the release files after every required job. A tag publishes them.
+  release:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    needs: [spec, build-test, gates, docs, site]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - if: github.event_name == 'workflow_dispatch' && inputs.dry_run != true
+        run: |
+          echo "workflow dispatch only supports a dry run"
+          exit 1
+      - run: node tools/release.mjs --out release-out ${{ github.event_name == 'workflow_dispatch' && '--dry-run' || '' }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          subject-path: release-out/*
+      - if: github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=${GITHUB_REF#refs/tags/}
+          node tools/release.mjs --notes > release-notes.md
+          extra=()
+          if [[ "$tag" == *-* ]]; then extra+=(--prerelease); fi
+          gh release create "$tag" release-out/* --title "$tag" --notes-file release-notes.md "${extra[@]}"
 
   # Publishes the site of a commit on main whose other jobs all passed.
   deploy:

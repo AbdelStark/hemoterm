@@ -22,6 +22,8 @@ blood test
 tools/check-core.sh
 node parity/gates.mjs
 node parity/refused.mjs                     # programs that must not compile
+node parity/run.mjs --kind golden
+node parity/run.mjs --kind diff --cases 2000
 node --test parity/*.test.mjs tools/fetch.test.mjs
 node tools/workflow-lint.mjs
 (cd docs/spec/evidence && blood test)       # the prototypes

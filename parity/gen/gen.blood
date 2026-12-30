@@ -1,0 +1,434 @@
+namespace hemoterm.parity
+
+priv fn write_out(text: str) -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(std.bytes.of_str(text)) catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+priv fn fail_out(text: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+    2
+}
+
+priv fn hex_bytes(bytes: Vec<u8>) -> str {
+    std.enc.hex_str(bytes.view_of())
+}
+
+priv fn parse_color(cur: std.json.Cursor) -> Option<hemoterm.tui.Color> {
+    let kind = cur.kind() catch { std.json.Bad { .. } => return Option.None }
+    if kind is .Str {
+        let name = cur.as_str() catch { std.json.Bad { .. } => return Option.None }
+        if name == "default" { return Option.Some(hemoterm.tui.Color.Default) }
+        return Option.None
+    }
+    let indexed = cur.opt_u64("i") catch { std.json.Bad { .. } => return Option.None }
+    if indexed is .Some(n) {
+        return Option.Some(hemoterm.tui.Color.Indexed { n: n.to_u8() })
+    }
+    let rgb = cur.field("rgb") catch { std.json.Bad { .. } => return Option.None }
+    let r = rgb.index(0).as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let g = rgb.index(1).as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let b = rgb.index(2).as_u64() catch { std.json.Bad { .. } => return Option.None }
+    Option.Some(hemoterm.tui.Color.Rgb { r: r.to_u8(), g: g.to_u8(), b: b.to_u8() })
+}
+
+priv fn parse_style(cur: std.json.Cursor) -> Option<hemoterm.tui.Style> {
+    let .Some(fg) = parse_color(cur.field("fg") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let .Some(bg) = parse_color(cur.field("bg") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let attrs = cur.field("attrs").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    Option.Some(hemoterm.tui.Style { fg, bg, attrs: attrs.to_u8() })
+}
+
+priv fn parse_tables(cur: std.json.Cursor) -> Option<hemoterm.tui.Tables> {
+    let styles_cur = cur.field("styles") catch { std.json.Bad { .. } => return Option.None }
+    let clusters_cur = cur.field("clusters") catch { std.json.Bad { .. } => return Option.None }
+    let styles = Vec.new<hemoterm.tui.Style>()
+    let style_i: u64 = 0
+    loop {
+        let item = styles_cur.index(style_i) catch { std.json.Bad { .. } => break }
+        let .Some(style) = parse_style(item) else { return Option.None }
+        styles.push(style)
+        style_i += 1
+    }
+    let clusters = Vec.new<str>()
+    let cluster_i: u64 = 0
+    loop {
+        let item = clusters_cur.index(cluster_i) catch { std.json.Bad { .. } => break }
+        let text = item.as_str() catch { std.json.Bad { .. } => return Option.None }
+        clusters.push(text)
+        cluster_i += 1
+    }
+    Option.Some(hemoterm.tui.Tables.load(move styles, move clusters))
+}
+
+priv fn parse_cell(cur: std.json.Cursor) -> Option<hemoterm.tui.Cell> {
+    let glyph = cur.index(0).as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let style = cur.index(1).as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let kind = cur.index(2).as_u64() catch { std.json.Bad { .. } => return Option.None }
+    Option.Some(hemoterm.tui.Cell.make(glyph.to_u32(), style.to_u16(), kind.to_u8()))
+}
+
+priv fn parse_grid(cur: std.json.Cursor) -> Option<hemoterm.tui.Grid> {
+    let rows = cur.field("rows").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let cols = cur.field("cols").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let rows_cur = cur.field("cells") catch { std.json.Bad { .. } => return Option.None }
+    let cells = Vec.new<hemoterm.tui.Cell>()
+    for r in 0u64..rows {
+        let row = rows_cur.index(r) catch { std.json.Bad { .. } => return Option.None }
+        for c in 0u64..cols {
+            let .Some(cell) = parse_cell(row.index(c) catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+            cells.push(cell)
+        }
+    }
+    Option.Some(hemoterm.tui.Grid.load(hemoterm.tui.Size { rows: rows.to_u16(), cols: cols.to_u16() }, move cells))
+}
+
+priv fn parse_cursor(cur: std.json.Cursor) -> Option<hemoterm.tui.Cursor> {
+    let row = cur.field("row").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let col = cur.field("col").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let visible = cur.field("visible").as_bool() catch { std.json.Bad { .. } => return Option.None }
+    Option.Some(hemoterm.tui.Cursor { row: row.to_u16(), col: col.to_u16(), visible })
+}
+
+priv fn parse_hint(cur: std.json.Cursor) -> Option<Option<hemoterm.tui.Scroll>> {
+    let kind = cur.kind() catch { std.json.Bad { .. } => return Option.None }
+    if kind is .Null {
+        return Option.Some(Option.None)
+    }
+    let top = cur.field("top").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let bottom = cur.field("bottom").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    let n = cur.field("n").as_u64() catch { std.json.Bad { .. } => return Option.None }
+    Option.Some(Option.Some(hemoterm.tui.Scroll { top: top.to_u16(), bottom: bottom.to_u16(), n: n.to_u16() }))
+}
+
+priv fn emit_case(move tables: hemoterm.tui.Tables, move prev: hemoterm.tui.Grid, move next: hemoterm.tui.Grid, cur: hemoterm.tui.Cursor, cur2: hemoterm.tui.Cursor, hint: Option<hemoterm.tui.Scroll>, caps: hemoterm.tui.TermCaps, fresh: bool) -> Vec<u8> {
+    let r = hemoterm.tui.Renderer.ready(move prev, move tables, cur, fresh)
+    let out = Vec.new<u8>()
+    hemoterm.tui.Renderer.frame(mut r, move next, cur2, hint, caps, mut out)
+    out
+}
+
+priv fn write_color(mut w: std.json.Writer, color: hemoterm.tui.Color) {
+    if color is .Default {
+        w.str("default")
+        return
+    }
+    if color is .Indexed { n } {
+        w.begin_object()
+        w.key("i")
+        w.u64(n.to_u64())
+        w.end_object()
+        return
+    }
+    let .Rgb { r, g, b } = color else { return }
+    w.begin_object()
+    w.key("rgb")
+    w.begin_array()
+    w.u64(r.to_u64())
+    w.u64(g.to_u64())
+    w.u64(b.to_u64())
+    w.end_array()
+    w.end_object()
+}
+
+priv fn write_style(mut w: std.json.Writer, style: hemoterm.tui.Style) {
+    w.begin_object()
+    w.key("fg")
+    write_color(mut w, style.fg)
+    w.key("bg")
+    write_color(mut w, style.bg)
+    w.key("attrs")
+    w.u64(style.attrs.to_u64())
+    w.end_object()
+}
+
+priv fn write_tables(mut w: std.json.Writer, t: hemoterm.tui.Tables) {
+    w.begin_object()
+    w.key("styles")
+    w.begin_array()
+    for i in 0u64..hemoterm.tui.Tables.style_len(t) {
+        write_style(mut w, hemoterm.tui.Tables.style(t, i.to_u16()))
+    }
+    w.end_array()
+    w.key("clusters")
+    w.begin_array()
+    for i in 0u64..hemoterm.tui.Tables.cluster_len(t) {
+        w.str(hemoterm.tui.Tables.cluster(t, i))
+    }
+    w.end_array()
+    w.end_object()
+}
+
+priv fn write_grid(mut w: std.json.Writer, g: hemoterm.tui.Grid) {
+    let rows = hemoterm.tui.Grid.rows(g)
+    let cols = hemoterm.tui.Grid.cols(g)
+    w.begin_object()
+    w.key("rows")
+    w.u64(rows.to_u64())
+    w.key("cols")
+    w.u64(cols.to_u64())
+    w.key("cells")
+    w.begin_array()
+    for r in 0u16..rows {
+        w.begin_array()
+        for c in 0u16..cols {
+            let cell = hemoterm.tui.Grid.cell(g, r, c)
+            w.begin_array()
+            w.u64(hemoterm.tui.Cell.glyph(cell).to_u64())
+            w.u64(hemoterm.tui.Cell.style_ix(cell).to_u64())
+            w.u64(hemoterm.tui.Cell.kind(cell).to_u64())
+            w.end_array()
+        }
+        w.end_array()
+    }
+    w.end_array()
+    w.end_object()
+}
+
+priv fn write_cursor(mut w: std.json.Writer, cur: hemoterm.tui.Cursor) {
+    w.begin_object()
+    w.key("row")
+    w.u64(cur.row.to_u64())
+    w.key("col")
+    w.u64(cur.col.to_u64())
+    w.key("visible")
+    w.bool(cur.visible)
+    w.end_object()
+}
+
+priv fn write_hint(mut w: std.json.Writer, hint: Option<hemoterm.tui.Scroll>) {
+    let .Some(h) = hint else {
+        w.null()
+        return
+    }
+    w.begin_object()
+    w.key("top")
+    w.u64(h.top.to_u64())
+    w.key("bottom")
+    w.u64(h.bottom.to_u64())
+    w.key("n")
+    w.u64(h.n.to_u64())
+    w.end_object()
+}
+
+priv fn case_line(t: hemoterm.tui.Tables, prev: hemoterm.tui.Grid, next: hemoterm.tui.Grid, cur: hemoterm.tui.Cursor, cur2: hemoterm.tui.Cursor, hint: Option<hemoterm.tui.Scroll>, caps: hemoterm.tui.TermCaps, fresh: bool, bytes: Vec<u8>) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.key("tables")
+    write_tables(mut w, t)
+    w.key("prev")
+    write_grid(mut w, prev)
+    w.key("next")
+    write_grid(mut w, next)
+    w.key("cur")
+    write_cursor(mut w, cur)
+    w.key("cur2")
+    write_cursor(mut w, cur2)
+    w.key("hint")
+    write_hint(mut w, hint)
+    w.key("caps")
+    w.begin_object()
+    w.key("sync")
+    w.bool(caps.sync)
+    w.end_object()
+    w.key("fresh")
+    w.bool(fresh)
+    w.key("bytes")
+    w.str(hex_bytes(bytes))
+    w.end_object()
+    w.finish()
+}
+
+priv fn replay_golden_line(line: str) -> Option<str> {
+    let bytes = std.bytes.of_str(line)
+    let cur = std.json.Cursor.new(bytes.view_of())
+    let .Some(tables) = parse_tables(cur.field("tables") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let .Some(prev) = parse_grid(cur.field("prev") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let .Some(next) = parse_grid(cur.field("next") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let .Some(c1) = parse_cursor(cur.field("cur") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let .Some(c2) = parse_cursor(cur.field("cur2") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let .Some(hint) = parse_hint(cur.field("hint") catch { std.json.Bad { .. } => return Option.None }) else { return Option.None }
+    let sync = cur.field("caps").field("sync").as_bool() catch { std.json.Bad { .. } => return Option.None }
+    let fresh = cur.field("fresh").as_bool() catch { std.json.Bad { .. } => return Option.None }
+    let caps = hemoterm.tui.TermCaps { sync }
+    let out = emit_case(tables.clone(), prev.clone(), next.clone(), c1, c2, hint, caps, fresh)
+    Option.Some(case_line(tables, prev, next, c1, c2, hint, caps, fresh, out))
+}
+
+priv fn run_golden() -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    let text = std.sys.Fs.read_text("parity/golden/diff.jsonl") catch {
+        std.sys.IoError { .. } => return fail_out("cannot read parity/golden/diff.jsonl")
+        std.Malformed { .. } => return fail_out("parity/golden/diff.jsonl is not UTF-8")
+    }
+    for raw in text.lines() {
+        let line = raw.clone()
+        if line.is_empty() { continue }
+        let .Some(out) = replay_golden_line(line) else { return fail_out("invalid golden diff case") }
+        if !write_out("$out\n") { return 1 }
+    }
+    0
+}
+
+priv fn random_style(mut rng: std.rand.Rng) -> hemoterm.tui.Style {
+    let pick = rng.below(6)
+    if pick == 0 { return hemoterm.tui.Style { fg: hemoterm.tui.Color.Default, bg: hemoterm.tui.Color.Default, attrs: 0 } }
+    if pick == 1 { return hemoterm.tui.Style { fg: hemoterm.tui.Color.Default, bg: hemoterm.tui.Color.Default, attrs: 1 } }
+    if pick == 2 { return hemoterm.tui.Style { fg: hemoterm.tui.Color.Indexed { n: (rng.below(16)).to_u8() }, bg: hemoterm.tui.Color.Default, attrs: 0 } }
+    if pick == 3 { return hemoterm.tui.Style { fg: hemoterm.tui.Color.Default, bg: hemoterm.tui.Color.Indexed { n: (rng.below(16)).to_u8() }, attrs: 4 } }
+    if pick == 4 { return hemoterm.tui.Style { fg: hemoterm.tui.Color.Rgb { r: 1, g: 2, b: 3 }, bg: hemoterm.tui.Color.Default, attrs: 8 } }
+    hemoterm.tui.Style { fg: hemoterm.tui.Color.Indexed { n: 9 }, bg: hemoterm.tui.Color.Indexed { n: 4 }, attrs: 9 }
+}
+
+priv fn random_cluster(mut rng: std.rand.Rng) -> str {
+    let pick = rng.below(8)
+    if pick == 0 { return "a" }
+    if pick == 1 { return "Z" }
+    if pick == 2 { return " " }
+    if pick == 3 { return "中" }
+    if pick == 4 { return "😀" }
+    if pick == 5 { return "e\u{0301}" }
+    if pick == 6 { return "한" }
+    "x"
+}
+
+priv fn paint_random(mut g: hemoterm.tui.Grid, mut t: hemoterm.tui.Tables, mut rng: std.rand.Rng) {
+    let rows = hemoterm.tui.Grid.rows(g)
+    let cols = hemoterm.tui.Grid.cols(g)
+    for r in 0u16..rows {
+        let c: u16 = 0
+        while c < cols {
+            let text = random_cluster(mut rng)
+            let style = random_style(mut rng)
+            let next = hemoterm.tui.Grid.put(mut g, mut t, r, c, cols, text, style)
+            if next <= c { break }
+            c = next
+        }
+    }
+}
+
+priv fn copy_row(move cells: Vec<hemoterm.tui.Cell>, g: hemoterm.tui.Grid, row: u16) -> Vec<hemoterm.tui.Cell> {
+    let cols = hemoterm.tui.Grid.cols(g)
+    for c in 0u16..cols {
+        cells.push(hemoterm.tui.Grid.cell(g, row, c))
+    }
+    cells
+}
+
+priv fn blank_row(move cells: Vec<hemoterm.tui.Cell>, cols: u16) -> Vec<hemoterm.tui.Cell> {
+    for c in 0u16..cols {
+        cells.push(hemoterm.tui.Cell.make(32, 0, 1))
+    }
+    cells
+}
+
+priv fn scrolled_grid(g: hemoterm.tui.Grid, hint: hemoterm.tui.Scroll) -> hemoterm.tui.Grid {
+    let rows = hemoterm.tui.Grid.rows(g)
+    let cols = hemoterm.tui.Grid.cols(g)
+    let cells = Vec.new<hemoterm.tui.Cell>()
+    for r in 0u16..rows {
+        if r >= hint.top && r < hint.bottom {
+            let src = r + hint.n
+            if src < hint.bottom { cells = copy_row(move cells, g, src) }
+            else { cells = blank_row(move cells, cols) }
+        } else {
+            cells = copy_row(move cells, g, r)
+        }
+    }
+    hemoterm.tui.Grid.load(hemoterm.tui.Size { rows, cols }, move cells)
+}
+
+priv fn edit_near_end(mut g: hemoterm.tui.Grid, mut t: hemoterm.tui.Tables, mut rng: std.rand.Rng) {
+    let rows = hemoterm.tui.Grid.rows(g)
+    let cols = hemoterm.tui.Grid.cols(g)
+    let row = (rng.below(rows.to_u64())).to_u16()
+    let col = if cols > 0 { cols - 1 } else { 0 }
+    let text = random_cluster(mut rng)
+    let style = random_style(mut rng)
+    let _ = hemoterm.tui.Grid.put(mut g, mut t, row, col, cols, text, style)
+}
+
+priv fn edit_one(mut g: hemoterm.tui.Grid, mut t: hemoterm.tui.Tables, mut rng: std.rand.Rng) {
+    let rows = hemoterm.tui.Grid.rows(g)
+    let cols = hemoterm.tui.Grid.cols(g)
+    let row = (rng.below(rows.to_u64())).to_u16()
+    let col = (rng.below(cols.to_u64())).to_u16()
+    let text = random_cluster(mut rng)
+    let style = random_style(mut rng)
+    let _ = hemoterm.tui.Grid.put(mut g, mut t, row, col, cols, text, style)
+}
+
+priv fn random_cursor(g: hemoterm.tui.Grid, mut rng: std.rand.Rng) -> hemoterm.tui.Cursor {
+    let rows = hemoterm.tui.Grid.rows(g)
+    let cols = hemoterm.tui.Grid.cols(g)
+    hemoterm.tui.Cursor {
+        row: (rng.below(rows.to_u64())).to_u16(),
+        col: (rng.below(cols.to_u64())).to_u16(),
+        visible: rng.below(2) == 0,
+    }
+}
+
+priv fn run_diff(seed: u64, cases: u64) -> u8 needs { std.sys.Stdio } {
+    let rng = std.rand.seeded(seed)
+    for i in 0u64..cases {
+        let rows = (1 + rng.below(6)).to_u16()
+        let cols = (2 + rng.below(11)).to_u16()
+        let t = hemoterm.tui.Tables.empty()
+        let prev = hemoterm.tui.Grid.blank(hemoterm.tui.Size { rows, cols })
+        paint_random(mut prev, mut t, mut rng)
+        let next = prev.clone()
+        let kind = rng.below(8)
+        let hint: Option<hemoterm.tui.Scroll> = Option.None
+        let fresh = kind == 7 || i == 0
+        if kind == 0 { edit_one(mut next, mut t, mut rng) }
+        else if kind == 1 { edit_near_end(mut next, mut t, mut rng) }
+        else if kind == 2 {
+            let row = (rng.below(rows.to_u64())).to_u16()
+            let col = (rng.below(cols.to_u64())).to_u16()
+            hemoterm.tui.Grid.fill(mut next, mut t, row, col, cols, random_style(mut rng))
+        } else if kind == 3 && rows >= 2 {
+            let n = 1 + rng.below((rows - 1).to_u64())
+            hint = Option.Some(hemoterm.tui.Scroll { top: 0, bottom: rows, n: n.to_u16() })
+            next = scrolled_grid(prev, hemoterm.tui.Scroll { top: 0, bottom: rows, n: n.to_u16() })
+        } else if kind == 4 {
+            let next_cols = (2 + rng.below(11)).to_u16()
+            next = hemoterm.tui.Grid.blank(hemoterm.tui.Size { rows, cols: next_cols })
+            paint_random(mut next, mut t, mut rng)
+            fresh = true
+        } else if kind == 5 {
+            edit_one(mut next, mut t, mut rng)
+            edit_near_end(mut next, mut t, mut rng)
+        } else if kind == 6 {
+            let row = (rng.below(rows.to_u64())).to_u16()
+            hemoterm.tui.Grid.fill(mut next, mut t, row, 0, cols, random_style(mut rng))
+        }
+        let cur = random_cursor(prev, mut rng)
+        let cur2 = random_cursor(next, mut rng)
+        let caps = hemoterm.tui.TermCaps { sync: rng.below(2) == 0 }
+        let bytes = emit_case(t.clone(), prev.clone(), next.clone(), cur, cur2, hint, caps, fresh)
+        let line = case_line(t, prev, next, cur, cur2, hint, caps, fresh, bytes)
+        if !write_out("$line\n") { return 1 }
+    }
+    0
+}
+
+priv fn parse_u64_arg(text: str) -> Option<u64> {
+    let n = std.num.parse_u64(text) catch {
+        std.Malformed { .. } => return Option.None
+        std.Overflow { .. } => return Option.None
+    }
+    Option.Some(n)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let input = std.sys.Stdio.read_all_bytes(4096) catch { std.sys.IoError { .. } => return fail_out("cannot read stdin") }
+        let text = input.to_str() catch { std.Malformed { .. } => return fail_out("stdin is not UTF-8") }
+        let line = text.trim()
+        if line == "golden" { return run_golden() }
+        let parts = line.split(" ")
+        if parts.len() < 3 || parts[0] != "diff" { return fail_out("usage: golden | diff SEED CASES") }
+        let .Some(seed) = parse_u64_arg(parts[1].clone()) else { return fail_out("invalid seed") }
+        let .Some(cases) = parse_u64_arg(parts[2].clone()) else { return fail_out("invalid cases") }
+        run_diff(seed, cases)
+    }
+}

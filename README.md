@@ -100,7 +100,7 @@ The proofs are about the model. There is no implementation for them to say anyth
 |---|---|
 | `docs/` | Specification, RFCs, roadmap, and the prototypes in `docs/spec/evidence/` |
 | `spec/` | Lean 4 model and proofs |
-| `parity/` | Programs that must not compile, and the repository gates |
+| `parity/` | Golden and random frame comparison, programs that must not compile, and the repository gates |
 | `tui/`, `tx/`, `session/`, `agent/` | Core packages: interface, edits, sessions, agent. Empty for now |
 | `host/`, `cli/`, `web/`, `bench/` | Adapters, command, browser build, benchmarks. Empty for now |
 | `tools/` | Pinned downloads and checks |

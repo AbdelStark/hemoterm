@@ -293,7 +293,7 @@ theorem pendingReady_after_paint (tables : Tables) (next : Grid) (t1 : Term)
     (hr : row < next.size.rows) (hc : col < next.size.cols)
     (htail : (cellAt next row col).kind ≠ .tail)
     (hpos : t1.pos = cursorTrust tables next.size.cols row col (cellAt next row col))
-    (hpend : t1.pending = [Char.ofNat (cellAt next row col).glyph]) :
+    (hpend : t1.pending = glyphChars tables (cellAt next row col).glyph) :
     pendingReady tables t1 next row (col + 1) := by
   have hnext := row_of_wf tables next row hn hr
   have hbreak := next_break_ok tables next row hn hpaint hr
@@ -340,15 +340,7 @@ theorem pendingReady_after_paint (tables : Tables) (next : Grid) (t1 : Term)
                 (by simpa [cellAt_row] using htj)
             refine Or.inr ?_
             rw [hpend]
-            have hpwj := next_paint_ok tables next row j hn hpaint hr hjc
-            have hleadj := cellLead_of_widthOk tables (cellAt next row j) hpwj htj
-            have hpwc := next_paint_ok tables next row col hn hpaint hr hc
-            have hglyph : glyphChars tables (getCell (next.cells.getD row []) col).glyph =
-                [Char.ofNat (cellAt next row col).glyph] := by
-              have hscalar := (cellWidthOk_scalar (cellAt next row col) hpwc htail).1
-              simpa [cellAt_row] using glyphChars_scalar tables (cellAt next row col) hscalar
-            rw [hglyph] at hnb
-            simpa [cellAt_row, hleadj] using hnb
+            simpa [cellAt_row] using hnb
         | inr hw2 =>
           have hj2 : j = col + 2 := by
             rw [hjeq, hw2]
@@ -379,15 +371,7 @@ theorem pendingReady_after_paint (tables : Tables) (next : Grid) (t1 : Term)
                 (by simpa [cellAt_row] using htj)
             refine Or.inr ?_
             rw [hpend]
-            have hpwj := next_paint_ok tables next row j hn hpaint hr hjc
-            have hleadj := cellLead_of_widthOk tables (cellAt next row j) hpwj htj
-            have hpwc := next_paint_ok tables next row col hn hpaint hr hc
-            have hglyph : glyphChars tables (getCell (next.cells.getD row []) col).glyph =
-                [Char.ofNat (cellAt next row col).glyph] := by
-              have hscalar := (cellWidthOk_scalar (cellAt next row col) hpwc htail).1
-              simpa [cellAt_row] using glyphChars_scalar tables (cellAt next row col) hscalar
-            rw [hglyph] at hnb
-            simpa [cellAt_row, hleadj] using hnb
+            simpa [cellAt_row] using hnb
       cases htailj with
       | inl ht => exact Or.inr (Or.inl ht)
       | inr hc' => exact Or.inr (Or.inr hc')
@@ -402,6 +386,7 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
     (_hp : Grid.wf tables prev = true)
     (hn : Grid.wf tables next = true)
     (hcanon : stylesCanonical tables = true)
+    (hcanonC : clustersCanonical tables = true)
     (hstyles : stylesOk tables = true)
     (hpaint : gridPaintOk tables next = true)
     (_hsize : prev.size = next.size)
@@ -481,9 +466,6 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
         have herase : rowErase next row col last = false := hnoerase col hlt
         have hsf := rowSkip_false prev next row col hskip'
         have htail : (cellAt next row col).kind ≠ .tail := hsf.2
-        have hpw := next_paint_ok tables next row col hn hpaint hr hcol
-        have hsafe :=
-          cell_safe_of_wf tables next row col hn hr hcol hpw htail
         have hne : t.grid.cells.getD row [] ≠ [] := by
           intro hempty
           have hlen0 : (t.grid.cells.getD row []).length = 0 := by
@@ -498,28 +480,28 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
         let painted := rowPaint tables pen next row col
         let t1 := Term.run adv t (painted.ops.drop pen.ops.length)
         have ht1pen : t1.pen = painted.style := by
-          have := rowPaint_run_pen adv t tables pen next row col hpenOk hpen hpos hn hstyles
-            htsize hr hcol hpw htail
+          have := rowPaint_run_cluster_pen adv t tables pen next row col hpenOk hpen hpos hn
+            hstyles htsize hr hcol htail
           simpa [t1, painted, rowPaint_style] using this
         have ht1pos : t1.pos = painted.pos :=
-          rowPaint_run_pos adv t tables pen next row col hpenOk hpen hpos hn hstyles htsize
-            hr hcol hne hlen hpw htail hsafe hready
+          rowPaint_run_cluster_pos adv t tables pen next row col hpenOk hpen hpos hn hcanonC
+            hstyles htsize hr hcol htail hready
         have ht1size : t1.grid.size = next.size := by
-          have := rowPaint_run_size adv t tables pen next row col hpen hpos hpw htail
+          have := rowPaint_run_cluster_size adv t tables pen next row col hpen hpos
           simpa [t1, painted, htsize] using this
         have ht1pref : tablesPrefix tables t1.tables :=
-          rowPaint_run_prefix adv t tables pen next row col hpen hpos hpw htail tables hpref
+          rowPaint_run_cluster_prefix adv t tables pen next row col hpen hpos tables hpref
         have ht1ok : rowOk (t1.grid.cells.getD row []) = true :=
-          rowPaint_run_rowOk adv t tables pen next row col hpenOk hpen hpos hn hstyles htsize
-            hr hcol hne hlen hinv.ok hpw htail hsafe hready
+          rowPaint_run_cluster_rowOk adv t tables pen next row col hpenOk hpen hpos hn hstyles
+            htsize hr hcol hne hlen hinv.ok htail hready
         have ht1len : (t1.grid.cells.getD row []).length = next.size.cols := by
           have hkeepLen :=
-            rowPaint_run_length adv t tables pen next row col row hpen hpos hpw htail
+            rowPaint_run_cluster_length adv t tables pen next row col row hpen hpos
           rw [hkeepLen, hinv.lenT]
         have hcell : getCell (t1.grid.cells.getD row []) col =
             getCell (next.cells.getD row []) col := by
-          have := rowPaint_run_cell adv t tables pen next row col hpref hcanon hstyles hpenOk
-            hpen hpos hn htsize hr hcol hne hlen hpw htail hsafe hready
+          have := rowPaint_run_cluster_cell adv t tables pen next row col hpref hcanon hcanonC
+            hstyles hpenOk hpen hpos hn htsize hr hcol hne hlen htail hready
           simpa [t1, painted, cellAt_row] using this
         have htailW : cellWidth (getCell (next.cells.getD row []) col) = 2 →
             getCell (t1.grid.cells.getD row []) (col + 1) =
@@ -533,8 +515,8 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
             | tail => cases htail hk
             | narrow => simp [hk] at hw'
             | lead => rfl
-          have := rowPaint_run_tail adv t tables pen next row col hpref hcanon hstyles hpenOk
-            hpen hpos hn htsize hr hcol hne hlen hpw hlead hsafe hready
+          have := rowPaint_run_cluster_tail adv t tables pen next row col hpref hcanon hstyles
+            hpenOk hpen hpos hn htsize hr hcol hne hlen hlead hready
           simpa [t1, painted, cellAt_row] using this
         have hleft : leftCut (t.grid.cells.getD row []) col = false :=
           leftCut_false_of_inv _ _ _ col next.size.cols hinv hcol
@@ -554,12 +536,12 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
             intro hcut
             rw [hleft] at hcut
             cases hcut.1
-          have := rowPaint_run_keep adv t tables pen next row col i hpenOk hpen hpos hn hstyles
-            htsize hr hcol hne hlen hpw htail hsafe hi' hic
-            (by simpa [cellAt_row] using hwide)
-            hiL
-            (by simpa [cellAt_row] using hright)
-            hready
+          have hk : clusterKeep (t.grid.cells.getD row []) col
+              (cellWidth (cellAt next row col)) i :=
+            ⟨hic, by simpa [cellAt_row] using hwide, hiL,
+              by simpa [cellAt_row] using hright⟩
+          have := rowPaint_run_cluster_keep adv t tables pen next row col i hpenOk hpen hpos hn
+            hstyles htsize hr hcol hne hlen hinv.ok htail hi' hk hready
           simpa [t1, painted] using this
         have hinv1 :
             RowInv (prev.cells.getD row []) (next.cells.getD row [])
@@ -570,9 +552,9 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
           rw [ht1pen, rowPaint_style]
           exact styleAt_cell_ok tables next row col hn hstyles hr hcol htail
         have ht1pend :
-            t1.pending = [Char.ofNat (cellAt next row col).glyph] :=
-          rowPaint_run_pending adv t tables pen next row col hpenOk hpen hpos hn hstyles
-            htsize hr hcol hpw htail hready
+            t1.pending = glyphChars tables (cellAt next row col).glyph :=
+          rowPaint_run_cluster_pending adv t tables pen next row col hpenOk hpen hpos hn
+            hstyles htsize hr hcol htail hready
         have ht1ready : pendingReady tables t1 next row (col + 1) :=
           pendingReady_after_paint tables next t1 row col hn hpaint hr hcol htail
             (by
@@ -627,12 +609,12 @@ theorem paintCols_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
         · simpa [hrun] using hprefL
         · simpa [hrun] using hsizeL
         · have hlen1 : t1.grid.cells.length = t.grid.cells.length :=
-            rowPaint_run_cells_length adv t tables pen next row col hpen hpos hpw htail
+            rowPaint_run_cluster_cells_length adv t tables pen next row col hpen hpos
           rw [hrun, hlenL, hlen1]
         · intro other hother
           have h1 : t1.grid.cells.getD other [] = t.grid.cells.getD other [] :=
-            rowPaint_run_other_row adv t tables pen next row col other hpenOk hpen hpos hn
-              hstyles htsize hr hcol hpw htail hother hready
+            rowPaint_run_cluster_other_row adv t tables pen next row col other hpenOk hpen hpos
+              hn hstyles htsize hr hcol htail hother hready
           have h2 := hotherL other hother
           rw [hrun, h2, h1]
 
@@ -641,6 +623,7 @@ theorem row_paint_eq (adv : Adversary) (tables : Tables) (prev next : Grid)
     (hp : Grid.wf tables prev = true)
     (hn : Grid.wf tables next = true)
     (hcanon : stylesCanonical tables = true)
+    (hcanonC : clustersCanonical tables = true)
     (hstyles : stylesOk tables = true)
     (hpaint : gridPaintOk tables next = true)
     (hsize : prev.size = next.size)
@@ -678,7 +661,7 @@ theorem row_paint_eq (adv : Adversary) (tables : Tables) (prev next : Grid)
       rw [hprev.1, hsize]
     exact rowInv_init _ _ _ hprev.2.1 hnext.2.1 hprevLen hnext.1
   have hsound :=
-    paintCols_sound adv tables prev next row last hp hn hcanon hstyles hpaint hsize hr rfl
+    paintCols_sound adv tables prev next row last hp hn hcanon hcanonC hstyles hpaint hsize hr rfl
       hnoerase (last - 0) t pen 0 rfl (Nat.zero_le _) htsize hpen hpos hpenOk hpref hinv
       hready
   obtain ⟨hinvL, hpenL, hposL, hokL, hprefL, hsizeL, hlenL, hotherL⟩ := hsound
@@ -830,6 +813,7 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
     (hp : Grid.wf tables prev = true)
     (hn : Grid.wf tables next = true)
     (hcanon : stylesCanonical tables = true)
+    (hcanonC : clustersCanonical tables = true)
     (hstyles : stylesOk tables = true)
     (hpaint : gridPaintOk tables next = true)
     (hsize : prev.size = next.size)
@@ -902,7 +886,7 @@ theorem frameRows_sound (adv : Adversary) (tables : Tables) (prev next : Grid)
             | inl hempty => exact Or.inl hempty
             | inr hpos' => exact Or.inr (hpos' row (Nat.le_refl _)))
         have hpainted :=
-          row_paint_eq adv tables prev next t pen row hp hn hcanon hstyles hpaint hsize hr
+          row_paint_eq adv tables prev next t pen row hp hn hcanon hcanonC hstyles hpaint hsize hr
             (fun col hcol => hnoerase row col hr hcol) htsize hpen hpos hpenOk hpref hrow
             hready
         let last := rowLast prev next row

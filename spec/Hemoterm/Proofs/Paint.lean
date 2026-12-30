@@ -58,7 +58,7 @@ def gridBreakOk (tables : Tables) (grid : Grid) : Bool :=
   grid.cells.all (rowBreakOk tables)
 
 def gridPaintOk (tables : Tables) (grid : Grid) : Bool :=
-  grid.cells.all rowPaintOk && gridBreakOk tables grid
+  gridBreakOk tables grid
 
 def pendingReady (tables : Tables) (t : Term) (next : Grid) (row col : Nat) : Prop :=
   t.pending = [] ∨

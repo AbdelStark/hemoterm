@@ -54,26 +54,12 @@ theorem rowSkip_false (prev next : Grid) (row col : Nat)
   exact ⟨by cases h : cellAt next row col == cellAt prev row col <;> simp_all,
     hskip.2⟩
 
-theorem gridPaintOk_at (tables : Tables) (grid : Grid) (row col : Nat)
-    (h : gridPaintOk tables grid = true) (hr : row < grid.cells.length)
-    (hc : col < grid.cells[row].length) :
-    cellWidthOk (cellAt grid row col) = true := by
-  have hp : grid.cells.all rowPaintOk = true ∧ gridBreakOk tables grid = true := by
-    simpa [gridPaintOk, Bool.and_eq_true] using h
-  have hrow : rowPaintOk grid.cells[row] = true :=
-    (List.all_eq_true.mp hp.1) _ (List.getElem_mem hr)
-  have hmem : grid.cells[row][col] ∈ grid.cells[row] := List.getElem_mem hc
-  have hok := (List.all_eq_true.mp hrow) _ hmem
-  have hget : cellAt grid row col = grid.cells[row][col] := by
-    simp [cellAt, List.getD, hr, getCell, hc]
-  simpa [hget] using hok
-
 theorem gridBreakOk_row (tables : Tables) (grid : Grid) (row : Nat)
     (h : gridPaintOk tables grid = true) (hr : row < grid.cells.length) :
     rowBreakOk tables grid.cells[row] = true := by
-  have hp : grid.cells.all rowPaintOk = true ∧ gridBreakOk tables grid = true := by
-    simpa [gridPaintOk, Bool.and_eq_true] using h
-  exact (List.all_eq_true.mp hp.2) _ (List.getElem_mem hr)
+  have hp : gridBreakOk tables grid = true := by
+    simpa [gridPaintOk] using h
+  exact (List.all_eq_true.mp hp) _ (List.getElem_mem hr)
 
 theorem cell_safe_of_wf (tables : Tables) (grid : Grid) (row col : Nat)
     (hwf : Grid.wf tables grid = true)
@@ -691,18 +677,6 @@ theorem rowLast_agree (prev next : Grid) (row j : Nat)
     cellAt prev row j = cellAt next row j := by
   rw [rowLast_eq_walk] at hj
   exact lastWalk_eq' prev next row next.size.cols 0 0 j hj hjc (Nat.zero_le _)
-
-theorem next_paint_ok (tables : Tables) (next : Grid) (row col : Nat)
-    (hwf : Grid.wf tables next = true)
-    (hpaint : gridPaintOk tables next = true)
-    (hr : row < next.size.rows) (hc : col < next.size.cols) :
-    cellWidthOk (cellAt next row col) = true := by
-  have hlen : next.cells.length = next.size.rows := (wf_unpack tables next hwf).2.2.2.2.1
-  have hrow : row < next.cells.length := by omega
-  have hcols : next.cells[row].length = next.size.cols := by
-    have hmem : next.cells[row] ∈ next.cells := List.getElem_mem hrow
-    exact ((wf_unpack tables next hwf).2.2.2.2.2.1 _ hmem).1
-  exact gridPaintOk_at tables next row col hpaint hrow (by omega)
 
 theorem rowPaint_extends (tables : Tables) (pen : Pen) (next : Grid) (row col : Nat) :
     ∃ extra, (rowPaint tables pen next row col).ops = pen.ops ++ extra :=

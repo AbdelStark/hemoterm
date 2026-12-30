@@ -4,6 +4,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## Unreleased
 
+## [0.1.0-alpha.1] - 2026-12-30
+
 ### Added
 
 - Specification: overview, architecture, security and 19 RFCs.
@@ -15,3 +17,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Apache License 2.0.
 - Contributor, security and changelog files, and a bug template that asks people not to attach session logs or traces from private work.
 - CI fails a pull request that changes specification and implementation paths together, unless it has the `spec-change` label.
+- CI fails when `LICENSE` is missing.
+- Release workflow that builds the specification archive, writes `SHA256SUMS`, and publishes a pre-release from a tag.

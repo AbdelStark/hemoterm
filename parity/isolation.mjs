@@ -57,8 +57,8 @@ export function checkPullRequest(base, labels, body) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.env.GITHUB_EVENT_NAME === "push") {
-    console.log("isolation: skipped on push");
+  if (process.env.GITHUB_EVENT_NAME && process.env.GITHUB_EVENT_NAME !== "pull_request") {
+    console.log(`isolation: skipped on ${process.env.GITHUB_EVENT_NAME}`);
     process.exit(0);
   }
   const event = eventPayload();

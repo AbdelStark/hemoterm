@@ -46,14 +46,15 @@ A job is required from the day it exists. A nightly failure opens an issue with 
 
 ### Permissions and supply chain
 
-Workflows have `contents: read` by default. Only `deploy` has `pages: write` and `id-token: write`. Actions are pinned by commit hash. The Blood archive and the Lean toolchain are checked against SHA-256 values in the repository. Pull requests from forks get no secrets, and `pull_request_target` is not used. CI never calls a live model.
+Workflows have `contents: read` by default. Only `deploy` has `pages: write`. Only `deploy` and `release` have `id-token: write`. `release` also has `contents: write` and `attestations: write`. Actions are pinned by commit hash. The Blood archive and the Lean toolchain are checked against SHA-256 values in the repository. Pull requests from forks get no secrets, and `pull_request_target` is not used. CI never calls a live model.
 
 ### Release
 
 1. A pull request moves entries from "Unreleased" in `CHANGELOG.md` to the version and updates the manifests. `parity/pending.txt` is empty.
-2. The nightly set passes on the merge commit.
+2. The nightly set passes on the merge commit. Nightly starts at M2. Before that, the jobs that exist must pass on the merge commit.
 3. A maintainer pushes the tag.
-4. CI builds the CLI for Linux x86-64, Linux arm64 and macOS arm64 and `hemoterm.wasm`, and publishes them with `SHA256SUMS` and provenance attestations.
+4. CI builds the artifacts for that milestone and publishes them with `SHA256SUMS` and provenance attestations. At M1 the artifact is the specification archive. From the first CLI build, CI also builds the CLI for Linux x86-64, Linux arm64 and macOS arm64 and `hemoterm.wasm`.
+5. A dry run of the same job builds the files and does not publish.
 
 | Milestone | Tag |
 |---|---|

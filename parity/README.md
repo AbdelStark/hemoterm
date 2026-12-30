@@ -1,0 +1,73 @@
+# Parity fixtures
+
+`parity/golden/{diff,patch,session,width}.jsonl` is written only by the Lean executable:
+
+```sh
+cd spec
+lake exe hemoterm-spec golden --out ../parity/golden
+lake exe hemoterm-spec check --kind diff < ../parity/golden/diff.jsonl
+```
+
+`golden --out DIR` writes the four files into `DIR`. Running it twice must produce equal files.
+
+`check --kind KIND` reads JSON Lines on stdin. Each line holds the inputs and the output that Blood produced. Lean recomputes the output and compares. Exit code 0 means every line matched, 1 means the first mismatch, and 2 means the input was invalid. A mismatch is printed as `mismatch line N: ...`.
+
+JSON objects use the key order shown below, with no extra spaces. Byte strings are lowercase hex. `null` means absent.
+
+## diff
+
+One frame per line.
+
+```json
+{"tables":{"styles":[{"fg":"default","bg":"default","attrs":0}],"clusters":[]},"prev":{"rows":1,"cols":2,"cells":[[[32,0,1],[32,0,1]]]},"next":{"rows":1,"cols":2,"cells":[[[32,0,1],[32,0,1]]]},"cur":{"row":0,"col":0,"visible":true},"cur2":{"row":0,"col":0,"visible":true},"hint":null,"caps":{"sync":false},"fresh":false,"bytes":""}
+```
+
+- `tables.styles` holds `{fg, bg, attrs}`. A color is `"default"`, `{"i":N}`, or `{"rgb":[R,G,B]}`.
+- `tables.clusters` holds interned multi-scalar glyphs.
+- A cell is `[glyph, style, kind]`. Kind is `0` tail, `1` narrow, `2` lead.
+- `hint` is `null` or `{top, bottom, n}`.
+- `bytes` is the UTF-8 encoding of `emit`.
+
+## patch
+
+One staging request per line.
+
+```json
+{"path":"a.txt","file":"68656c6c6f","request":{"op":"write","content":"68616c6c6f"},"patch":{"path":"a.txt","pre":"68656c6c6f","post":"68616c6c6f","change":{"edit":[{"skip":1,"old":"65","new":"61"}]},"madeDirs":0},"result":"68616c6c6f","inverse":{"path":"a.txt","pre":"68616c6c6f","post":"68656c6c6f","change":{"edit":[{"skip":1,"old":"61","new":"65"}]},"madeDirs":0},"undone":"68656c6c6f"}
+```
+
+- `file` is `null` or the current bytes.
+- `request.op` is `write` with `content`, `edit` with `old`, `new` and `all`, or `apply` with a full `patch`.
+- A failed staging request sets `patch`, `result`, `inverse` and `undone` to `null`.
+- A file state is `null` or hex bytes. A change is `{"create":HEX}`, `{"remove":HEX}`, or `{"edit":[...]}`.
+
+## session
+
+One sequence of appends, forks and head moves per line.
+
+```json
+{"ops":[{"op":"append","kind":"session","body":{}}],"bytes":"...","paths":[[0]],"head":0}
+```
+
+- `ops` entries are `{"op":"append","kind":KIND,"body":BODY}`, `{"op":"fork","to":N}`, or `{"op":"head","to":N}`.
+- `bytes` is the UTF-8 session file. Each record is one canonical line:
+
+```json
+{"id":0,"parent":null,"kind":"session","body":{},"chain":"<64 hex>"}
+```
+
+Keys appear in that order. `chain` is SHA-256 of the previous chain value (32 zero bytes for the first line) followed by the bytes of this line up to and including the comma before `"chain"`. The Lean model has no timestamps, so golden lines omit `t`. Body fields follow the model: `intent` and `reverts`, `commit` and `recovered`, `abort` and `intent`, `head`/`fork` and `to`. Other kinds use `{}`.
+
+- `paths` lists the path of every record. Control records are `null`.
+- `head` is the active head, or `null`.
+
+## width
+
+A scalar range or a cluster:
+
+```json
+{"start":32,"stop":126,"width":1}
+{"text":"😀","width":2}
+```
+
+A range line is equal only when every scalar from `start` through `stop` has that width. A cluster line compares `clusterWidth`.

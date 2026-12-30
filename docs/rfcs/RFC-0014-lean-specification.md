@@ -120,6 +120,8 @@ lake exe hemoterm-spec check  --kind diff      # reads cases on stdin, prints th
 
 `check` reads JSON lines with inputs and the output that Blood produced, recomputes, and compares. Exit code 0 means equal, 1 mismatch, 2 invalid input.
 
+`--out DIR` writes `DIR/{diff,patch,session,width}.jsonl`. Session lines include SHA-256 chain values computed in Lean. The M1 model has no timestamps, so those lines omit `t`. Case formats are in [`parity/README.md`](../../parity/README.md).
+
 ### Discipline
 
 Allowed axioms are `propext`, `Classical.choice` and `Quot.sound`. CI compares the output of `Audit.lean` with a committed list, which also catches `sorryAx`. A source check rejects `sorry`, `admit`, `native_decide`, `axiom`, `unsafe`, `implemented_by`, `extern` and, in anything a theorem mentions, `partial`.

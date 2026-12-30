@@ -30,8 +30,40 @@ def cellWidthOk (cell : Cell) : Bool :=
 def rowPaintOk (row : Row) : Bool :=
   row.all cellWidthOk
 
+def cellChar (cell : Cell) : Char :=
+  Char.ofNat cell.glyph
+
+def breaksFrom (prev next : Cell) : Bool :=
+  next.kind = .tail ||
+    !Hemoterm.Grapheme.continuesCluster [cellChar prev] (cellChar next)
+
+def rowBreakWalk (row : Row) (prev : Option Cell) (i : Nat) : Bool :=
+  if i ≥ row.length then true
+  else
+    let cell := getCell row i
+    if cell.kind = .tail then rowBreakWalk row prev (i + 1)
+    else
+      match prev with
+      | none => rowBreakWalk row (some cell) (i + 1)
+      | some p => breaksFrom p cell && rowBreakWalk row (some cell) (i + 1)
+termination_by row.length - i
+
+def rowBreakOk (row : Row) : Bool :=
+  rowBreakWalk row none 0
+
+def gridBreakOk (grid : Grid) : Bool :=
+  grid.cells.all rowBreakOk
+
 def gridPaintOk (grid : Grid) : Bool :=
-  grid.cells.all rowPaintOk
+  grid.cells.all rowPaintOk && gridBreakOk grid
+
+def pendingReady (t : Term) (next : Grid) (row col : Nat) : Prop :=
+  t.pending = [] ∨
+    ∀ j, col ≤ j → j < next.size.cols →
+      t.pos ≠ .known row j ∨
+        (cellAt next row j).kind = .tail ∨
+          Hemoterm.Grapheme.continuesCluster t.pending
+            (cellChar (cellAt next row j)) = false
 
 def tablesPrefix (base grown : Tables) : Prop :=
   (∃ extra, grown.styles = base.styles ++ extra) ∧
@@ -136,6 +168,24 @@ theorem normalize_scalar (c : Char) (hs : unsafeScalar c = false)
     have := c.utf8Size_le_four
     omega
   simp [hs, hw, h32]
+
+theorem continuesCluster_nil (c : Char) :
+    Hemoterm.Grapheme.continuesCluster [] c = false := by
+  simp [Hemoterm.Grapheme.continuesCluster]
+
+theorem internCluster_singleton (tables : Tables) (c : Char) :
+    internCluster tables (String.singleton c) = (tables, c.toNat) := by
+  simp [internCluster, String.toList_singleton]
+
+theorem applyWrite_no_continue (adv : Adversary) (t : Term) (c : Char)
+    (h : Hemoterm.Grapheme.continuesCluster t.pending c = false) :
+    applyWrite adv t c =
+      if t.rowOf ≥ t.grid.size.rows || t.colOf adv ≥ t.grid.size.cols then t
+      else
+        { paintText adv t t.rowOf (t.colOf adv) (String.singleton c) with
+          pending := [c], clusterRow := t.rowOf, clusterCol := t.colOf adv } := by
+  unfold applyWrite
+  simp [h]
 
 theorem rowOf_known (t : Term) (row col : Nat) (h : t.pos = .known row col) :
     t.rowOf = row := by
@@ -297,7 +347,8 @@ theorem applyWrite_known_cell (adv : Adversary) (t : Term) (row col : Nat) (c : 
     (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
     (hs : unsafeScalar c = false)
     (hw0 : clusterWidth (String.singleton c) ≠ 0)
-    (hwide : ¬ (putWidth (String.singleton c) = 2 ∧ col + 1 ≥ t.grid.size.cols)) :
+    (hwide : ¬ (putWidth (String.singleton c) = 2 ∧ col + 1 ≥ t.grid.size.cols))
+    (hcont : Hemoterm.Grapheme.continuesCluster t.pending c = false) :
     let width := putWidth (String.singleton c)
     let glyph := c.toNat
     let styleIx := (internStyle t.tables t.pen).2
@@ -323,12 +374,10 @@ theorem applyWrite_known_cell (adv : Adversary) (t : Term) (row col : Nat) (c : 
         | inl h => exact h
         | inr hge => exact (hwide ⟨h2, hge⟩).elim
       omega
-  unfold applyWrite
-  simp [hrow, hcol, hbounds, hnorm, hcut]
-  have hglyph : ¬ (putWidth (String.singleton c) = 1 ∧ putWidth (String.singleton c) = 2) := by
-    intro h
-    omega
-  simp [hglyph]
+  rw [applyWrite_no_continue adv t c hcont]
+  simp [hrow, hcol, hbounds]
+  unfold paintText
+  simp [hnorm, hcut, internCluster_singleton]
   have hne' :
       ({ t with tables := (internStyle t.tables t.pen).1 } : Term).grid.cells.getD row [] ≠ [] := hne
   have hfit' :
@@ -390,22 +439,29 @@ theorem paintCell_pos (t : Term) (row col width glyph styleIx : Nat) (adv : Adve
     · have hlt : ¬ rest.length + 1 < col + width := by omega
       simp [hlt]
 
+theorem paintText_other_row (adv : Adversary) (t : Term) (row col : Nat) (text : String)
+    (other : Nat) (h : other ≠ row) :
+    (paintText adv t row col text).grid.cells.getD other [] = t.grid.cells.getD other [] := by
+  unfold paintText
+  exact paintCell_other_row _ row col _ _ _ other adv h
+
 theorem applyWrite_other_row (adv : Adversary) (t : Term) (c : Char) (other : Nat)
-    (h : other ≠ t.rowOf) :
+    (h : other ≠ t.rowOf)
+    (hcont : Hemoterm.Grapheme.continuesCluster t.pending c = false) :
     (applyWrite adv t c).grid.cells.getD other [] = t.grid.cells.getD other [] := by
-  unfold applyWrite
+  rw [applyWrite_no_continue adv t c hcont]
   by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
   · simp [hb]
   · simp [hb]
-    apply paintCell_other_row
-    exact h
+    exact paintText_other_row adv t t.rowOf (t.colOf adv) (String.singleton c) other h
 
 theorem applyWrite_known_pos (adv : Adversary) (t : Term) (row col : Nat) (c : Char)
     (hp : t.pos = .known row col)
     (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
     (hs : unsafeScalar c = false)
     (hw0 : clusterWidth (String.singleton c) ≠ 0)
-    (hwide : ¬ (putWidth (String.singleton c) = 2 ∧ col + 1 ≥ t.grid.size.cols)) :
+    (hwide : ¬ (putWidth (String.singleton c) = 2 ∧ col + 1 ≥ t.grid.size.cols))
+    (hcont : Hemoterm.Grapheme.continuesCluster t.pending c = false) :
     (applyWrite adv t c).pos =
       afterWrite t row col (putWidth (String.singleton c)) (stableScalar c) := by
   have hnorm := normalize_scalar c hs hw0
@@ -414,12 +470,25 @@ theorem applyWrite_known_pos (adv : Adversary) (t : Term) (row col : Nat) (c : C
   have hbounds : ¬ (row ≥ t.grid.size.rows ∨ col ≥ t.grid.size.cols) := by
     omega
   have hcut : ¬ (putWidth (String.singleton c) = 2 ∧ col + 1 ≥ t.grid.size.cols) := hwide
-  unfold applyWrite
-  simp [hrow, hcol, hbounds, hnorm, hcut]
-  have hglyph : ¬ (putWidth (String.singleton c) = 1 ∧ putWidth (String.singleton c) = 2) := by
+  rw [applyWrite_no_continue adv t c hcont]
+  simp [hrow, hcol, hbounds]
+  unfold paintText
+  simp [hnorm, internCluster_singleton, String.toList_singleton]
+  have hcutIf : (putWidth (String.singleton c) = 2 ∧ t.grid.size.cols ≤ col + 1) = False := by
+    apply eq_false
     intro h
-    omega
-  simp [hglyph]
+    exact hcut ⟨h.1, h.2⟩
+  simp [hcutIf]
+  have hnocut :
+      (!decide (putWidth (String.singleton c) = 2) ||
+          !decide (t.grid.size.cols ≤ col + 1)) = true := by
+    by_cases hw : putWidth (String.singleton c) = 2
+    · have hlt : ¬ t.grid.size.cols ≤ col + 1 := by
+        intro hle
+        exact hcut ⟨hw, hle⟩
+      simp [hw, hlt]
+    · simp [hw]
+  simp [hnocut]
   have hsize :
       (paintCell { t with tables := (internStyle t.tables t.pen).1 } row col
           (putWidth (String.singleton c)) c.toNat (internStyle t.tables t.pen).2 adv).grid.size =
@@ -488,7 +557,8 @@ theorem applyWrite_known_tail (adv : Adversary) (t : Term) (row col : Nat) (c : 
     (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
     (hs : unsafeScalar c = false)
     (hw0 : clusterWidth (String.singleton c) ≠ 0)
-    (hwidth : putWidth (String.singleton c) = 2) :
+    (hwidth : putWidth (String.singleton c) = 2)
+    (hcont : Hemoterm.Grapheme.continuesCluster t.pending c = false) :
     getCell ((applyWrite adv t c).grid.cells.getD row []) (col + 1) =
       { glyph := 0, style := (internStyle t.tables t.pen).2, kind := .tail } := by
   have hnorm := normalize_scalar c hs hw0
@@ -499,9 +569,12 @@ theorem applyWrite_known_tail (adv : Adversary) (t : Term) (row col : Nat) (c : 
   have hcut : ¬ (putWidth (String.singleton c) = 2 ∧ col + 1 ≥ t.grid.size.cols) := by
     intro h
     omega
-  have hfitcol : ¬ t.grid.size.cols ≤ col + 1 := by omega
-  unfold applyWrite
-  simp [hrow, hcol, hbounds, hnorm, hwidth, hfitcol]
+  rw [applyWrite_no_continue adv t c hcont]
+  simp [hrow, hcol, hbounds]
+  unfold paintText
+  simp [hnorm, internCluster_singleton, hwidth]
+  have hcut' : ¬ t.grid.size.cols ≤ col + 1 := by omega
+  simp [hcut']
   have hne' :
       ({ t with tables := (internStyle t.tables t.pen).1 } : Term).grid.cells.getD row [] ≠ [] := hne
   have hfit' :
@@ -539,13 +612,22 @@ theorem paintCell_step (t : Term) (row col width glyph styleIx : Nat) (adv : Adv
     · have hlt : ¬ rest.length + 1 < col + width := by omega
       simp [hlt]
 
+theorem paintText_step (adv : Adversary) (t : Term) (row col : Nat) (text : String) :
+    (paintText adv t row col text).step = t.step := by
+  unfold paintText
+  exact paintCell_step _ _ _ _ _ _ _
+
 theorem applyWrite_step (adv : Adversary) (t : Term) (c : Char) :
     (applyWrite adv t c).step = t.step := by
   unfold applyWrite
-  by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
-  · simp [hb]
-  · simp [hb]
-    exact paintCell_step _ _ _ _ _ _ _
+  by_cases hcont : Hemoterm.Grapheme.continuesCluster t.pending c = true
+  · simp [hcont, paintText_step]
+  · have hfalse : Hemoterm.Grapheme.continuesCluster t.pending c = false := by
+      cases h : Hemoterm.Grapheme.continuesCluster t.pending c <;> simp_all
+    simp [hfalse]
+    by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
+    · simp [hb]
+    · simp [hb, paintText_step]
 
 theorem run_write (adv : Adversary) (t : Term) (c : Char) :
     Term.run adv t [.write c] = { applyWrite adv t c with step := t.step + 1 } := by
@@ -616,6 +698,179 @@ theorem run_motion_grid (adv : Adversary) (t : Term) (row col : Nat) :
 theorem run_style_grid (adv : Adversary) (t : Term) (dst : Style) :
     (Term.run adv t (styleTransition t.pen dst)).grid = t.grid :=
   run_grid_motion adv t _ (styleTransition_ops t.pen dst)
+
+theorem stepOp_pending_motion (adv : Adversary) (t : Term) (op : Op) (h : motionOp op = true) :
+    (t.stepOp adv op).pending = [] := by
+  cases op with
+  | cup r c => simp [Term.stepOp, applyOp]
+  | cuf n =>
+    simp [Term.stepOp, applyOp]
+    cases t.pos <;> rfl
+  | sgr ps => simp [Term.stepOp, applyOp]
+  | sgrReset => simp [Term.stepOp, applyOp]
+  | write c => simp [motionOp] at h
+  | eraseLine => simp [motionOp] at h
+  | clear => simp [motionOp] at h
+  | hideCursor => simp [motionOp] at h
+  | showCursor => simp [motionOp] at h
+  | beginSync => simp [motionOp] at h
+  | endSync => simp [motionOp] at h
+  | setScrollRegion a b => simp [motionOp] at h
+  | scrollUp n => simp [motionOp] at h
+  | resetScrollRegion => simp [motionOp] at h
+
+theorem run_pending_motion (adv : Adversary) (t : Term) (ops : List Op)
+    (h : ops.all motionOp = true) :
+    ops = [] ∨ (Term.run adv t ops).pending = [] := by
+  induction ops generalizing t with
+  | nil => exact Or.inl rfl
+  | cons op rest ih =>
+    have hop := (List.all_eq_true.mp h) op (by simp)
+    have hrest : rest.all motionOp = true := by
+      apply List.all_eq_true.mpr
+      intro x hx
+      exact (List.all_eq_true.mp h) x (List.mem_cons_of_mem _ hx)
+    cases ih (t.stepOp adv op) hrest with
+    | inl hnil =>
+      subst hnil
+      exact Or.inr (stepOp_pending_motion adv t op hop)
+    | inr hp =>
+      exact Or.inr hp
+
+theorem ready_pending_nil (adv : Adversary) (t : Term) (row col : Nat) (dst : Style)
+    (hpend : t.pending = []) :
+    (Term.run adv (Term.run adv t (motion t.pos row col))
+        (styleTransition (Term.run adv t (motion t.pos row col)).pen dst)).pending = [] := by
+  let moved := Term.run adv t (motion t.pos row col)
+  have hmove : (motion t.pos row col) = [] ∨ moved.pending = [] :=
+    run_pending_motion adv t _ (motion_ops t.pos row col)
+  have hmoved : moved.pending = [] := by
+    cases hmove with
+    | inl hempty =>
+      simp [moved, hempty, Term.run, hpend]
+    | inr hp => exact hp
+  have hstyle :
+      styleTransition moved.pen dst = [] ∨
+        (Term.run adv moved (styleTransition moved.pen dst)).pending = [] :=
+    run_pending_motion adv moved _ (styleTransition_ops moved.pen dst)
+  cases hstyle with
+  | inl hempty =>
+    change (Term.run adv moved (styleTransition moved.pen dst)).pending = []
+    simp [hempty, Term.run, hmoved]
+  | inr hp => exact hp
+
+theorem motion_nil_known (pos : Pos) (row col : Nat) (h : motion pos row col = []) :
+    pos = .known row col := by
+  cases pos with
+  | arbitrary r =>
+    simp [motion] at h
+  | known r c =>
+    by_cases hr : r = row
+    · by_cases hc : c = col
+      · simp [hr, hc]
+      · unfold motion at h
+        simp [hr, hc] at h
+        by_cases hlt : c < col
+        · simp [hlt] at h
+        · simp [hlt] at h
+    · unfold motion at h
+      simp [hr] at h
+
+theorem pendingReady_nil (t : Term) (next : Grid) (row col : Nat)
+    (h : t.pending = []) : pendingReady t next row col :=
+  Or.inl h
+
+theorem pendingReady_skip (t : Term) (next : Grid) (row col : Nat)
+    (h : pendingReady t next row col) :
+    pendingReady t next row (col + 1) := by
+  cases h with
+  | inl hempty => exact Or.inl hempty
+  | inr hall =>
+    refine Or.inr ?_
+    intro j hj hjc
+    exact hall j (Nat.le_of_succ_le hj) hjc
+
+theorem applyWrite_pending_fresh (adv : Adversary) (t : Term) (c : Char)
+    (hcont : Hemoterm.Grapheme.continuesCluster t.pending c = false)
+    (hr : t.rowOf < t.grid.size.rows) (hc : t.colOf adv < t.grid.size.cols) :
+    (applyWrite adv t c).pending = [c] := by
+  rw [applyWrite_no_continue adv t c hcont]
+  have hb : ¬ (t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols) := by
+    omega
+  simp [hb]
+
+theorem pendingReady_hpend (t : Term) (next : Grid) (row col : Nat)
+    (h : pendingReady t next row col)
+    (hc : col < next.size.cols)
+    (htail : (cellAt next row col).kind ≠ .tail) :
+    motion t.pos row col ≠ [] ∨
+      t.pending = [] ∨
+        Hemoterm.Grapheme.continuesCluster t.pending
+          (Char.ofNat (cellAt next row col).glyph) = false := by
+  cases h with
+  | inl hempty => exact Or.inr (Or.inl hempty)
+  | inr hall =>
+    have hj := hall col (Nat.le_refl _) hc
+    cases hj with
+    | inl hpos =>
+      refine Or.inl ?_
+      intro hm
+      exact hpos (motion_nil_known t.pos row col hm)
+    | inr h =>
+      cases h with
+      | inl ht => exact (htail ht).elim
+      | inr hc' =>
+        refine Or.inr (Or.inr ?_)
+        simpa [cellChar] using hc'
+
+theorem ready_no_continue (adv : Adversary) (t : Term) (row col : Nat) (dst : Style) (ch : Char)
+    (hpend :
+      motion t.pos row col ≠ [] ∨
+        t.pending = [] ∨ Hemoterm.Grapheme.continuesCluster t.pending ch = false) :
+    Hemoterm.Grapheme.continuesCluster
+        (Term.run adv (Term.run adv t (motion t.pos row col))
+          (styleTransition (Term.run adv t (motion t.pos row col)).pen dst)).pending
+        ch =
+      false := by
+  let moved := Term.run adv t (motion t.pos row col)
+  let ready := Term.run adv moved (styleTransition moved.pen dst)
+  change Hemoterm.Grapheme.continuesCluster ready.pending ch = false
+  by_cases hm : motion t.pos row col = []
+  · have hmovedEq : moved = t := by
+      simp [moved, hm, Term.run]
+    by_cases hs : styleTransition t.pen dst = []
+    · have hready : ready.pending = t.pending := by
+        simp [ready, hmovedEq, hs, Term.run]
+      rw [hready]
+      cases hpend with
+      | inl hmove => exact (hmove hm).elim
+      | inr hpend =>
+        cases hpend with
+        | inl hempty =>
+          simp [hempty, continuesCluster_nil]
+        | inr hc => exact hc
+    · have hready : ready.pending = [] := by
+        have hrun := run_pending_motion adv moved _ (styleTransition_ops moved.pen dst)
+        cases hrun with
+        | inl hempty =>
+          exact (hs (by simpa [hmovedEq] using hempty)).elim
+        | inr hp => exact hp
+      simp [hready, continuesCluster_nil]
+  · have hmoved : moved.pending = [] := by
+      have hrun := run_pending_motion adv t _ (motion_ops t.pos row col)
+      cases hrun with
+      | inl hempty => exact (hm hempty).elim
+      | inr hp => exact hp
+    by_cases hs : styleTransition moved.pen dst = []
+    · have hready : ready.pending = moved.pending := by
+        simp [ready, hs, Term.run]
+      simp [hready, hmoved, continuesCluster_nil]
+    · have hready : ready.pending = [] := by
+        have hrun := run_pending_motion adv moved _ (styleTransition_ops moved.pen dst)
+        cases hrun with
+        | inl hempty => exact (hs hempty).elim
+        | inr hp => exact hp
+      simp [hready, continuesCluster_nil]
 
 theorem stepOp_tables_motion (adv : Adversary) (t : Term) (op : Op) (h : motionOp op = true) :
     (t.stepOp adv op).tables = t.tables := by

@@ -13,7 +13,8 @@ theorem applyWrite_known_row (adv : Adversary) (t : Term) (row col : Nat) (c : C
     (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
     (hs : unsafeScalar c = false)
     (hw0 : clusterWidth (String.singleton c) ≠ 0)
-    (hwide : ¬ (putWidth (String.singleton c) = 2 ∧ col + 1 ≥ t.grid.size.cols)) :
+    (hwide : ¬ (putWidth (String.singleton c) = 2 ∧ col + 1 ≥ t.grid.size.cols))
+    (hcont : Hemoterm.Grapheme.continuesCluster t.pending c = false) :
     let width := putWidth (String.singleton c)
     let glyph := c.toNat
     let interned := internStyle t.tables t.pen
@@ -39,12 +40,15 @@ theorem applyWrite_known_row (adv : Adversary) (t : Term) (row col : Nat) (c : C
         | inl h => exact h
         | inr hge => exact (hwide ⟨h2, hge⟩).elim
       omega
-  unfold applyWrite
-  simp [hrow, hcol, hbounds, hnorm, hcut]
-  have hglyph : ¬ (putWidth (String.singleton c) = 1 ∧ putWidth (String.singleton c) = 2) := by
+  rw [applyWrite_no_continue adv t c hcont]
+  simp [hrow, hcol, hbounds]
+  unfold paintText
+  simp [hnorm, internCluster_singleton]
+  have hcutIf : (putWidth (String.singleton c) = 2 ∧ t.grid.size.cols ≤ col + 1) = False := by
+    apply eq_false
     intro h
-    omega
-  simp [hglyph]
+    exact hcut ⟨h.1, h.2⟩
+  simp [hcutIf]
   have hne' :
       ({ t with tables := (internStyle t.tables t.pen).1 } : Term).grid.cells.getD row [] ≠ [] := hne
   have hfit' :
@@ -67,7 +71,8 @@ theorem applyWrite_known_keep (adv : Adversary) (t : Term) (row col : Nat) (c : 
     (hit : ¬ (putWidth (String.singleton c) = 2 ∧ i = col + 1))
     (hiL : ¬ (leftCut (t.grid.cells.getD row []) col = true ∧ i + 1 = col))
     (hiR : ¬ (rightCut (t.grid.cells.getD row []) col (putWidth (String.singleton c)) = true ∧
-      i = col + putWidth (String.singleton c))) :
+      i = col + putWidth (String.singleton c)))
+    (hcont : Hemoterm.Grapheme.continuesCluster t.pending c = false) :
     getCell ((applyWrite adv t c).grid.cells.getD row []) i =
       getCell (t.grid.cells.getD row []) i := by
   have hwidth : putWidth (String.singleton c) = 1 ∨ putWidth (String.singleton c) = 2 :=
@@ -84,7 +89,7 @@ theorem applyWrite_known_keep (adv : Adversary) (t : Term) (row col : Nat) (c : 
         | inl h => exact h
         | inr hge => exact (hwide ⟨h2, hge⟩).elim
       omega
-  have hrow := applyWrite_known_row adv t row col c hp hr hc hne hlen hs hw0 hwide
+  have hrow := applyWrite_known_row adv t row col c hp hr hc hne hlen hs hw0 hwide hcont
   rw [hrow]
   exact getCell_writeRow_keep adv (internStyle t.tables t.pen).1 (t.grid.cells.getD row [])
     t.step row col (putWidth (String.singleton c)) c.toNat (internStyle t.tables t.pen).2 i
@@ -179,40 +184,95 @@ theorem paintCell_clusters (t : Term) (row col width glyph styleIx : Nat) (adv :
       simp [hlt]
       exact writeRow_clusters adv t.tables (head :: rest) t.step row col width glyph styleIx
 
+theorem paintText_tables_grow (adv : Adversary) (t : Term) (row col : Nat) (text : String) :
+    ∃ extra, (paintText adv t row col text).tables.styles = t.tables.styles ++ extra := by
+  unfold paintText
+  obtain ⟨e1, h1⟩ := internStyle_grow t.tables t.pen
+  dsimp
+  split
+  · obtain ⟨e3, h3⟩ :=
+      paintCell_tables_grow { t with tables := (internStyle t.tables t.pen).1 } row col 1 32
+        (internStyle t.tables t.pen).2 adv
+    refine ⟨e1 ++ e3, ?_⟩
+    simp [h3, h1, List.append_assoc]
+  · have hstyles :
+        (internCluster (internStyle t.tables t.pen).1 (normalize text)).1.styles =
+          (internStyle t.tables t.pen).1.styles :=
+      internCluster_styles _ _
+    obtain ⟨e3, h3⟩ :=
+      paintCell_tables_grow
+        { t with tables := (internCluster (internStyle t.tables t.pen).1 (normalize text)).1 }
+        row col (putWidth (normalize text))
+        (internCluster (internStyle t.tables t.pen).1 (normalize text)).2
+        (internStyle t.tables t.pen).2 adv
+    refine ⟨e1 ++ e3, ?_⟩
+    simp [h3, hstyles, h1, List.append_assoc]
+
+theorem paintText_clusters_grow (adv : Adversary) (t : Term) (row col : Nat) (text : String) :
+    ∃ extra, (paintText adv t row col text).tables.clusters = t.tables.clusters ++ extra := by
+  unfold paintText
+  dsimp
+  split
+  · refine ⟨[], ?_⟩
+    simp [paintCell_clusters, internStyle_clusters]
+  · obtain ⟨extra, hgrow⟩ :=
+      internCluster_grow (internStyle t.tables t.pen).1 (normalize text)
+    refine ⟨extra, ?_⟩
+    simp [paintCell_clusters, hgrow, internStyle_clusters]
+
 theorem applyWrite_tables_grow (adv : Adversary) (t : Term) (c : Char) :
     ∃ extra, (applyWrite adv t c).tables.styles = t.tables.styles ++ extra := by
   unfold applyWrite
-  by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
-  · simp [hb]
-  · simp [hb]
-    obtain ⟨e1, h1⟩ := internStyle_grow t.tables t.pen
-    obtain ⟨e2, h2⟩ :=
-      paintCell_tables_grow { t with tables := (internStyle t.tables t.pen).1 }
-        t.rowOf (t.colOf adv)
-        (if putWidth (normalize (String.singleton c)) = 2 ∧
-            t.grid.size.cols ≤ t.colOf adv + 1 then 1
-          else putWidth (normalize (String.singleton c)))
-        (if (putWidth (normalize (String.singleton c)) = 2 ∧
-              t.grid.size.cols ≤ t.colOf adv + 1 ∨
-              putWidth (normalize (String.singleton c)) = 1) ∧
-            putWidth (normalize (String.singleton c)) = 2 then 32
-          else ((normalize (String.singleton c)).toList.head?.getD (Char.ofNat 65533)).toNat)
-        (internStyle t.tables t.pen).2 adv
-    refine ⟨e1 ++ e2, ?_⟩
-    rw [h2, h1]
-    simp [List.append_assoc]
+  by_cases hcont : Hemoterm.Grapheme.continuesCluster t.pending c = true
+  · simp [hcont]
+    exact paintText_tables_grow adv t t.clusterRow t.clusterCol _
+  · have hfalse : Hemoterm.Grapheme.continuesCluster t.pending c = false := by
+      cases h : Hemoterm.Grapheme.continuesCluster t.pending c <;> simp_all
+    simp [hfalse]
+    by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
+    · simp [hb]
+    · simp [hb]
+      exact paintText_tables_grow adv t t.rowOf (t.colOf adv) (String.singleton c)
 
-theorem applyWrite_clusters (adv : Adversary) (t : Term) (c : Char) :
+theorem paintText_clusters_scalar (adv : Adversary) (t : Term) (row col : Nat) (c : Char)
+    (hs : unsafeScalar c = false)
+    (hw0 : clusterWidth (String.singleton c) ≠ 0) :
+    (paintText adv t row col (String.singleton c)).tables.clusters = t.tables.clusters := by
+  have hnorm := normalize_scalar c hs hw0
+  unfold paintText
+  simp [hnorm, internCluster_singleton]
+  split
+  · simp [paintCell_clusters, internStyle_clusters]
+  · simp [paintCell_clusters, internStyle_clusters]
+
+theorem applyWrite_clusters (adv : Adversary) (t : Term) (c : Char)
+    (hcont : Hemoterm.Grapheme.continuesCluster t.pending c = false)
+    (hs : unsafeScalar c = false)
+    (hw0 : clusterWidth (String.singleton c) ≠ 0) :
     (applyWrite adv t c).tables.clusters = t.tables.clusters := by
-  unfold applyWrite
+  rw [applyWrite_no_continue adv t c hcont]
   by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
   · simp [hb]
   · simp [hb]
-    rw [paintCell_clusters, internStyle_clusters]
+    exact paintText_clusters_scalar adv t t.rowOf (t.colOf adv) c hs hw0
+
+theorem applyWrite_clusters_grow (adv : Adversary) (t : Term) (c : Char) :
+    ∃ extra, (applyWrite adv t c).tables.clusters = t.tables.clusters ++ extra := by
+  unfold applyWrite
+  by_cases hcont : Hemoterm.Grapheme.continuesCluster t.pending c = true
+  · simp [hcont]
+    exact paintText_clusters_grow adv t t.clusterRow t.clusterCol _
+  · have hfalse : Hemoterm.Grapheme.continuesCluster t.pending c = false := by
+      cases h : Hemoterm.Grapheme.continuesCluster t.pending c <;> simp_all
+    simp [hfalse]
+    by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
+    · simp [hb]
+    · simp [hb]
+      exact paintText_clusters_grow adv t t.rowOf (t.colOf adv) (String.singleton c)
 
 theorem applyWrite_prefix (adv : Adversary) (t : Term) (c : Char) :
     tablesPrefix t.tables (applyWrite adv t c).tables :=
-  ⟨applyWrite_tables_grow adv t c, ⟨[], by simp [applyWrite_clusters]⟩⟩
+  ⟨applyWrite_tables_grow adv t c, applyWrite_clusters_grow adv t c⟩
 
 theorem rowPaint_ready (adv : Adversary) (t : Term) (tables : Tables) (next : Grid)
     (row col : Nat)
@@ -257,7 +317,8 @@ theorem rowPaint_run_cell (adv : Adversary) (t : Term) (tables : Tables) (pen : 
     (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (htail : (cellAt next row col).kind ≠ .tail)
-    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false) :
+    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false)
+    (hready : pendingReady t next row col) :
     getCell
         ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
           row [])
@@ -268,7 +329,7 @@ theorem rowPaint_run_cell (adv : Adversary) (t : Term) (tables : Tables) (pen : 
     run_pen_move adv t _ (motion_move t.pos row col)
   rw [← hmovePen]
   have hcell := rowPaint_cell_eq adv t tables next row col htables hcanon hstyles hpenOk hn hsize
-    hr hc hne hlen hpaint htail hsafe
+    hr hc hne hlen hpaint htail hsafe hready
   simpa [run_write_grid] using hcell
 
 theorem rowPaint_run_tail (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
@@ -285,7 +346,8 @@ theorem rowPaint_run_tail (adv : Adversary) (t : Term) (tables : Tables) (pen : 
     (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (hlead : (cellAt next row col).kind = .lead)
-    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false) :
+    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false)
+    (hready : pendingReady t next row col) :
     getCell
         ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
           row [])
@@ -298,7 +360,7 @@ theorem rowPaint_run_tail (adv : Adversary) (t : Term) (tables : Tables) (pen : 
     run_pen_move adv t _ (motion_move t.pos row col)
   rw [← hmovePen]
   have hcell := rowPaint_tail_eq adv t tables next row col htables hcanon hstyles hpenOk hn hsize
-    hr hc hne hlen hpaint hlead hsafe
+    hr hc hne hlen hpaint hlead hsafe hready
   simpa [run_write_grid] using hcell
 
 theorem rowPaint_run_pen (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
@@ -331,7 +393,8 @@ theorem rowPaint_run_other_row (adv : Adversary) (t : Term) (tables : Tables) (p
     (hr : row < next.size.rows) (hc : col < next.size.cols)
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (htail : (cellAt next row col).kind ≠ .tail)
-    (hother : other ≠ row) :
+    (hother : other ≠ row)
+    (hreadyPend : pendingReady t next row col) :
     (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
         other [] =
       t.grid.cells.getD other [] := by
@@ -346,6 +409,10 @@ theorem rowPaint_run_other_row (adv : Adversary) (t : Term) (tables : Tables) (p
           (styleTransition (Term.run adv t (motion t.pos row col)).pen
             (styleAt tables (cellAt next row col).style))).rowOf = row :=
     rowOf_known _ row col hready.1
+  have hcont :=
+    ready_no_continue adv t row col (styleAt tables (cellAt next row col).style)
+      (Char.ofNat (cellAt next row col).glyph)
+      (pendingReady_hpend t next row col hreadyPend hc htail)
   simp [run_write_grid]
   change
       (applyWrite adv
@@ -354,7 +421,7 @@ theorem rowPaint_run_other_row (adv : Adversary) (t : Term) (tables : Tables) (p
               (styleAt tables (cellAt next row col).style)))
           (Char.ofNat (cellAt next row col).glyph)).grid.cells.getD other [] =
         t.grid.cells.getD other []
-  rw [applyWrite_other_row adv _ _ other (by rw [hrowOf]; exact hother), hready.2.1]
+  rw [applyWrite_other_row adv _ _ other (by rw [hrowOf]; exact hother) hcont, hready.2.1]
 
 theorem tablesPrefix_refl (tables : Tables) : tablesPrefix tables tables :=
   ⟨⟨[], by simp⟩, ⟨[], by simp⟩⟩

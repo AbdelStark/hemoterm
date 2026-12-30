@@ -1,4 +1,5 @@
 import Hemoterm.Width
+import Hemoterm.Grapheme
 import Hemoterm.Grid
 import Hemoterm.Style
 import Hemoterm.Op

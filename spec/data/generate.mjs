@@ -179,6 +179,28 @@ function writeFlagRanges(path, header, ranges) {
   writeFileSync(path, `${lines.join("\n")}\n`);
 }
 
+function writeClassRanges(path, header, ranges) {
+  const lines = [header, ...ranges.map(([start, end, cls]) => `${hex(start)}\t${hex(end)}\t${cls}`)];
+  writeFileSync(path, `${lines.join("\n")}\n`);
+}
+
+function parseClassRanges(text, classOf) {
+  const ranges = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.split("#")[0].trim();
+    if (!line) continue;
+    const parts = line.split(";").map((part) => part.trim());
+    const cls = classOf(parts);
+    if (cls === null) continue;
+    const [startText, endText] = parts[0].split("..");
+    const start = Number.parseInt(startText, 16);
+    const end = endText ? Number.parseInt(endText, 16) : start;
+    ranges.push([start, end, cls]);
+  }
+  ranges.sort((a, b) => a[0] - b[0]);
+  return ranges;
+}
+
 const eastAsian = fetchFile("EastAsianWidth.txt");
 const unicodeData = fetchFile("UnicodeData.txt");
 const emojiData = fetchFile("emoji-data.txt");
@@ -215,6 +237,40 @@ writeFlagRanges(
   join(here, "extend.tsv"),
   `# Unicode ${VERSION} Grapheme_Cluster_Break=Extend ranges`,
   extend,
+);
+
+const gcbClass = {
+  CR: 1,
+  LF: 2,
+  Control: 3,
+  Extend: 4,
+  ZWJ: 5,
+  Regional_Indicator: 6,
+  Prepend: 7,
+  SpacingMark: 8,
+  L: 9,
+  V: 10,
+  T: 11,
+  LV: 12,
+  LVT: 13,
+};
+writeClassRanges(
+  join(here, "gcb.tsv"),
+  `# Unicode ${VERSION} Grapheme_Cluster_Break ranges: start, end, class`,
+  parseClassRanges(grapheme, (parts) => gcbClass[parts[1]] ?? null),
+);
+
+const incbClass = {
+  Consonant: 1,
+  Extend: 2,
+  Linker: 3,
+};
+writeClassRanges(
+  join(here, "incb.tsv"),
+  `# Unicode ${VERSION} InCB ranges: start, end, class`,
+  parseClassRanges(derived, (parts) =>
+    parts[1] === "InCB" ? (incbClass[parts[2]] ?? null) : null,
+  ),
 );
 
 const unicode = [

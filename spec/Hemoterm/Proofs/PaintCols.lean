@@ -58,13 +58,22 @@ theorem gridPaintOk_at (grid : Grid) (row col : Nat)
     (h : gridPaintOk grid = true) (hr : row < grid.cells.length)
     (hc : col < grid.cells[row].length) :
     cellWidthOk (cellAt grid row col) = true := by
+  have hp : grid.cells.all rowPaintOk = true ∧ gridBreakOk grid = true := by
+    simpa [gridPaintOk, Bool.and_eq_true] using h
   have hrow : rowPaintOk grid.cells[row] = true :=
-    (List.all_eq_true.mp h) _ (List.getElem_mem hr)
+    (List.all_eq_true.mp hp.1) _ (List.getElem_mem hr)
   have hmem : grid.cells[row][col] ∈ grid.cells[row] := List.getElem_mem hc
   have hok := (List.all_eq_true.mp hrow) _ hmem
   have hget : cellAt grid row col = grid.cells[row][col] := by
     simp [cellAt, List.getD, hr, getCell, hc]
   simpa [hget] using hok
+
+theorem gridBreakOk_row (grid : Grid) (row : Nat)
+    (h : gridPaintOk grid = true) (hr : row < grid.cells.length) :
+    rowBreakOk grid.cells[row] = true := by
+  have hp : grid.cells.all rowPaintOk = true ∧ gridBreakOk grid = true := by
+    simpa [gridPaintOk, Bool.and_eq_true] using h
+  exact (List.all_eq_true.mp hp.2) _ (List.getElem_mem hr)
 
 theorem cell_safe_of_wf (tables : Tables) (grid : Grid) (row col : Nat)
     (hwf : Grid.wf tables grid = true)
@@ -100,9 +109,10 @@ theorem applyWrite_known_rowOk (adv : Adversary) (t : Term) (row col : Nat) (c :
     (hok : rowOk (t.grid.cells.getD row []) = true)
     (hs : unsafeScalar c = false)
     (hw0 : clusterWidth (String.singleton c) ≠ 0)
-    (hwide : ¬ (putWidth (String.singleton c) = 2 ∧ col + 1 ≥ t.grid.size.cols)) :
+    (hwide : ¬ (putWidth (String.singleton c) = 2 ∧ col + 1 ≥ t.grid.size.cols))
+    (hcont : Hemoterm.Grapheme.continuesCluster t.pending c = false) :
     rowOk ((applyWrite adv t c).grid.cells.getD row []) = true := by
-  have hrow := applyWrite_known_row adv t row col c hp hr hc hne hlen hs hw0 hwide
+  have hrow := applyWrite_known_row adv t row col c hp hr hc hne hlen hs hw0 hwide hcont
   rw [hrow]
   have hwidth : putWidth (String.singleton c) = 1 ∨ putWidth (String.singleton c) = 2 :=
     putWidth_one_or_two _
@@ -140,7 +150,8 @@ theorem rowPaint_run_keep (adv : Adversary) (t : Term) (tables : Tables) (pen : 
     (hit : ¬ (cellWidth (cellAt next row col) = 2 ∧ i = col + 1))
     (hiL : ¬ (leftCut (t.grid.cells.getD row []) col = true ∧ i + 1 = col))
     (hiR : ¬ (rightCut (t.grid.cells.getD row []) col (cellWidth (cellAt next row col)) = true ∧
-      i = col + cellWidth (cellAt next row col))) :
+      i = col + cellWidth (cellAt next row col)))
+    (hreadyPend : pendingReady t next row col) :
     getCell
         ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
           row [])
@@ -200,6 +211,9 @@ theorem rowPaint_run_keep (adv : Adversary) (t : Term) (tables : Tables) (pen : 
     (by simpa [hput] using hit)
     (by simpa [hready.2.1] using hiL)
     (by simpa [hready.2.1, hput] using hiR)
+    (ready_no_continue adv t row col (styleAt tables (cellAt next row col).style)
+      (Char.ofNat (cellAt next row col).glyph)
+      (pendingReady_hpend t next row col hreadyPend hc htail))
   simpa [hready.2.1] using hkeep
 
 theorem tail_eq_of_lead (row : Row) (col : Nat)
@@ -421,13 +435,24 @@ theorem rowInv_paint (prev next trow trow' : Row) (k cols : Nat)
         rw [hkeepj]
         exact h.rest j (Nat.le_of_succ_le hj) hjc heq
 
+theorem paintText_size (adv : Adversary) (t : Term) (row col : Nat) (text : String) :
+    (paintText adv t row col text).grid.size = t.grid.size := by
+  unfold paintText
+  exact paintCell_size _ _ _ _ _ _ _
+
 theorem applyWrite_size (adv : Adversary) (t : Term) (c : Char) :
     (applyWrite adv t c).grid.size = t.grid.size := by
   unfold applyWrite
-  by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
-  · simp [hb]
-  · simp [hb]
-    exact paintCell_size _ _ _ _ _ _ _
+  by_cases hcont : Hemoterm.Grapheme.continuesCluster t.pending c = true
+  · simp [hcont]
+    exact paintText_size adv t t.clusterRow t.clusterCol _
+  · have hfalse : Hemoterm.Grapheme.continuesCluster t.pending c = false := by
+      cases h : Hemoterm.Grapheme.continuesCluster t.pending c <;> simp_all
+    simp [hfalse]
+    by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
+    · simp [hb]
+    · simp [hb]
+      exact paintText_size adv t t.rowOf (t.colOf adv) (String.singleton c)
 
 theorem rowPaint_run_size (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
     (row col : Nat)
@@ -462,7 +487,8 @@ theorem rowPaint_run_pos (adv : Adversary) (t : Term) (tables : Tables) (pen : P
     (_hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (htail : (cellAt next row col).kind ≠ .tail)
-    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false) :
+    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false)
+    (hreadyPend : pendingReady t next row col) :
     (Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).pos =
       (rowPaint tables pen next row col).pos := by
   rw [rowPaint_run adv t tables pen next row col hpen hpos hpaint htail]
@@ -512,6 +538,9 @@ theorem rowPaint_run_pos (adv : Adversary) (t : Term) (tables : Tables) (pen : P
     (by rw [hready.2.1, hsize]; exact hr)
     (by rw [hready.2.1, hsize]; exact hc)
     hsafe hwidth.2.2.1 hwide
+    (ready_no_continue adv t row col (styleAt tables (cellAt next row col).style)
+      (Char.ofNat (cellAt next row col).glyph)
+      (pendingReady_hpend t next row col hreadyPend hc htail))
   have hstable := stableCell_scalar tables (cellAt next row col) hwidth.1
   have htrust := cursorTrust_eq_afterWrite tables
     (Term.run adv (Term.run adv t (motion t.pos row col))
@@ -567,15 +596,27 @@ theorem paintCell_row_length (t : Term) (row col width glyph styleIx other : Nat
         rw [hsame, hcells]
   · rw [paintCell_other_row t row col width glyph styleIx other adv hother]
 
+theorem paintText_row_length (adv : Adversary) (t : Term) (row col : Nat) (text : String)
+    (other : Nat) :
+    ((paintText adv t row col text).grid.cells.getD other []).length =
+      (t.grid.cells.getD other []).length := by
+  unfold paintText
+  exact paintCell_row_length _ _ _ _ _ _ other adv
+
 theorem applyWrite_row_length (adv : Adversary) (t : Term) (c : Char) (row : Nat) :
     ((applyWrite adv t c).grid.cells.getD row []).length =
       (t.grid.cells.getD row []).length := by
   unfold applyWrite
-  by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
-  · simp [hb]
-  · simp [hb]
-    exact paintCell_row_length { t with tables := (internStyle t.tables t.pen).1 }
-      t.rowOf (t.colOf adv) _ _ _ row adv
+  by_cases hcont : Hemoterm.Grapheme.continuesCluster t.pending c = true
+  · simp [hcont]
+    exact paintText_row_length adv t t.clusterRow t.clusterCol _ row
+  · have hfalse : Hemoterm.Grapheme.continuesCluster t.pending c = false := by
+      cases h : Hemoterm.Grapheme.continuesCluster t.pending c <;> simp_all
+    simp [hfalse]
+    by_cases hb : t.rowOf ≥ t.grid.size.rows ∨ t.colOf adv ≥ t.grid.size.cols
+    · simp [hb]
+    · simp [hb]
+      exact paintText_row_length adv t t.rowOf (t.colOf adv) (String.singleton c) row
 
 theorem rowPaint_run_length (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
     (row col other : Nat)
@@ -617,7 +658,8 @@ theorem rowPaint_run_rowOk (adv : Adversary) (t : Term) (tables : Tables) (pen :
     (hok : rowOk (t.grid.cells.getD row []) = true)
     (hpaint : cellWidthOk (cellAt next row col) = true)
     (htail : (cellAt next row col).kind ≠ .tail)
-    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false) :
+    (hsafe : unsafeScalar (Char.ofNat (cellAt next row col).glyph) = false)
+    (hreadyPend : pendingReady t next row col) :
     rowOk
         ((Term.run adv t ((rowPaint tables pen next row col).ops.drop pen.ops.length)).grid.cells.getD
           row []) =
@@ -672,6 +714,9 @@ theorem rowPaint_run_rowOk (adv : Adversary) (t : Term) (tables : Tables) (pen :
     (by rw [hready.2.1]; exact hlen)
     (by simpa [hready.2.1] using hok)
     hsafe hwidth.2.2.1 hwide
+    (ready_no_continue adv t row col (styleAt tables (cellAt next row col).style)
+      (Char.ofNat (cellAt next row col).glyph)
+      (pendingReady_hpend t next row col hreadyPend hc htail))
 
 theorem rowPaint_run_prefix (adv : Adversary) (t : Term) (tables : Tables) (pen : Pen) (next : Grid)
     (row col : Nat)

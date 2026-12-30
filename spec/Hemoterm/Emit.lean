@@ -232,7 +232,10 @@ def showing (tables : Tables) (grid : Grid) (cur : Cursor) : Term :=
     pos := if cur.visible then .known cur.row cur.col else .arbitrary cur.row
     region := fullRegion grid.size.rows
     visible := cur.visible
-    step := 0 }
+    step := 0
+    pending := []
+    clusterRow := 0
+    clusterCol := 0 }
 
 def reconstructs (tables : Tables) (prev next : Grid) (cur cur' : Cursor)
     (hint : Option Scroll) (caps : Caps) (fresh : Bool) : Bool :=

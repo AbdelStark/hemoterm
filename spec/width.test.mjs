@@ -48,6 +48,9 @@ test("cluster property tables are sorted and do not overlap", () => {
   for (const name of ["pict.tsv", "prepend.tsv", "extend.tsv"]) {
     assertSorted(name, parseRanges(name, 2));
   }
+  for (const name of ["gcb.tsv", "incb.tsv"]) {
+    assertSorted(name, parseRanges(name, 3));
+  }
 });
 
 test("UNICODE records version 18.0.0 and the source hashes", () => {

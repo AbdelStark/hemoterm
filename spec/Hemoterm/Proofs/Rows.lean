@@ -68,12 +68,13 @@ theorem run_append (adv : Adversary) (t : Term) (left right : List Op) :
 theorem run_cup (adv : Adversary) (t : Term) (row col : Nat)
     (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols) :
     (Term.run adv t [.cup row col]).pos = .known row col := by
-  simp [Term.run, Term.stepOp, applyOp, clampIndex_lt row _ hr, clampIndex_lt col _ hc]
+  simp [Term.run, Term.stepOp, applyOp, clampIndex_lt row _ hr, clampIndex_lt col _ hc,
+    clearPending_pos]
 
 theorem run_cuf (adv : Adversary) (t : Term) (row col n : Nat)
     (hp : t.pos = .known row col) (hc : col + n < t.grid.size.cols) :
     (Term.run adv t [.cuf n]).pos = .known row (col + n) := by
-  simp [Term.run, Term.stepOp, applyOp, hp, clampIndex_lt (col + n) _ hc]
+  simp [Term.run, Term.stepOp, applyOp, hp, clampIndex_lt (col + n) _ hc, clearPending_pos]
 
 theorem motion_sound (adv : Adversary) (t : Term) (row col : Nat)
     (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols) :
@@ -103,13 +104,13 @@ theorem motion_sound (adv : Adversary) (t : Term) (row col : Nat)
 
 theorem run_sgrReset (adv : Adversary) (t : Term) :
     Term.run adv t [.sgrReset] =
-      { t with pen := defaultStyle, step := t.step + 1 } := by
-  simp [Term.run, Term.stepOp, applyOp]
+      clearPending { t with pen := defaultStyle, step := t.step + 1 } := by
+  simp [Term.run, Term.stepOp, applyOp, clearPending]
 
 theorem run_sgr (adv : Adversary) (t : Term) (params : List Nat) :
     Term.run adv t [.sgr params] =
-      { t with pen := applySgr t.pen params, step := t.step + 1 } := by
-  simp [Term.run, Term.stepOp, applyOp]
+      clearPending { t with pen := applySgr t.pen params, step := t.step + 1 } := by
+  simp [Term.run, Term.stepOp, applyOp, clearPending]
 
 theorem run_styleTransition (adv : Adversary) (t : Term) (dst : Style)
     (hs : styleOk t.pen = true) (hd : styleOk dst = true) :

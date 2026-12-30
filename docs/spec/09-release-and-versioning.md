@@ -42,4 +42,4 @@ An upgrade of Blood, Lean or a sibling project is a pull request of its own. For
 
 ## License
 
-Undecided: see OQ-1 in [RFC-0001](../rfcs/RFC-0001-toolchain-and-packages.md#open-questions). No tag is pushed before it is resolved.
+Apache License 2.0, in `LICENSE`. `NOTICE` lists third-party material: the tables made from Unicode data, and the fonts. Contributions are accepted under the same terms.

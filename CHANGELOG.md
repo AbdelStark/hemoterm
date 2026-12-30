@@ -13,3 +13,4 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Blood workspace with empty packages, and a check for programs that must not compile.
 - Website with a landing page, a demo of the renderer prototype and guides, published from `main`.
 - Apache License 2.0.
+- Contributor, security and changelog files, and a bug template that asks people not to attach session logs or traces from private work.

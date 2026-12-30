@@ -4,13 +4,23 @@ Pick an open issue. Work on a branch and open one pull request for that issue. N
 
 A change that a reader or a user would notice adds a line to [CHANGELOG.md](CHANGELOG.md). Report vulnerabilities as [SECURITY.md](SECURITY.md) describes, not in a pull request. The [code of conduct](CODE_OF_CONDUCT.md) applies everywhere in the project.
 
+## Setup
+
+You need Blood 0.0.28, Lean 4.37.0, a C compiler, and Node.js 24.
+
+Install the pinned compiler with `blood toolchain install 0.0.28`, or with `tools/install-blood.sh` as CI does. Install Lean with elan or `tools/install-lean.sh`. Both downloads are checked against `tools/downloads.sha256`.
+
 ## Run the gates
 
-CI runs these commands. They need Blood 0.0.28, Lean 4.37.0, a C compiler, and Node.js 24.
+CI runs these commands from the repository root.
 
 ```sh
-cd spec && lake build && node check.mjs && cd ..
-node --test spec/*.test.mjs
+(cd spec && lake build)
+node --test --test-concurrency=1 spec/*.test.mjs
+node spec/check.mjs spec
+node spec/audit.mjs
+(cd spec && lake exe hemoterm-spec golden --out /tmp/golden)
+diff -r /tmp/golden parity/golden
 blood check
 blood lint
 blood test
@@ -20,9 +30,21 @@ node --test parity/*.test.mjs
 node parity/gates.mjs
 node parity/refused.mjs
 node tools/workflow-lint.mjs
+node --test docs/check.test.mjs
+node docs/check.mjs
 ```
 
-Install the pinned compiler with `blood toolchain install 0.0.28`, or with `tools/install-blood.sh` as CI does. Install Lean with elan or `tools/install-lean.sh`. Both downloads are checked against `tools/downloads.sha256`.
+## Change isolation
+
+A pull request may change the specification or the implementation, not both. Oracle paths are `spec/`, `parity/golden/`, `parity/vectors/` and `docs/rfcs/`. Implementation paths are `tui/`, `tx/`, `session/`, `agent/`, `ext/`, `web/` and `host/`.
+
+A change of behaviour takes two steps: first the specification with new golden files, then the implementation. Between the two, the affected golden cases are listed in `parity/pending.txt`. That file must be empty for a release.
+
+A pull request that must touch both kinds of path needs the `spec-change` label and must name the RFC sentence it changes. [RFC-0015](docs/rfcs/RFC-0015-parity-and-change-isolation.md#change-isolation) has the rule.
+
+## RFC changes
+
+A decision recorded in an RFC changes by editing the RFC in the same or an earlier pull request. A replaced RFC gets the status "Superseded by". An upgrade of Blood, Lean or a sibling project is a pull request of its own.
 
 ## Add a refused program
 

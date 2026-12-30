@@ -833,7 +833,28 @@ theorem rowPaint_tail_eq (adv : Adversary) (t : Term) (tables : Tables) (next : 
     cellAt next row (col + 1)
   rw [hgoal, hnext]
 
+theorem writeAfter_keep (adv : Adversary) (tables : Tables) (row : Row)
+    (step r c width glyph style i : Nat)
+    (hic : i ≠ c)
+    (hit : ¬ (width = 2 ∧ i = c + 1))
+    (hiL : ¬ (leftCut row c = true ∧ i + 1 = c))
+    (hiR : ¬ (rightCut row c width = true ∧ i = c + width)) :
+    writeAfter adv tables row step r c width glyph style i = getCell row i :=
+  (writeAfter_eq_after_of_not_cut adv tables row step r c width glyph style i hic hit hiL hiR).1
+
+theorem getCell_writeRow_keep (adv : Adversary) (tables : Tables) (row : Row)
+    (step r c width glyph style i : Nat)
+    (hi : i < row.length) (hw : width = 1 ∨ width = 2) (hfit : c + width ≤ row.length)
+    (hic : i ≠ c)
+    (hit : ¬ (width = 2 ∧ i = c + 1))
+    (hiL : ¬ (leftCut row c = true ∧ i + 1 = c))
+    (hiR : ¬ (rightCut row c width = true ∧ i = c + width)) :
+    getCell (writeRow adv tables row step r c width glyph style).2 i = getCell row i := by
+  rw [getCell_writeRow adv tables row step r c width glyph style i hi hw hfit]
+  exact writeAfter_keep adv tables row step r c width glyph style i hic hit hiL hiR
+
 end Hemoterm
+
 
 
 

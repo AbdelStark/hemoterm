@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkLinks, checkOpenQuestions, parseOpenQuestion } from "./check.mjs";
+import { checkCommunity, checkLinks, checkOpenQuestions, markdownFiles, parseOpenQuestion } from "./check.mjs";
 
 const docs = dirname(fileURLToPath(import.meta.url));
 
@@ -39,6 +39,34 @@ test("an open question without owner fails", () => {
   assert.equal(parseOpenQuestion("OQ-2 (resolve in the M2 terminal survey issue):"), null);
   const found = checkOpenQuestions(dir);
   assert.equal(found.some((line) => line.includes("owner")), true);
+});
+
+test("a broken link in a community file fails", () => {
+  const dir = fixture();
+  writeFileSync(join(dir, "CONTRIBUTING.md"), "# Contributing\n\nSee [missing](NOPE.md).\n");
+  const found = checkLinks(dir);
+  assert.equal(found.some((line) => line.includes("CONTRIBUTING.md") && line.includes("missing")), true);
+});
+
+test("a missing community file fails", () => {
+  const dir = fixture();
+  const found = checkCommunity(dir);
+  assert.equal(found.some((line) => line.includes("CONTRIBUTING.md") && line.includes("missing")), true);
+});
+
+test("the documentation check covers the community files", () => {
+  const root = join(docs, "..");
+  const files = markdownFiles(root).map((path) => relative(root, path));
+  for (const name of [
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "CHANGELOG.md",
+    "CODE_OF_CONDUCT.md",
+    ".github/ISSUE_TEMPLATE/bug.md",
+    ".github/ISSUE_TEMPLATE/feature.md",
+  ]) {
+    assert.equal(files.includes(name), true, name);
+  }
 });
 
 test("the repository currently passes the documentation check", () => {

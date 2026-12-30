@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, relative, resolve } from "node:path";
@@ -94,6 +94,15 @@ export function parseOpenQuestion(text) {
   return { id: match[1], owner: match[2].trim(), resolve: match[3].trim() };
 }
 
+export const communityFiles = [
+  "CONTRIBUTING.md",
+  "SECURITY.md",
+  "CHANGELOG.md",
+  "CODE_OF_CONDUCT.md",
+  ".github/ISSUE_TEMPLATE/bug.md",
+  ".github/ISSUE_TEMPLATE/feature.md",
+];
+
 function walkMarkdown(dir) {
   const files = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -104,8 +113,29 @@ function walkMarkdown(dir) {
   return files;
 }
 
-function markdownFiles(base) {
-  return [join(base, "SPEC.md"), ...walkMarkdown(join(base, "docs"))];
+function existingMarkdown(path) {
+  try {
+    readFileSync(path);
+    return [path];
+  } catch {
+    return [];
+  }
+}
+
+export function markdownFiles(base) {
+  const files = [join(base, "SPEC.md"), ...walkMarkdown(join(base, "docs"))];
+  for (const name of communityFiles) files.push(...existingMarkdown(join(base, name)));
+  const templates = join(base, ".github/ISSUE_TEMPLATE");
+  if (existsSync(templates)) files.push(...walkMarkdown(templates));
+  return [...new Set(files)];
+}
+
+export function checkCommunity(base = root) {
+  const found = [];
+  for (const name of communityFiles) {
+    if (existingMarkdown(join(base, name)).length === 0) found.push(`${name}: missing`);
+  }
+  return found;
 }
 
 export function checkLinks(base = root) {
@@ -236,6 +266,7 @@ export function gitTags(base = root) {
 
 export function checkRepository(base = root) {
   return [
+    ...checkCommunity(base),
     ...checkLinks(base),
     ...checkOpenQuestions(base),
     ...checkInvariants(base, gitTags(base)),

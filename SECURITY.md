@@ -10,6 +10,8 @@ If that page is not available, open an issue that asks for a private channel and
 
 Please include the commit, what you did, and what you observed.
 
+The target for a first answer is 7 days.
+
 ## In scope
 
 - A flaw in the design that would let the model, an extension or the content of a workspace do something without the approval that the specification requires
@@ -23,4 +25,4 @@ A defect in the Blood compiler or its standard library belongs [upstream](https:
 
 ## Supported versions
 
-There is no release. Reports apply to `main`.
+The latest minor version gets fixes. There is no release yet, so reports apply to `main`.

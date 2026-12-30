@@ -1,5 +1,291 @@
 namespace hemoterm.tui
 
-test "loads" {
-    assert true
+fn indexed_style(n: u8) -> Style {
+    Style { fg: Color.Indexed { n }, bg: Color.Default, attrs: 0 }
+}
+
+fn assert_grid_invariants(g: Grid, t: Tables) {
+    assert g.size.rows >= 1 && g.size.rows <= 512
+    assert g.size.cols >= 1 && g.size.cols <= 1024
+    assert g.cells.len() == g.size.rows.to_u64() * g.size.cols.to_u64()
+    assert t.styles.len() >= 1
+    assert t.styles[0] == default_style()
+    assert t.styles.len() <= 4096
+    assert t.clusters.len() <= 65536
+    for row in 0u16..g.size.rows {
+        assert_row_invariants(g, t, row)
+    }
+}
+
+fn assert_row_invariants(g: Grid, t: Tables, row: u16) {
+    let cols = g.size.cols
+    for col in 0u16..cols {
+        let cell = cell_at(g, row, col)
+        assert cell.style.to_u64() < t.styles.len()
+        if cell.kind == 0 {
+            assert col > 0
+            let lead = cell_at(g, row, col - 1)
+            assert lead.kind == 2
+            assert cell.glyph == 0
+            assert cell.style == lead.style
+        } else if cell.kind == 2 {
+            assert col + 1 < cols
+            let tail = cell_at(g, row, col + 1)
+            assert tail.kind == 0
+            assert tail.glyph == 0
+            assert tail.style == cell.style
+            assert_safe_glyph(t, cell.glyph)
+        } else {
+            assert cell.kind == 1
+            if col > 0 { assert cell_at(g, row, col - 1).kind != 2 }
+            if col + 1 < cols { assert cell_at(g, row, col + 1).kind != 0 }
+            assert_safe_glyph(t, cell.glyph)
+        }
+    }
+}
+
+fn assert_safe_glyph(t: Tables, glyph: u32) {
+    let text = glyph_text(t, glyph)
+    assert !text.is_empty()
+    for c in text.chars() {
+        let cp: u32 = c
+        assert !unsafe_scalar(cp)
+    }
+}
+
+fn combining_cluster(base: str, marks: u64) -> str {
+    let text = base.clone()
+    for i in 0u64..marks {
+        std.text.push_char(mut text, std.text.Char(0x0301))
+    }
+    text
+}
+
+fn random_text(mut rng: std.rand.Rng) -> str {
+    let pick = rng.below(12)
+    if pick == 0 { return "" }
+    if pick == 1 { return "hello" }
+    if pick == 2 { return "中文" }
+    if pick == 3 { return "e\u{0301}x" }
+    if pick == 4 { return "\u{001B}[2J" }
+    if pick == 5 { return "\u{009B}A" }
+    if pick == 6 { return "\u{202E}ab" }
+    if pick == 7 { return "\u{007F}z" }
+    if pick == 8 { return "🇺🇸" }
+    if pick == 9 { return combining_cluster("a", 9) }
+    if pick == 10 { return "\u{0301}x" }
+    "tab\there"
+}
+
+test "grid blank clamps size" {
+    let g = Grid.blank(Size { rows: 0, cols: 0 })
+    assert g.size.rows == 1 && g.size.cols == 1
+    let h = Grid.blank(Size { rows: 600, cols: 2000 })
+    assert h.size.rows == 512 && h.size.cols == 1024
+    let t = Tables.empty()
+    assert_grid_invariants(g, t)
+    assert_grid_invariants(h, t)
+}
+
+test "grid put writes ascii and advances" {
+    let g = Grid.blank(Size { rows: 2, cols: 8 })
+    let t = Tables.empty()
+    let next = Grid.put(mut g, mut t, 0, 1, 8, "Hi", default_style())
+    assert next == 3
+    assert cell_at(g, 0, 1).glyph == 72
+    assert cell_at(g, 0, 2).glyph == 105
+    assert cell_at(g, 0, 0).glyph == 32
+    assert_grid_invariants(g, t)
+}
+
+test "grid put stores a wide glyph as lead and tail" {
+    let g = Grid.blank(Size { rows: 1, cols: 6 })
+    let t = Tables.empty()
+    let next = Grid.put(mut g, mut t, 0, 0, 6, "中", default_style())
+    assert next == 2
+    assert cell_at(g, 0, 0).kind == 2
+    assert cell_at(g, 0, 0).glyph == 0x4E2D
+    assert cell_at(g, 0, 1).kind == 0
+    assert cell_at(g, 0, 1).glyph == 0
+    assert_grid_invariants(g, t)
+}
+
+test "grid wide cluster that would cross limit becomes blank" {
+    let g = Grid.blank(Size { rows: 1, cols: 4 })
+    let t = Tables.empty()
+    let style = indexed_style(3)
+    let next = Grid.put(mut g, mut t, 0, 3, 4, "中", style)
+    assert next == 4
+    assert cell_at(g, 0, 3).kind == 1
+    assert cell_at(g, 0, 3).glyph == 32
+    assert cell_at(g, 0, 3).style != 0
+    assert_grid_invariants(g, t)
+}
+
+test "grid fill writes spaces in the given style" {
+    let g = Grid.blank(Size { rows: 1, cols: 5 })
+    let t = Tables.empty()
+    Grid.put(mut g, mut t, 0, 0, 5, "abcde", default_style())
+    Grid.fill(mut g, mut t, 0, 1, 4, indexed_style(2))
+    assert cell_at(g, 0, 0).glyph == 97
+    assert cell_at(g, 0, 1).glyph == 32
+    assert cell_at(g, 0, 1).style != 0
+    assert cell_at(g, 0, 3).glyph == 32
+    assert cell_at(g, 0, 4).glyph == 101
+    assert_grid_invariants(g, t)
+}
+
+test "grid unsafe scalars become replacement" {
+    let g = Grid.blank(Size { rows: 1, cols: 8 })
+    let t = Tables.empty()
+    Grid.put(mut g, mut t, 0, 0, 8, "\u{001B}[2J", default_style())
+    assert cell_at(g, 0, 0).glyph == 0xFFFD
+    assert cell_at(g, 0, 1).glyph == 91
+    Grid.put(mut g, mut t, 0, 0, 8, "\u{009B}", default_style())
+    assert cell_at(g, 0, 0).glyph == 0xFFFD
+    Grid.put(mut g, mut t, 0, 0, 8, "\u{202E}", default_style())
+    assert cell_at(g, 0, 0).glyph == 0xFFFD
+    Grid.put(mut g, mut t, 0, 0, 8, "\u{007F}", default_style())
+    assert cell_at(g, 0, 0).glyph == 0xFFFD
+    assert_grid_invariants(g, t)
+}
+
+test "grid overwrite wide lead and tail at column 0" {
+    let g = Grid.blank(Size { rows: 1, cols: 6 })
+    let t = Tables.empty()
+    Grid.put(mut g, mut t, 0, 0, 6, "中", default_style())
+    Grid.put(mut g, mut t, 0, 0, 6, "A", default_style())
+    assert cell_at(g, 0, 0).glyph == 65
+    assert cell_at(g, 0, 1).kind == 1
+    assert cell_at(g, 0, 1).glyph == 32
+    Grid.put(mut g, mut t, 0, 0, 6, "中", default_style())
+    Grid.put(mut g, mut t, 0, 1, 6, "B", default_style())
+    assert cell_at(g, 0, 0).kind == 1
+    assert cell_at(g, 0, 0).glyph == 32
+    assert cell_at(g, 0, 1).glyph == 66
+    assert_grid_invariants(g, t)
+}
+
+test "grid overwrite wide lead and tail at column 1" {
+    let g = Grid.blank(Size { rows: 1, cols: 6 })
+    let t = Tables.empty()
+    Grid.put(mut g, mut t, 0, 1, 6, "中", default_style())
+    Grid.put(mut g, mut t, 0, 1, 6, "A", default_style())
+    assert cell_at(g, 0, 1).glyph == 65
+    assert cell_at(g, 0, 2).kind == 1
+    assert cell_at(g, 0, 2).glyph == 32
+    Grid.put(mut g, mut t, 0, 1, 6, "中", default_style())
+    Grid.put(mut g, mut t, 0, 2, 6, "B", default_style())
+    assert cell_at(g, 0, 1).kind == 1
+    assert cell_at(g, 0, 1).glyph == 32
+    assert cell_at(g, 0, 2).glyph == 66
+    assert_grid_invariants(g, t)
+}
+
+test "grid overwrite wide lead and tail at the last two columns" {
+    let g = Grid.blank(Size { rows: 1, cols: 6 })
+    let t = Tables.empty()
+    Grid.put(mut g, mut t, 0, 4, 6, "中", default_style())
+    Grid.put(mut g, mut t, 0, 4, 6, "A", default_style())
+    assert cell_at(g, 0, 4).glyph == 65
+    assert cell_at(g, 0, 5).kind == 1
+    assert cell_at(g, 0, 5).glyph == 32
+    Grid.put(mut g, mut t, 0, 4, 6, "中", default_style())
+    Grid.put(mut g, mut t, 0, 5, 6, "B", default_style())
+    assert cell_at(g, 0, 4).kind == 1
+    assert cell_at(g, 0, 4).glyph == 32
+    assert cell_at(g, 0, 5).glyph == 66
+    assert_grid_invariants(g, t)
+}
+
+test "grid cluster limits of 32 bytes and 8 scalars" {
+    let g = Grid.blank(Size { rows: 1, cols: 4 })
+    let t = Tables.empty()
+    let eight = combining_cluster("a", 7)
+    assert std.text.char_count(eight) == 8
+    assert eight.len() <= 32
+    Grid.put(mut g, mut t, 0, 0, 4, eight, default_style())
+    assert cell_at(g, 0, 0).glyph >= 2147483648
+    let nine = combining_cluster("a", 8)
+    assert std.text.char_count(nine) == 9
+    Grid.put(mut g, mut t, 0, 0, 4, nine, default_style())
+    assert cell_at(g, 0, 0).glyph == 0xFFFD
+    let too_long = ""
+    for i in 0u64..9 {
+        if i > 0 { std.text.push_char(mut too_long, std.text.Char(0x200D)) }
+        std.text.push_char(mut too_long, std.text.Char(0x1F600))
+    }
+    assert too_long.len() > 32
+    assert std.text.char_count(too_long) > 8
+    assert std.text.next_grapheme(too_long, 0) == too_long.len()
+    Grid.put(mut g, mut t, 0, 0, 4, too_long, default_style())
+    assert cell_at(g, 0, 0).glyph == 0xFFFD
+    assert_grid_invariants(g, t)
+}
+
+test "grid repair splits adjacent regional indicators" {
+    let g = Grid.blank(Size { rows: 1, cols: 6 })
+    let t = Tables.empty()
+    Grid.put(mut g, mut t, 0, 0, 6, "🇺", default_style())
+    Grid.put(mut g, mut t, 0, 2, 6, "🇸", default_style())
+    assert_grid_invariants(g, t)
+    assert cell_at(g, 0, 0).glyph == 32 || cell_at(g, 0, 2).glyph == 32
+}
+
+test "grid cluster_width is 1 or 2" {
+    assert cluster_width("A") == 1
+    assert cluster_width("中") == 2
+    assert cluster_width("\u{0301}") == 1
+    assert cluster_width("🇺🇸") == 2
+}
+
+test "grid tables stop at the style and cluster limits" {
+    let t = Tables.empty()
+    for i in 0u64..4095 {
+        let style = Style { fg: Color.Indexed { n: (i % 256).to_u8() }, bg: Color.Indexed { n: ((i / 256) % 256).to_u8() }, attrs: 0 }
+        t.styles.push(style)
+    }
+    assert t.styles.len() == 4096
+    let g = Grid.blank(Size { rows: 1, cols: 2 })
+    let before = cell_at(g, 0, 0)
+    Grid.put(mut g, mut t, 0, 0, 2, "Z", Style { fg: Color.Rgb { r: 1, g: 2, b: 3 }, bg: Color.Default, attrs: 0 })
+    assert t.styles.len() == 4096
+    assert cell_at(g, 0, 0) == before
+    let u = Tables.empty()
+    for i in 0u64..65536 {
+        let tagged = combining_cluster("x", 1)
+        std.text.push_u64(mut tagged, i)
+        u.clusters.push(tagged)
+    }
+    assert u.clusters.len() == 65536
+    let h = Grid.blank(Size { rows: 1, cols: 2 })
+    Grid.put(mut h, mut u, 0, 0, 2, "e\u{0301}", default_style())
+    assert u.clusters.len() == 65536
+    assert cell_at(h, 0, 0).glyph == 32
+}
+
+test "grid INV-GRID INV-SAFE 10000 random put and fill sequences" {
+    let seed: u64 = 23
+    let _ = dbg(seed)
+    let rng = std.rand.seeded(seed)
+    for n in 0u64..10000 {
+        let rows = (1 + rng.below(6)).to_u16()
+        let cols = (2 + rng.below(14)).to_u16()
+        let g = Grid.blank(Size { rows, cols })
+        let t = Tables.empty()
+        let steps = 1 + rng.below(8)
+        for s in 0u64..steps {
+            let row = rng.below(rows.to_u64()).to_u16()
+            let col = rng.below(cols.to_u64() + 1).to_u16()
+            let limit = rng.below(cols.to_u64() + 1).to_u16()
+            let style = if rng.below(2) == 0 { default_style() } else { indexed_style((1 + rng.below(7)).to_u8()) }
+            if rng.below(3) == 0 {
+                Grid.fill(mut g, mut t, row, col, limit, style)
+            } else {
+                let _ = Grid.put(mut g, mut t, row, col, limit, random_text(mut rng), style)
+            }
+        }
+        assert_grid_invariants(g, t)
+        let _ = n
+    }
 }

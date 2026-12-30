@@ -32,8 +32,9 @@ jobs:
           echo "$HOME/lean/toolchain/bin" >> "$GITHUB_PATH"
       - run: lake build
         working-directory: spec
-      - run: node --test spec/*.test.mjs
+      - run: node --test --test-concurrency=1 spec/*.test.mjs
       - run: node spec/check.mjs spec
+      - run: node spec/audit.mjs
       - run: lake exe hemoterm-spec golden --out /tmp/golden
         working-directory: spec
       - run: diff -r /tmp/golden parity/golden

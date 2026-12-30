@@ -1,0 +1,6 @@
+'Hemoterm.diff_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Hemoterm.diff_no_clear' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Hemoterm.undo_roundtrip' depends on axioms: [propext, Quot.sound]
+'Hemoterm.append_get' depends on axioms: [propext, Classical.choice]
+'Hemoterm.append_path' depends on axioms: [propext, Classical.choice]
+'Hemoterm.fork_path' depends on axioms: [propext, Classical.choice]

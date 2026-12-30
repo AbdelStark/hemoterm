@@ -41,7 +41,7 @@ Prompt injection is assumed to succeed. Text in a repository can make the model 
 | Hostile link or file on the site | Strict parsers, import-free module, content security policy | RFC-0017 |
 | Supply chain | Exact pins and hashes, minimal CI permissions | RFC-0019 |
 
-The approval panel shows the exact command and the full diff, with control characters visible as U+FFFD and long lines wrapped, so that nothing can hide outside the view. Approval keys are ignored during the first 300 ms after the panel opens, because the user may still be typing. Bidirectional formatting characters are shown as U+FFFD in commands and diffs.
+The approval panel shows the exact command and the full diff, with control characters visible as U+FFFD and long lines wrapped, so that nothing can hide outside the view. Input is ignored during the first 150 ms after the panel appears ([RFC-0005](../rfcs/RFC-0005-input-and-commands.md#keymap)), because the user may still be typing. Bidirectional formatting characters are shown as U+FFFD in commands and diffs.
 
 ## What is not protected
 

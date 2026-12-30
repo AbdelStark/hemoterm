@@ -964,6 +964,668 @@ theorem rowPaint_run_cluster_other_row (adv : Adversary) (t : Term) (tables : Ta
       hother
   rw [hcons, hgrid, hreadyS.2.1]
 
+theorem prefix_fit (c : Char) (xs ys : List Char) (col cols : Nat)
+    (hp : xs.IsPrefix ys)
+    (hfit : col + putWidth (String.ofList (c :: ys)) ≤ cols) :
+    col + putWidth (String.ofList (c :: xs)) ≤ cols := by
+  have := putWidth_prefix_le c xs ys hp
+  omega
+
+theorem snoc_prefix_append (xs rest : List Char) (d : Char) (ds : List Char)
+    (h : rest = d :: ds) :
+    (xs ++ [d]).IsPrefix (xs ++ rest) := by
+  subst h
+  simp
+
+theorem append_snoc_assoc (c : Char) (xs : List Char) (d : Char) (ds : List Char) :
+    (c :: xs) ++ (d :: ds) = (c :: (xs ++ [d])) ++ ds := by
+  simp [List.append_assoc]
+
+theorem run_writes_continue_rowOk (adv : Adversary) (t : Term) (row col : Nat)
+    (c : Char) (xs rest : List Char)
+    (hpend : t.pending = c :: xs)
+    (hrow : t.clusterRow = row)
+    (hcol : t.clusterCol = col)
+    (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hok : rowOk (t.grid.cells.getD row []) = true)
+    (hwalk : Hemoterm.Grapheme.writesContinue.writesContinueWalk (c :: xs) rest = true)
+    (hnorm : normalize (String.ofList ((c :: xs) ++ rest)) =
+      String.ofList ((c :: xs) ++ rest))
+    (hfit : col + putWidth (String.ofList ((c :: xs) ++ rest)) ≤ t.grid.size.cols) :
+    rowOk ((Term.run adv t (rest.map Op.write)).grid.cells.getD row []) = true := by
+  induction rest generalizing t xs with
+  | nil =>
+    simpa [Term.run] using hok
+  | cons d ds ih =>
+    have hw := writesContinueWalk_cons (c :: xs) d ds hwalk
+    have hcont : Hemoterm.Grapheme.continuesCluster t.pending d = true := by
+      rw [hpend]
+      exact hw.1
+    let text := String.ofList (c :: (xs ++ [d]))
+    have hpref : (xs ++ [d]).IsPrefix (xs ++ (d :: ds)) :=
+      snoc_prefix_append xs (d :: ds) d ds rfl
+    have hnorm' : normalize text = text :=
+      normalize_ofList_prefix c (xs ++ [d]) (xs ++ (d :: ds)) hpref (by
+        simpa [text, append_snoc_assoc] using hnorm)
+    have hfit' : col + putWidth text ≤ t.grid.size.cols :=
+      prefix_fit c (xs ++ [d]) (xs ++ (d :: ds)) col t.grid.size.cols hpref (by
+        simpa [append_snoc_assoc] using hfit)
+    have hgrid :
+        (t.stepOp adv (.write d)).grid =
+          (paintText adv t row col text).grid := by
+      rw [stepOp_write_grid, applyWrite_continue_grid adv t d hcont, hrow, hcol, hpend]
+      simp [text, String.ofList_append]
+    have hok' : rowOk ((t.stepOp adv (.write d)).grid.cells.getD row []) = true := by
+      rw [hgrid]
+      exact paintText_rowOk adv t row col text hnorm' hok hne hlen hfit'
+    have hsize : (t.stepOp adv (.write d)).grid.size = t.grid.size := by
+      rw [stepOp_write_grid, applyWrite_size]
+    have hr' : row < (t.stepOp adv (.write d)).grid.size.rows := by
+      rw [hsize]
+      exact hr
+    have hc' : col < (t.stepOp adv (.write d)).grid.size.cols := by
+      rw [hsize]
+      exact hc
+    have hlen' :
+        ((t.stepOp adv (.write d)).grid.cells.getD row []).length =
+          (t.stepOp adv (.write d)).grid.size.cols := by
+      rw [stepOp_write_grid, applyWrite_row_length, hlen, applyWrite_size]
+    have hne' : (t.stepOp adv (.write d)).grid.cells.getD row [] ≠ [] := by
+      intro hempty
+      have : ((t.stepOp adv (.write d)).grid.cells.getD row []).length = 0 := by
+        rw [hempty]
+        rfl
+      rw [hlen'] at this
+      omega
+    have hpend' : (t.stepOp adv (.write d)).pending = c :: (xs ++ [d]) := by
+      rw [stepOp_write_pending, applyWrite_continue adv t d hcont, hpend]
+      simp
+    have hrow' : (t.stepOp adv (.write d)).clusterRow = row := by
+      rw [stepOp_write_clusterRow, applyWrite_continue adv t d hcont]
+      change (paintText adv t t.clusterRow t.clusterCol _).clusterRow = row
+      rw [paintText_clusterRow, hrow]
+    have hcol' : (t.stepOp adv (.write d)).clusterCol = col := by
+      rw [stepOp_write_clusterCol, applyWrite_continue adv t d hcont]
+      change (paintText adv t t.clusterRow t.clusterCol _).clusterCol = col
+      rw [paintText_clusterCol, hcol]
+    have hnormD :
+        normalize (String.ofList ((c :: (xs ++ [d])) ++ ds)) =
+          String.ofList ((c :: (xs ++ [d])) ++ ds) := by
+      simpa [append_snoc_assoc] using hnorm
+    have hfitD :
+        col + putWidth (String.ofList ((c :: (xs ++ [d])) ++ ds)) ≤
+          (t.stepOp adv (.write d)).grid.size.cols := by
+      rw [hsize]
+      simpa [append_snoc_assoc] using hfit
+    have ih' :=
+      ih (t.stepOp adv (.write d)) (xs ++ [d]) hpend' hrow' hcol' hr' hc' hne' hlen' hok'
+        hw.2 hnormD hfitD
+    rw [run_map_write_cons]
+    exact ih'
+
+theorem run_writes_cluster_rowOk (adv : Adversary) (t : Term) (row col : Nat)
+    (c : Char) (rest : List Char)
+    (hp : t.pos = .known row col)
+    (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hok : rowOk (t.grid.cells.getD row []) = true)
+    (hstart : Hemoterm.Grapheme.continuesCluster t.pending c = false)
+    (hw : Hemoterm.Grapheme.writesContinue (c :: rest) = true)
+    (hnorm : normalize (String.ofList (c :: rest)) = String.ofList (c :: rest))
+    (hfit : col + putWidth (String.ofList (c :: rest)) ≤ t.grid.size.cols) :
+    rowOk ((Term.run adv t ((c :: rest).map Op.write)).grid.cells.getD row []) = true := by
+  have hfresh := stepOp_start_pending adv t row col c hp hr hc hstart
+  have hsing : String.singleton c = String.ofList [c] :=
+    String.singleton_eq_ofList.symm
+  have hnorm1 : normalize (String.singleton c) = String.singleton c := by
+    rw [hsing]
+    exact normalize_ofList_prefix c [] rest (List.nil_prefix) (by
+      simpa using hnorm)
+  have hfit1 : col + putWidth (String.singleton c) ≤ t.grid.size.cols := by
+    rw [hsing]
+    exact prefix_fit c [] rest col t.grid.size.cols (List.nil_prefix) (by
+      simpa using hfit)
+  have hok1 : rowOk ((t.stepOp adv (.write c)).grid.cells.getD row []) = true := by
+    rw [hfresh.2.2.2]
+    exact paintText_rowOk adv t row col (String.singleton c) hnorm1 hok hne hlen hfit1
+  have hsize : (t.stepOp adv (.write c)).grid.size = t.grid.size := by
+    rw [stepOp_write_grid, applyWrite_size]
+  have hr1 : row < (t.stepOp adv (.write c)).grid.size.rows := by
+    rw [hsize]
+    exact hr
+  have hc1 : col < (t.stepOp adv (.write c)).grid.size.cols := by
+    rw [hsize]
+    exact hc
+  have hlen1 :
+      ((t.stepOp adv (.write c)).grid.cells.getD row []).length =
+        (t.stepOp adv (.write c)).grid.size.cols := by
+    rw [stepOp_write_grid, applyWrite_row_length, hlen, applyWrite_size]
+  have hne1 : (t.stepOp adv (.write c)).grid.cells.getD row [] ≠ [] := by
+    intro hempty
+    have : ((t.stepOp adv (.write c)).grid.cells.getD row []).length = 0 := by
+      rw [hempty]
+      rfl
+    rw [hlen1] at this
+    omega
+  have hwalk : Hemoterm.Grapheme.writesContinue.writesContinueWalk [c] rest = true := by
+    simpa [writesContinue_cons] using hw
+  have hchars : (c :: ([] : List Char)) ++ rest = c :: rest := rfl
+  have hnormR :
+      normalize (String.ofList ((c :: ([] : List Char)) ++ rest)) =
+        String.ofList ((c :: ([] : List Char)) ++ rest) := by
+    rw [hchars]
+    exact hnorm
+  have hfitR :
+      col + putWidth (String.ofList ((c :: ([] : List Char)) ++ rest)) ≤
+        (t.stepOp adv (.write c)).grid.size.cols := by
+    rw [hsize, hchars]
+    exact hfit
+  have hrest :=
+    run_writes_continue_rowOk adv (t.stepOp adv (.write c)) row col c [] rest
+      hfresh.1 hfresh.2.1 hfresh.2.2.1 hr1 hc1 hne1 hlen1 hok1 hwalk hnormR hfitR
+  rw [run_map_write_cons]
+  exact hrest
+
+theorem clusterKeep_of_wider (row : Row) (col w w' i : Nat)
+    (hw : w = 1 ∨ w = 2) (hw' : w' = 1 ∨ w' = 2)
+    (hle : w ≤ w')
+    (hk : clusterKeep row col w' i) :
+    clusterKeep row col w i := by
+  refine ⟨hk.1, ?_, hk.2.2.1, ?_⟩
+  · intro h
+    have : w' = 2 := by omega
+    exact hk.2.1 ⟨this, h.2⟩
+  · intro h
+    cases hw with
+    | inl h1 =>
+      have hi1 : i = col + 1 := by
+        rw [h1] at h
+        exact h.2
+      cases hw' with
+      | inl h1' =>
+        refine hk.2.2.2 ⟨?_, ?_⟩
+        · rw [h1']
+          rw [h1] at h
+          exact h.1
+        · rw [h1']
+          exact hi1
+      | inr h2' =>
+        exact hk.2.1 ⟨h2', hi1⟩
+    | inr h2 =>
+      have hw2 : w' = 2 := by omega
+      refine hk.2.2.2 ⟨?_, ?_⟩
+      · rw [hw2]
+        rw [h2] at h
+        exact h.1
+      · rw [hw2, ← h2]
+        exact h.2
+
+theorem paintText_col_kind (adv : Adversary) (t : Term) (row col : Nat) (text : String)
+    (hnorm : normalize text = text)
+    (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hfit : col + putWidth text ≤ t.grid.size.cols) :
+    (getCell ((paintText adv t row col text).grid.cells.getD row []) col).kind =
+      if putWidth text = 2 then .lead else .narrow := by
+  have hcell := paintText_cell adv t row col text hnorm hr hc hne hlen hfit
+  dsimp at hcell
+  rw [hcell]
+
+theorem run_writes_continue_keep (adv : Adversary) (t : Term) (row col : Nat)
+    (c : Char) (xs rest : List Char) (row0 : Row)
+    (hpend : t.pending = c :: xs)
+    (hrow : t.clusterRow = row)
+    (hcol : t.clusterCol = col)
+    (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hlen0 : row0.length = t.grid.size.cols)
+    (_hok0 : rowOk row0 = true)
+    (hok : rowOk (t.grid.cells.getD row []) = true)
+    (hkind : (getCell (t.grid.cells.getD row []) col).kind =
+      if putWidth (String.ofList (c :: xs)) = 2 then .lead else .narrow)
+    (htailW : putWidth (String.ofList (c :: xs)) = 2 →
+      col + 1 < row0.length ∧
+        (getCell (t.grid.cells.getD row []) (col + 1)).kind = .tail)
+    (hjunk : putWidth (String.ofList (c :: xs)) = 1 →
+      rightCut row0 col 1 = true →
+        col + 1 < (t.grid.cells.getD row []).length ∧
+          (getCell (t.grid.cells.getD row []) (col + 1)).kind ≠ .lead)
+    (hkeep : ∀ i, i < row0.length →
+      clusterKeep row0 col (putWidth (String.ofList (c :: xs))) i →
+        getCell (t.grid.cells.getD row []) i = getCell row0 i)
+    (hwalk : Hemoterm.Grapheme.writesContinue.writesContinueWalk (c :: xs) rest = true)
+    (hnorm : normalize (String.ofList ((c :: xs) ++ rest)) =
+      String.ofList ((c :: xs) ++ rest))
+    (hfit : col + putWidth (String.ofList ((c :: xs) ++ rest)) ≤ t.grid.size.cols) :
+    let text := String.ofList ((c :: xs) ++ rest)
+    let t' := Term.run adv t (rest.map Op.write)
+    rowOk (t'.grid.cells.getD row []) = true ∧
+      (getCell (t'.grid.cells.getD row []) col).kind =
+        (if putWidth text = 2 then .lead else .narrow) ∧
+        (putWidth text = 2 →
+          col + 1 < row0.length ∧
+            (getCell (t'.grid.cells.getD row []) (col + 1)).kind = .tail) ∧
+          (putWidth text = 1 →
+            rightCut row0 col 1 = true →
+              col + 1 < (t'.grid.cells.getD row []).length ∧
+                (getCell (t'.grid.cells.getD row []) (col + 1)).kind ≠ .lead) ∧
+            (∀ i, i < row0.length → clusterKeep row0 col (putWidth text) i →
+              getCell (t'.grid.cells.getD row []) i = getCell row0 i) := by
+  induction rest generalizing t xs with
+  | nil =>
+    dsimp
+    rw [show Term.run adv t (List.map Op.write ([] : List Char)) = t from rfl,
+      List.append_nil]
+    exact ⟨hok, hkind, htailW, hjunk, hkeep⟩
+  | cons d ds ih =>
+    have hw := writesContinueWalk_cons (c :: xs) d ds hwalk
+    have hcont : Hemoterm.Grapheme.continuesCluster t.pending d = true := by
+      rw [hpend]
+      exact hw.1
+    let text := String.ofList (c :: (xs ++ [d]))
+    let full := String.ofList ((c :: xs) ++ (d :: ds))
+    have hpref : (xs ++ [d]).IsPrefix (xs ++ (d :: ds)) :=
+      snoc_prefix_append xs (d :: ds) d ds rfl
+    have hnorm' : normalize text = text :=
+      normalize_ofList_prefix c (xs ++ [d]) (xs ++ (d :: ds)) hpref (by
+        simpa [text, append_snoc_assoc] using hnorm)
+    have hfit' : col + putWidth text ≤ t.grid.size.cols :=
+      prefix_fit c (xs ++ [d]) (xs ++ (d :: ds)) col t.grid.size.cols hpref (by
+        simpa [append_snoc_assoc] using hfit)
+    have hgrid :
+        (t.stepOp adv (.write d)).grid =
+          (paintText adv t row col text).grid := by
+      rw [stepOp_write_grid, applyWrite_continue_grid adv t d hcont, hrow, hcol, hpend]
+      simp [text, String.ofList_append]
+    have hsize : (t.stepOp adv (.write d)).grid.size = t.grid.size := by
+      rw [stepOp_write_grid, applyWrite_size]
+    have hlen' :
+        ((t.stepOp adv (.write d)).grid.cells.getD row []).length =
+          (t.stepOp adv (.write d)).grid.size.cols := by
+      rw [stepOp_write_grid, applyWrite_row_length, hlen, applyWrite_size]
+    have hne' : (t.stepOp adv (.write d)).grid.cells.getD row [] ≠ [] := by
+      intro hempty
+      have : ((t.stepOp adv (.write d)).grid.cells.getD row []).length = 0 := by
+        rw [hempty]
+        rfl
+      rw [hlen', hsize] at this
+      omega
+    have hok' : rowOk ((t.stepOp adv (.write d)).grid.cells.getD row []) = true := by
+      rw [hgrid]
+      exact paintText_rowOk adv t row col text hnorm' hok hne hlen hfit'
+    have hkind' :
+        (getCell ((t.stepOp adv (.write d)).grid.cells.getD row []) col).kind =
+          if putWidth text = 2 then .lead else .narrow := by
+      rw [hgrid]
+      exact paintText_col_kind adv t row col text hnorm' hr hc hne hlen hfit'
+    have htailW' : putWidth text = 2 →
+        col + 1 < row0.length ∧
+          (getCell ((t.stepOp adv (.write d)).grid.cells.getD row []) (col + 1)).kind =
+            .tail := by
+      intro hw2
+      have hfit2 : col + 2 ≤ t.grid.size.cols := by
+        simpa [hw2] using hfit'
+      have hc1 : col + 1 < t.grid.size.cols := by omega
+      have htail := paintText_tail adv t row col text hnorm' hc1 hne hlen hw2
+      refine ⟨by rw [hlen0]; exact hc1, ?_⟩
+      rw [hgrid, htail]
+    have hleW : putWidth (String.ofList (c :: xs)) ≤ putWidth text :=
+      putWidth_prefix_le c xs (xs ++ [d]) (List.prefix_append xs [d])
+    have hkeep' : ∀ i, i < row0.length → clusterKeep row0 col (putWidth text) i →
+        getCell ((t.stepOp adv (.write d)).grid.cells.getD row []) i = getCell row0 i := by
+      intro i hi hk
+      have hiT : i < (t.grid.cells.getD row []).length := by
+        rw [hlen, ← hlen0]
+        exact hi
+      have hprev : clusterKeep row0 col (putWidth (String.ofList (c :: xs))) i :=
+        clusterKeep_of_wider row0 col _ _ i
+          (putWidth_one_or_two _) (putWidth_one_or_two _) hleW hk
+      have hcur : getCell (t.grid.cells.getD row []) i = getCell row0 i :=
+        hkeep i hi hprev
+      have hleftCur : leftCut (t.grid.cells.getD row []) col = false :=
+        leftCut_of_not_tail _ _ (by
+          rw [hkind]
+          split <;> simp)
+      have hrightCur : rightCut (t.grid.cells.getD row []) col (putWidth text) = false ∨
+          i ≠ col + putWidth text := by
+        by_cases hR0 : rightCut row0 col (putWidth text) = true
+        · refine Or.inr ?_
+          intro heq
+          exact hk.2.2.2 ⟨hR0, heq⟩
+        · refine Or.inl ?_
+          have hR0f : rightCut row0 col (putWidth text) = false := by
+            cases h : rightCut row0 col (putWidth text) <;> simp_all
+          have hw12 : putWidth text = 1 ∨ putWidth text = 2 := putWidth_one_or_two text
+          cases hw12 with
+          | inl h1 =>
+            have hwPrev : putWidth (String.ofList (c :: xs)) = 1 := by
+              have := putWidth_one_or_two (String.ofList (c :: xs))
+              omega
+            have hnotLead : (getCell (t.grid.cells.getD row []) col).kind ≠ .lead := by
+              rw [hkind, hwPrev]
+              simp
+            have := rightCut_of_not_lead (t.grid.cells.getD row []) col 1 hnotLead
+            simpa [h1] using this
+          | inr h2 =>
+            have hwPrev : putWidth (String.ofList (c :: xs)) = 1 ∨
+                putWidth (String.ofList (c :: xs)) = 2 :=
+              putWidth_one_or_two _
+            cases hwPrev with
+            | inr h2p =>
+              have htail := htailW h2p
+              have hnotLead : (getCell (t.grid.cells.getD row []) (col + 1)).kind ≠ .lead := by
+                rw [htail.2]
+                simp
+              have := rightCut_of_not_lead (t.grid.cells.getD row []) col 2 (by
+                simpa using hnotLead)
+              simpa [h2] using this
+            | inl h1p =>
+              by_cases hR1 : rightCut row0 col 1 = true
+              · have hj := hjunk h1p hR1
+                have hnotLead :
+                    (getCell (t.grid.cells.getD row []) (col + 1)).kind ≠ .lead := hj.2
+                have := rightCut_of_not_lead (t.grid.cells.getD row []) col 2 (by
+                  simpa using hnotLead)
+                simpa [h2] using this
+              · have hR1f : rightCut row0 col 1 = false := by
+                  cases h : rightCut row0 col 1 <;> simp_all
+                have hkeep1 : clusterKeep row0 col 1 (col + 1) := by
+                  refine ⟨by omega, by omega, ?_, ?_⟩
+                  · intro hL
+                    omega
+                  · intro hR
+                    exact hR1 hR.1
+                have hcol1 : col + 1 < row0.length := by
+                  have := (rightCut_true row0 col 2).mp
+                  -- rightCut row0 2 is false; if col+2 < len then col+1 not lead
+                  -- need col+1 < len from fit
+                  have : col + 2 ≤ row0.length := by
+                    rw [hlen0]
+                    simpa [h2] using hfit'
+                  omega
+                have hkeepP : clusterKeep row0 col (putWidth (String.ofList (c :: xs))) (col + 1) := by
+                  rw [h1p]
+                  exact hkeep1
+                have hsame := hkeep (col + 1) hcol1 hkeepP
+                have hR0f2 : rightCut row0 col 2 = false := by
+                  rw [← h2]
+                  exact hR0f
+                by_cases hbound : col + 2 < row0.length
+                · have hnotLead0 : (getCell row0 (col + 1)).kind ≠ .lead := by
+                    intro hlead
+                    have hcut2 : rightCut row0 col 2 = true :=
+                      (rightCut_true row0 col 2).mpr ⟨hbound, hlead⟩
+                    rw [hcut2] at hR0f2
+                    cases hR0f2
+                  have hnotLead :
+                      (getCell (t.grid.cells.getD row []) (col + 1)).kind ≠ .lead := by
+                    rw [hsame]
+                    exact hnotLead0
+                  have := rightCut_of_not_lead (t.grid.cells.getD row []) col 2 (by
+                    simpa using hnotLead)
+                  simpa [h2] using this
+                · have hlenCur : (t.grid.cells.getD row []).length = row0.length := by
+                    rw [hlen, hlen0]
+                  have : ¬ col + 2 < (t.grid.cells.getD row []).length := by
+                    rw [hlenCur]
+                    exact hbound
+                  have hnot : ¬ col + 2 < (t.grid.cells.getD row []).length := this
+                  have hRcur : rightCut (t.grid.cells.getD row []) col 2 = false := by
+                    cases hR : rightCut (t.grid.cells.getD row []) col 2 with
+                    | false => rfl
+                    | true =>
+                      exact (hnot ((rightCut_true _ _ _).mp hR).1).elim
+                  simpa [h2] using hRcur
+      have hiL : ¬ (leftCut (t.grid.cells.getD row []) col = true ∧ i + 1 = col) := by
+        intro hL
+        rw [hleftCur] at hL
+        cases hL.1
+      have hiR : ¬ (rightCut (t.grid.cells.getD row []) col (putWidth text) = true ∧
+          i = col + putWidth text) := by
+        intro hR
+        cases hrightCur with
+        | inl hf =>
+          rw [hf] at hR
+          cases hR.1
+        | inr hneI => exact hneI hR.2
+      have hkeepPaint :=
+        paintText_keep adv t row col text i hnorm' hne hlen hfit' hiT hk.1 hk.2.1 hiL hiR
+      rw [hgrid, hkeepPaint, hcur]
+    have hjunk' : putWidth text = 1 →
+        rightCut row0 col 1 = true →
+          col + 1 < ((t.stepOp adv (.write d)).grid.cells.getD row []).length ∧
+            (getCell ((t.stepOp adv (.write d)).grid.cells.getD row []) (col + 1)).kind ≠
+              .lead := by
+      intro h1 hR1
+      have hwPrev : putWidth (String.ofList (c :: xs)) = 1 := by
+        have := putWidth_one_or_two (String.ofList (c :: xs))
+        omega
+      have hj := hjunk hwPrev hR1
+      have hnotLeadCol : (getCell (t.grid.cells.getD row []) col).kind ≠ .lead := by
+        rw [hkind, hwPrev]
+        simp
+      have hRcur : rightCut (t.grid.cells.getD row []) col 1 = false :=
+        rightCut_of_not_lead _ _ _ hnotLeadCol
+      have hkeepCol1 : getCell ((paintText adv t row col text).grid.cells.getD row []) (col + 1) =
+          getCell (t.grid.cells.getD row []) (col + 1) := by
+        have hiT : col + 1 < (t.grid.cells.getD row []).length := hj.1
+        have hleftCur : leftCut (t.grid.cells.getD row []) col = false :=
+          leftCut_of_not_tail _ _ (by
+            rw [hkind, hwPrev]
+            simp)
+        refine paintText_keep adv t row col text (col + 1) hnorm' hne hlen hfit' hiT
+          (by omega) (by simp [h1]) ?_ ?_
+        · intro hL
+          rw [hleftCur] at hL
+          cases hL.1
+        · intro hR
+          rw [h1] at hR
+          rw [hRcur] at hR
+          cases hR.1
+      refine ⟨by rw [hlen', hsize, ← hlen]; exact hj.1, ?_⟩
+      rw [hgrid, hkeepCol1]
+      exact hj.2
+    have hr' : row < (t.stepOp adv (.write d)).grid.size.rows := by
+      rw [hsize]
+      exact hr
+    have hc' : col < (t.stepOp adv (.write d)).grid.size.cols := by
+      rw [hsize]
+      exact hc
+    have hpend' : (t.stepOp adv (.write d)).pending = c :: (xs ++ [d]) := by
+      rw [stepOp_write_pending, applyWrite_continue adv t d hcont, hpend]
+      simp
+    have hrow' : (t.stepOp adv (.write d)).clusterRow = row := by
+      rw [stepOp_write_clusterRow, applyWrite_continue adv t d hcont]
+      change (paintText adv t t.clusterRow t.clusterCol _).clusterRow = row
+      rw [paintText_clusterRow, hrow]
+    have hcol' : (t.stepOp adv (.write d)).clusterCol = col := by
+      rw [stepOp_write_clusterCol, applyWrite_continue adv t d hcont]
+      change (paintText adv t t.clusterRow t.clusterCol _).clusterCol = col
+      rw [paintText_clusterCol, hcol]
+    have hlen0' : row0.length = (t.stepOp adv (.write d)).grid.size.cols := by
+      rw [hsize]
+      exact hlen0
+    have hnormD :
+        normalize (String.ofList ((c :: (xs ++ [d])) ++ ds)) =
+          String.ofList ((c :: (xs ++ [d])) ++ ds) := by
+      simpa [append_snoc_assoc] using hnorm
+    have hfitD :
+        col + putWidth (String.ofList ((c :: (xs ++ [d])) ++ ds)) ≤
+          (t.stepOp adv (.write d)).grid.size.cols := by
+      rw [hsize]
+      simpa [append_snoc_assoc] using hfit
+    have hkindP :
+        (getCell ((t.stepOp adv (.write d)).grid.cells.getD row []) col).kind =
+          if putWidth (String.ofList (c :: (xs ++ [d]))) = 2 then .lead else .narrow :=
+      hkind'
+    have htailP :
+        putWidth (String.ofList (c :: (xs ++ [d]))) = 2 →
+          col + 1 < row0.length ∧
+            (getCell ((t.stepOp adv (.write d)).grid.cells.getD row []) (col + 1)).kind =
+              .tail :=
+      htailW'
+    have hjunkP :
+        putWidth (String.ofList (c :: (xs ++ [d]))) = 1 →
+          rightCut row0 col 1 = true →
+            col + 1 < ((t.stepOp adv (.write d)).grid.cells.getD row []).length ∧
+              (getCell ((t.stepOp adv (.write d)).grid.cells.getD row []) (col + 1)).kind ≠
+                .lead :=
+      hjunk'
+    have hkeepP' : ∀ i, i < row0.length →
+        clusterKeep row0 col (putWidth (String.ofList (c :: (xs ++ [d])))) i →
+          getCell ((t.stepOp adv (.write d)).grid.cells.getD row []) i = getCell row0 i :=
+      hkeep'
+    have ih' :=
+      ih (t.stepOp adv (.write d)) (xs ++ [d]) hpend' hrow' hcol' hr' hc' hne' hlen' hlen0'
+        hok' hkindP htailP hjunkP hkeepP' hw.2 hnormD hfitD
+    rw [run_map_write_cons]
+    simpa [full, append_snoc_assoc] using ih'
+
+theorem run_writes_cluster_keep (adv : Adversary) (t : Term) (row col : Nat)
+    (c : Char) (rest : List Char) (i : Nat)
+    (hp : t.pos = .known row col)
+    (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hok : rowOk (t.grid.cells.getD row []) = true)
+    (hstart : Hemoterm.Grapheme.continuesCluster t.pending c = false)
+    (hw : Hemoterm.Grapheme.writesContinue (c :: rest) = true)
+    (hnorm : normalize (String.ofList (c :: rest)) = String.ofList (c :: rest))
+    (hfit : col + putWidth (String.ofList (c :: rest)) ≤ t.grid.size.cols)
+    (hi : i < (t.grid.cells.getD row []).length)
+    (hk : clusterKeep (t.grid.cells.getD row []) col
+      (putWidth (String.ofList (c :: rest))) i) :
+    getCell
+        ((Term.run adv t ((c :: rest).map Op.write)).grid.cells.getD row [])
+        i =
+      getCell (t.grid.cells.getD row []) i := by
+  have hfresh := stepOp_start_pending adv t row col c hp hr hc hstart
+  have hsing : String.singleton c = String.ofList [c] :=
+    String.singleton_eq_ofList.symm
+  have hnorm1 : normalize (String.singleton c) = String.singleton c := by
+    rw [hsing]
+    exact normalize_ofList_prefix c [] rest (List.nil_prefix) (by
+      simpa using hnorm)
+  have hfit1 : col + putWidth (String.singleton c) ≤ t.grid.size.cols := by
+    rw [hsing]
+    exact prefix_fit c [] rest col t.grid.size.cols (List.nil_prefix) (by
+      simpa using hfit)
+  have hok1 : rowOk ((t.stepOp adv (.write c)).grid.cells.getD row []) = true := by
+    rw [hfresh.2.2.2]
+    exact paintText_rowOk adv t row col (String.singleton c) hnorm1 hok hne hlen hfit1
+  have hkind1 :
+      (getCell ((t.stepOp adv (.write c)).grid.cells.getD row []) col).kind =
+        if putWidth (String.ofList [c]) = 2 then .lead else .narrow := by
+    rw [hfresh.2.2.2, hsing]
+    exact paintText_col_kind adv t row col (String.singleton c) hnorm1 hr hc hne hlen hfit1
+  have htail1 : putWidth (String.ofList [c]) = 2 →
+      col + 1 < (t.grid.cells.getD row []).length ∧
+        (getCell ((t.stepOp adv (.write c)).grid.cells.getD row []) (col + 1)).kind =
+          .tail := by
+    intro hw2
+    have hfit2 : col + 2 ≤ t.grid.size.cols := by
+      have hfit1' : col + putWidth (String.ofList [c]) ≤ t.grid.size.cols := by
+        rw [← hsing]
+        exact hfit1
+      rw [hw2] at hfit1'
+      exact hfit1'
+    have hc1 : col + 1 < t.grid.size.cols := by omega
+    have htail := paintText_tail adv t row col (String.singleton c) hnorm1 hc1 hne hlen (by
+      rw [hsing]
+      exact hw2)
+    refine ⟨by rw [hlen]; exact hc1, ?_⟩
+    rw [hfresh.2.2.2, htail]
+  have hjunk1 : putWidth (String.ofList [c]) = 1 →
+      rightCut (t.grid.cells.getD row []) col 1 = true →
+        col + 1 < ((t.stepOp adv (.write c)).grid.cells.getD row []).length ∧
+          (getCell ((t.stepOp adv (.write c)).grid.cells.getD row []) (col + 1)).kind ≠
+            .lead := by
+    intro h1 hR
+    have hlen1 :
+        ((t.stepOp adv (.write c)).grid.cells.getD row []).length =
+          (t.grid.cells.getD row []).length := by
+      rw [stepOp_write_grid, applyWrite_row_length]
+    have hcut : rightCut (t.grid.cells.getD row []) col (putWidth (String.singleton c)) =
+        true := by
+      rw [hsing, h1]
+      exact hR
+    have hnar :=
+      paintText_right_narrow adv t row col (String.singleton c) hnorm1 hne hlen hfit1 hcut
+    have hi1 : col + 1 < (t.grid.cells.getD row []).length :=
+      (rightCut_true _ _ _).mp hR |>.1
+    refine ⟨by rw [hlen1]; exact hi1, ?_⟩
+    rw [hfresh.2.2.2]
+    have : col + putWidth (String.singleton c) = col + 1 := by
+      rw [hsing, h1]
+    rw [← this, hnar]
+    simp
+  have hkeep1 : ∀ j, j < (t.grid.cells.getD row []).length →
+      clusterKeep (t.grid.cells.getD row []) col (putWidth (String.ofList [c])) j →
+        getCell ((t.stepOp adv (.write c)).grid.cells.getD row []) j =
+          getCell (t.grid.cells.getD row []) j := by
+    intro j hj hkj
+    rw [hfresh.2.2.2]
+    have hkj' : clusterKeep (t.grid.cells.getD row []) col
+        (putWidth (String.singleton c)) j := by
+      rw [hsing]
+      exact hkj
+    exact paintText_keep adv t row col (String.singleton c) j hnorm1 hne hlen hfit1 hj
+      hkj'.1 hkj'.2.1 hkj'.2.2.1 hkj'.2.2.2
+  have hsize : (t.stepOp adv (.write c)).grid.size = t.grid.size := by
+    rw [stepOp_write_grid, applyWrite_size]
+  have hr1 : row < (t.stepOp adv (.write c)).grid.size.rows := by
+    rw [hsize]
+    exact hr
+  have hc1 : col < (t.stepOp adv (.write c)).grid.size.cols := by
+    rw [hsize]
+    exact hc
+  have hlen1 :
+      ((t.stepOp adv (.write c)).grid.cells.getD row []).length =
+        (t.stepOp adv (.write c)).grid.size.cols := by
+    rw [stepOp_write_grid, applyWrite_row_length, hlen, applyWrite_size]
+  have hne1 : (t.stepOp adv (.write c)).grid.cells.getD row [] ≠ [] := by
+    intro hempty
+    have : ((t.stepOp adv (.write c)).grid.cells.getD row []).length = 0 := by
+      rw [hempty]
+      rfl
+    rw [hlen1] at this
+    omega
+  have hlen0 : (t.grid.cells.getD row []).length =
+      (t.stepOp adv (.write c)).grid.size.cols := by
+    rw [hsize]
+    exact hlen
+  have hwalk : Hemoterm.Grapheme.writesContinue.writesContinueWalk [c] rest = true := by
+    simpa [writesContinue_cons] using hw
+  have hchars : (c :: ([] : List Char)) ++ rest = c :: rest := rfl
+  have hnormR :
+      normalize (String.ofList ((c :: ([] : List Char)) ++ rest)) =
+        String.ofList ((c :: ([] : List Char)) ++ rest) := by
+    rw [hchars]
+    exact hnorm
+  have hfitR :
+      col + putWidth (String.ofList ((c :: ([] : List Char)) ++ rest)) ≤
+        (t.stepOp adv (.write c)).grid.size.cols := by
+    rw [hsize, hchars]
+    exact hfit
+  have hinv :=
+    run_writes_continue_keep adv (t.stepOp adv (.write c)) row col c [] rest
+      (t.grid.cells.getD row [])
+      hfresh.1 hfresh.2.1 hfresh.2.2.1 hr1 hc1 hne1 hlen1 hlen0 hok hok1 hkind1 htail1
+      hjunk1 hkeep1 hwalk hnormR hfitR
+  have hi0 : i < (t.grid.cells.getD row []).length := hi
+  have hk0 : clusterKeep (t.grid.cells.getD row []) col
+      (putWidth (String.ofList ((c :: ([] : List Char)) ++ rest))) i := by
+    rw [hchars]
+    exact hk
+  have := hinv.2.2.2.2 i hi0 hk0
+  rw [run_map_write_cons]
+  exact this
+
 def lastWalk (prev next : Grid) (row cols c last : Nat) : Nat :=
   if c ≥ cols then last
   else if cellAt prev row c == cellAt next row c then lastWalk prev next row cols (c + 1) last

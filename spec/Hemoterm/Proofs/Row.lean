@@ -886,6 +886,92 @@ theorem getCell_writeRow_keep (adv : Adversary) (tables : Tables) (row : Row)
   rw [getCell_writeRow adv tables row step r c width glyph style i hi hw hfit]
   exact writeAfter_keep adv tables row step r c width glyph style i hic hit hiL hiR
 
+theorem leftCut_of_not_tail (row : Row) (col : Nat)
+    (h : (getCell row col).kind ≠ .tail) :
+    leftCut row col = false := by
+  cases hL : leftCut row col with
+  | false => rfl
+  | true =>
+    have := (leftCut_true row col).mp hL
+    exact (h this.2).elim
+
+theorem rightCut_of_not_lead (row : Row) (col width : Nat)
+    (h : (getCell row (col + width - 1)).kind ≠ .lead) :
+    rightCut row col width = false := by
+  cases hR : rightCut row col width with
+  | false => rfl
+  | true =>
+    have := (rightCut_true row col width).mp hR
+    exact (h this.2).elim
+
+def clusterKeep (row : Row) (col width i : Nat) : Prop :=
+  i ≠ col ∧
+    ¬ (width = 2 ∧ i = col + 1) ∧
+      ¬ (leftCut row col = true ∧ i + 1 = col) ∧
+        ¬ (rightCut row col width = true ∧ i = col + width)
+
+theorem paintText_rowOk (adv : Adversary) (t : Term) (row col : Nat) (text : String)
+    (hnorm : normalize text = text)
+    (hok : rowOk (t.grid.cells.getD row []) = true)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hfit : col + putWidth text ≤ t.grid.size.cols) :
+    rowOk ((paintText adv t row col text).grid.cells.getD row []) = true := by
+  have hwidth : putWidth text = 1 ∨ putWidth text = 2 := putWidth_one_or_two text
+  have hfitRow : col + putWidth text ≤ (t.grid.cells.getD row []).length := by
+    rw [hlen]
+    exact hfit
+  rw [paintText_writeRow adv t row col text hnorm hne hlen hfit]
+  exact writeRow_ok adv (internCluster (internStyle t.tables t.pen).1 text).1
+    (t.grid.cells.getD row []) t.step row col (putWidth text)
+    (internCluster (internStyle t.tables t.pen).1 text).2
+    (internStyle t.tables t.pen).2 hok hwidth hfitRow
+
+theorem paintText_right_narrow (adv : Adversary) (t : Term) (row col : Nat) (text : String)
+    (hnorm : normalize text = text)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hfit : col + putWidth text ≤ t.grid.size.cols)
+    (hcut : rightCut (t.grid.cells.getD row []) col (putWidth text) = true) :
+    (getCell ((paintText adv t row col text).grid.cells.getD row [])
+        (col + putWidth text)).kind = .narrow := by
+  have hwidth : putWidth text = 1 ∨ putWidth text = 2 := putWidth_one_or_two text
+  have hfitRow : col + putWidth text ≤ (t.grid.cells.getD row []).length := by
+    rw [hlen]
+    exact hfit
+  have hi : col + putWidth text < (t.grid.cells.getD row []).length :=
+    (rightCut_true _ _ _).mp hcut |>.1
+  rw [paintText_writeRow adv t row col text hnorm hne hlen hfit]
+  rw [getCell_writeRow adv (internCluster (internStyle t.tables t.pen).1 text).1
+    (t.grid.cells.getD row []) t.step row col (putWidth text)
+    (internCluster (internStyle t.tables t.pen).1 text).2
+    (internStyle t.tables t.pen).2 (col + putWidth text) hi hwidth hfitRow]
+  rw [writeAfter_right adv _ _ t.step row col (putWidth text) _ _ hwidth hcut]
+  exact junkCell_kind _ _ _ _ _
+
+theorem paintText_keep (adv : Adversary) (t : Term) (row col : Nat) (text : String) (i : Nat)
+    (hnorm : normalize text = text)
+    (hne : t.grid.cells.getD row [] ≠ [])
+    (hlen : (t.grid.cells.getD row []).length = t.grid.size.cols)
+    (hfit : col + putWidth text ≤ t.grid.size.cols)
+    (hi : i < (t.grid.cells.getD row []).length)
+    (hic : i ≠ col)
+    (hit : ¬ (putWidth text = 2 ∧ i = col + 1))
+    (hiL : ¬ (leftCut (t.grid.cells.getD row []) col = true ∧ i + 1 = col))
+    (hiR : ¬ (rightCut (t.grid.cells.getD row []) col (putWidth text) = true ∧
+      i = col + putWidth text)) :
+    getCell ((paintText adv t row col text).grid.cells.getD row []) i =
+      getCell (t.grid.cells.getD row []) i := by
+  have hwidth : putWidth text = 1 ∨ putWidth text = 2 := putWidth_one_or_two text
+  have hfitRow : col + putWidth text ≤ (t.grid.cells.getD row []).length := by
+    rw [hlen]
+    exact hfit
+  rw [paintText_writeRow adv t row col text hnorm hne hlen hfit]
+  exact getCell_writeRow_keep adv (internCluster (internStyle t.tables t.pen).1 text).1
+    (t.grid.cells.getD row []) t.step row col (putWidth text)
+    (internCluster (internStyle t.tables t.pen).1 text).2
+    (internStyle t.tables t.pen).2 i hi hwidth hfitRow hic hit hiL hiR
+
 end Hemoterm
 
 

@@ -343,6 +343,31 @@ theorem writesContinueWalk_append_left (pending rest extra : List Char)
     have hw := writesContinueWalk_cons pending d (ds ++ extra) (by simpa using h)
     simp [Hemoterm.Grapheme.writesContinue.writesContinueWalk, hw.1, ih (pending ++ [d]) hw.2]
 
+theorem writesContinueWalk_prefix (pending : List Char) (xs ys : List Char)
+    (hp : xs.IsPrefix ys)
+    (h : Hemoterm.Grapheme.writesContinue.writesContinueWalk pending ys = true) :
+    Hemoterm.Grapheme.writesContinue.writesContinueWalk pending xs = true := by
+  induction xs generalizing pending ys with
+  | nil => simp [Hemoterm.Grapheme.writesContinue.writesContinueWalk]
+  | cons d ds ih =>
+    cases ys with
+    | nil =>
+      simp [List.IsPrefix] at hp
+    | cons e es =>
+      have he : d = e := (List.cons_prefix_cons.mp hp).1
+      have hds : ds.IsPrefix es := (List.cons_prefix_cons.mp hp).2
+      subst he
+      have hw := writesContinueWalk_cons pending d es h
+      simp [Hemoterm.Grapheme.writesContinue.writesContinueWalk, hw.1]
+      exact ih (pending ++ [d]) es hds hw.2
+
+theorem writesContinue_prefix (c : Char) (xs ys : List Char)
+    (hp : xs.IsPrefix ys)
+    (hw : Hemoterm.Grapheme.writesContinue (c :: ys) = true) :
+    Hemoterm.Grapheme.writesContinue (c :: xs) = true := by
+  simp [writesContinue_cons] at hw ⊢
+  exact writesContinueWalk_prefix [c] xs ys hp hw
+
 theorem writesContinue_dropLast (c : Char) (rest : List Char)
     (hw : Hemoterm.Grapheme.writesContinue (c :: rest) = true)
     (hne : rest ≠ []) :

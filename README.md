@@ -1,4 +1,9 @@
-# hemoterm
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/logo/lockup-dark.svg">
+    <img src="branding/logo/lockup-light.svg" alt="hemoterm" height="64">
+  </picture>
+</h1>
 
 A terminal interface and a small coding agent, written in Blood.
 

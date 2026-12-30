@@ -8,6 +8,7 @@ import Hemoterm.Emit
 import Hemoterm.Proofs.Style
 import Hemoterm.Proofs.Rows
 import Hemoterm.Proofs.Paint
+import Hemoterm.Proofs.Cluster
 import Hemoterm.Proofs.Row
 import Hemoterm.Proofs.Inv
 import Hemoterm.Proofs.PaintCols

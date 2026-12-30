@@ -159,6 +159,7 @@ jobs:
           echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
       - run: node --test docs/check.test.mjs tools/check-license.test.mjs
       - run: node docs/check.mjs
+      - run: node tools/keys.mjs
       - run: node tools/check-license.mjs
 
   # Builds the site on pull requests too, and checks its links.

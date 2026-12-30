@@ -37,6 +37,7 @@ node parity/run.mjs --kind terminals --cases 2000
 node tools/workflow-lint.mjs
 node --test docs/check.test.mjs tools/check-license.test.mjs
 node docs/check.mjs
+node tools/keys.mjs
 node tools/check-license.mjs
 node tools/release.mjs --dry-run --out /tmp/hemoterm-release
 ```

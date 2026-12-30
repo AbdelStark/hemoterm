@@ -655,6 +655,46 @@ theorem internCluster_recovers (base grown : Tables) (glyph : Nat) (text : Strin
     simp at this
     omega
 
+theorem stableCell_of_canonical (tables : Tables) (cell : Cell) (text : String)
+    (hcanonC : clustersCanonical tables = true)
+    (htext : glyphText tables cell.glyph = some text) :
+    stableCell tables cell =
+      match text.toList with
+      | [ch] => stableScalar ch
+      | _ => false := by
+  have hchars : glyphChars tables cell.glyph = text.toList :=
+    glyphChars_of_text tables cell.glyph text htext
+  by_cases hge : cell.glyph ≥ clusterBit
+  · have hget := glyphText_cluster_inv tables cell.glyph text htext hge
+    have hi : cell.glyph - clusterBit < tables.clusters.length := by
+      cases hix : tables.clusters[cell.glyph - clusterBit]? with
+      | none => simp [hix] at hget
+      | some _ => exact (List.getElem?_eq_some_iff.mp hix).1
+    have hmem : cell.glyph - clusterBit ∈ List.range tables.clusters.length :=
+      List.mem_range.mpr hi
+    have hall := (List.all_eq_true.mp hcanonC) _ hmem
+    simp [List.getElem?_eq_getElem hi] at hall
+    have hne1 : text.toList.length ≠ 1 := by
+      have hcell : tables.clusters[cell.glyph - clusterBit] = text := by
+        simpa [List.getElem?_eq_getElem hi] using hget
+      rw [← hcell]
+      exact hall.1
+    simp [stableCell, hge]
+    cases ht : text.toList with
+    | nil => rfl
+    | cons ch rest =>
+      cases rest with
+      | nil =>
+        have : text.toList.length = 1 := by simp [ht]
+        exact (hne1 this).elim
+      | cons _ _ => rfl
+  · have hlt : cell.glyph < clusterBit := Nat.lt_of_not_ge hge
+    have hinv := glyphText_scalar_inv tables cell.glyph text htext hlt
+    have hsing : text.toList = [Char.ofNat cell.glyph] := by
+      rw [hinv.2]
+      simp
+    simp [stableCell, hge, hchars, hsing]
+
 theorem glyphChars_ne_nil (tables : Tables) (cell : Cell)
     (h : cellOk tables cell = true) (ht : cell.kind ≠ .tail) :
     glyphChars tables cell.glyph ≠ [] := by
@@ -969,6 +1009,92 @@ theorem run_writes_cluster_grid (adv : Adversary) (t : Term) (row col : Nat)
     change (Term.run adv t (chars.map Op.write)).grid =
       (paintText adv (Term.run adv t (init.map Op.write)) row col (String.ofList chars)).grid
     rw [hrun, stepOp_write_grid, applyWrite_continue_grid adv _ last hcont, hrowInit, hcolInit,
+      hpendInit, hchars]
+
+theorem applyWrite_start_pos (adv : Adversary) (t : Term) (row col : Nat) (c : Char)
+    (hp : t.pos = .known row col)
+    (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
+    (hcont : Hemoterm.Grapheme.continuesCluster t.pending c = false) :
+    (applyWrite adv t c).pos =
+      (paintText adv t row col (String.singleton c)).pos := by
+  have hrow : t.rowOf = row := rowOf_known t row col hp
+  have hcol : t.colOf adv = col := colOf_known adv t row col hp
+  have hbounds : ¬ (row ≥ t.grid.size.rows ∨ col ≥ t.grid.size.cols) := by
+    omega
+  rw [applyWrite_no_continue adv t c hcont]
+  simp [hrow, hcol, hbounds]
+
+theorem applyWrite_continue_pos (adv : Adversary) (t : Term) (c : Char)
+    (h : Hemoterm.Grapheme.continuesCluster t.pending c = true) :
+    (applyWrite adv t c).pos =
+      (paintText adv t t.clusterRow t.clusterCol (String.ofList (t.pending ++ [c]))).pos := by
+  rw [applyWrite_continue adv t c h]
+
+theorem run_writes_cluster_pos (adv : Adversary) (t : Term) (row col : Nat)
+    (c : Char) (rest : List Char)
+    (hp : t.pos = .known row col)
+    (hr : row < t.grid.size.rows) (hc : col < t.grid.size.cols)
+    (hstart : Hemoterm.Grapheme.continuesCluster t.pending c = false)
+    (hw : Hemoterm.Grapheme.writesContinue (c :: rest) = true) :
+    (Term.run adv t ((c :: rest).map Op.write)).pos =
+      (paintText adv (Term.run adv t ((c :: rest).dropLast.map Op.write)) row col
+        (String.ofList (c :: rest))).pos := by
+  cases rest with
+  | nil =>
+    have hfresh := applyWrite_start_pos adv t row col c hp hr hc hstart
+    have hsing : String.singleton c = String.ofList [c] :=
+      String.singleton_eq_ofList.symm
+    have hrun : Term.run adv t ([c].map Op.write) = t.stepOp adv (.write c) := rfl
+    have hdrop : ([c] : List Char).dropLast = [] := rfl
+    rw [hrun, stepOp_write_pos, hfresh, hdrop]
+    change (paintText adv t row col (String.singleton c)).pos =
+      (paintText adv (Term.run adv t []) row col (String.ofList [c])).pos
+    rw [hsing]
+    rfl
+  | cons d ds =>
+    let chars := c :: d :: ds
+    let init := chars.dropLast
+    let last := chars.getLast (List.cons_ne_nil c (d :: ds))
+    have hchars : chars = init ++ [last] :=
+      (List.dropLast_concat_getLast (List.cons_ne_nil c (d :: ds))).symm
+    have hinit : init = c :: (d :: ds).dropLast := List.dropLast_cons_cons
+    have hdrop := writesContinue_dropLast c (d :: ds) hw (List.cons_ne_nil d ds)
+    have hstate :=
+      run_writes_cluster_state adv t row col c (d :: ds).dropLast hp hr hc hstart (by
+        simpa [List.dropLast_cons_cons] using hdrop)
+    have hwalk : Hemoterm.Grapheme.writesContinue.writesContinueWalk [c] (d :: ds) = true := by
+      simpa [writesContinue_cons] using hw
+    have hlast : last = (d :: ds).getLast (List.cons_ne_nil d ds) := by
+      simp [last, chars]
+    have hsplit : d :: ds = (d :: ds).dropLast ++ [last] := by
+      rw [hlast]
+      exact (List.dropLast_concat_getLast (List.cons_ne_nil d ds)).symm
+    have hcontInit : Hemoterm.Grapheme.continuesCluster init last = true := by
+      have := writesContinueWalk_append_last [c] (d :: ds).dropLast last (by
+        rw [← hsplit]
+        exact hwalk)
+      simpa [hinit, List.cons_append] using this
+    have hpendInit : (Term.run adv t (init.map Op.write)).pending = init := by
+      rw [hinit]
+      exact hstate.1
+    have hrowInit : (Term.run adv t (init.map Op.write)).clusterRow = row := by
+      rw [hinit]
+      exact hstate.2.1
+    have hcolInit : (Term.run adv t (init.map Op.write)).clusterCol = col := by
+      rw [hinit]
+      exact hstate.2.2
+    have hcont :
+        Hemoterm.Grapheme.continuesCluster (Term.run adv t (init.map Op.write)).pending last =
+          true := by
+      rw [hpendInit]
+      exact hcontInit
+    have hrun :
+        Term.run adv t (chars.map Op.write) =
+          (Term.run adv t (init.map Op.write)).stepOp adv (.write last) := by
+      rw [hchars, run_map_write_append_last]
+    change (Term.run adv t (chars.map Op.write)).pos =
+      (paintText adv (Term.run adv t (init.map Op.write)) row col (String.ofList chars)).pos
+    rw [hrun, stepOp_write_pos, applyWrite_continue_pos adv _ last hcont, hrowInit, hcolInit,
       hpendInit, hchars]
 
 theorem paintText_tail (adv : Adversary) (t : Term) (row col : Nat) (text : String)

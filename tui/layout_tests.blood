@@ -1,0 +1,168 @@
+namespace hemoterm.tui
+
+fn layout_test_status(mode: str) -> Status {
+    Status {
+        model: "model-a",
+        tokens_in: 12,
+        tokens_out: 34,
+        branch: "main",
+        fuel_left: Option.Some(9),
+        mode: mode.clone(),
+    }
+}
+
+fn layout_view(mode: str) -> View {
+    View {
+        blocks: Vec.new<Block>(),
+        scroll: ScrollPos.Tail,
+        editor: Editor.new(),
+        overlay: Overlay.None,
+        status: layout_test_status(mode),
+    }
+}
+
+fn layout_test_row(g: Grid, t: Tables, row: u16) -> str {
+    let out = ""
+    let col: u16 = 0
+    while col < g.cols() {
+        let cell = Grid.cell(g, row, col)
+        if cell.kind() == 0 {
+            col = col + 1
+        } else {
+            out.push(glyph_text(t, cell.glyph()))
+            col = col + if cell.kind() == 2 { 2 } else { 1 }
+        }
+    }
+    out
+}
+
+fn layout_trim(text: str) -> str {
+    let end = text.len()
+    while end > 0 && text.byte(end - 1) == 32 { end = end - 1 }
+    text[0..end].clone()
+}
+
+fn layout_dump(g: Grid, t: Tables) -> str {
+    let out = ""
+    for row in 0u16..g.rows() {
+        if row > 0 { out.push("\n") }
+        out.push(layout_trim(layout_test_row(g, t, row)))
+    }
+    out
+}
+
+fn layout_draw(rows: u16, cols: u16, view: View) -> (Grid, Tables, Cursor) {
+    let g = Grid.blank(Size { rows, cols })
+    let t = Tables.empty()
+    let cache = LineCache.new()
+    let (cursor, hint) = draw(view, mut cache, mut g, mut t)
+    assert hint is .None
+    (g, t, cursor)
+}
+
+test "layout too small draws only the size message" {
+    let (g, t, cursor) = layout_draw(5, 19, layout_view("ask"))
+    assert layout_trim(layout_test_row(g, t, 0)) == "terminal too small"
+    assert layout_trim(layout_test_row(g, t, 1)) == ""
+    assert layout_trim(layout_test_row(g, t, 4)) == ""
+    assert !cursor.visible
+    let (short, st, hidden) = layout_draw(4, 20, layout_view("ask"))
+    assert layout_trim(layout_test_row(short, st, 0)) == "terminal too small"
+    assert !hidden.visible
+}
+
+test "layout snapshot at 20x5" {
+    let (g, t, cursor) = layout_draw(5, 20, layout_view("ask"))
+    assert layout_dump(g, t) == "\n\n\n\nmodel-a  main    ask"
+    assert cursor.visible
+    assert cursor.row == 3
+    assert cursor.col == 0
+}
+
+test "layout snapshot at 80x24" {
+    let (g, t, cursor) = layout_draw(24, 80, layout_view("ask"))
+    let dump = layout_dump(g, t)
+    let lines = dump.lines()
+    assert lines.len() == 24
+    for i in 0u64..22 {
+        let .Some(line) = lines.get_view(i) else { assert false }
+        assert line.is_empty()
+    }
+    let .Some(editor) = lines.get_view(22) else { assert false }
+    assert editor.is_empty()
+    let .Some(status) = lines.get_view(23) else { assert false }
+    assert status.starts_with("model-a  12/34  main  fuel 9")
+    assert status.ends_with("ask")
+    assert layout_text_width(layout_test_row(g, t, 23)) == 80
+    assert cursor.row == 22
+}
+
+test "layout snapshot at 160x48" {
+    let (g, t, cursor) = layout_draw(48, 160, layout_view("policy"))
+    let dump = layout_dump(g, t)
+    let lines = dump.lines()
+    assert lines.len() == 48
+    let .Some(status) = lines.get_view(47) else { assert false }
+    assert status.starts_with("model-a  12/34  main  fuel 9")
+    assert status.ends_with("policy")
+    assert cursor.row == 46
+}
+
+test "layout all mode is visible at 20 columns" {
+    let view = View {
+        blocks: Vec.new<Block>(),
+        scroll: ScrollPos.Tail,
+        editor: Editor.new(),
+        overlay: Overlay.None,
+        status: Status {
+            model: "very-long-model-name",
+            tokens_in: 999999,
+            tokens_out: 888888,
+            branch: "feature-branch",
+            fuel_left: Option.Some(50000000),
+            mode: "all",
+        },
+    }
+    let (g, t, _) = layout_draw(5, 20, view)
+    let status = layout_test_row(g, t, 4)
+    assert status.contains("all")
+    assert layout_trim(status).ends_with("all")
+}
+
+test "layout drops fuel before the approval mode" {
+    let (g, t, _) = layout_draw(5, 20, layout_view("ask"))
+    let status = layout_trim(layout_test_row(g, t, 4))
+    assert status.contains("ask")
+    assert !status.contains("fuel")
+    assert !status.contains("12/34")
+}
+
+test "layout editor grows and overlay takes up to half the screen" {
+    let editor = Editor.new()
+    Editor.insert(mut editor, "one\ntwo\nthree")
+    let items = Vec.new<str>()
+    items.push("a")
+    items.push("b")
+    items.push("c")
+    let ranked = Vec.new<u64>()
+    ranked.push(0)
+    ranked.push(1)
+    ranked.push(2)
+    let view = View {
+        blocks: Vec.new<Block>(),
+        scroll: ScrollPos.Tail,
+        editor,
+        overlay: Overlay.Picker { p: Picker { query: "", items, ranked, selected: 0 } },
+        status: layout_test_status("ask"),
+    }
+    let (g, t, cursor) = layout_draw(24, 80, view)
+    assert cursor.row == 22
+    assert layout_trim(layout_test_row(g, t, 15)) == ""
+    assert layout_trim(layout_test_row(g, t, 16)) == ""
+    assert layout_trim(layout_test_row(g, t, 17)) == "a"
+    assert layout_trim(layout_test_row(g, t, 18)) == "b"
+    assert layout_trim(layout_test_row(g, t, 19)) == "c"
+    assert layout_trim(layout_test_row(g, t, 20)) == "one"
+    assert layout_trim(layout_test_row(g, t, 21)) == "two"
+    assert layout_trim(layout_test_row(g, t, 22)) == "three"
+}

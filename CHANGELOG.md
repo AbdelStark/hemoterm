@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Input decoder: `Decoder.feed` and `tick` turn terminal bytes into keys, pastes and query replies.
 - Keymap and slash commands: `keymap`, `Command.parse`, and help text generated into `docs/keys.md`.
 - Prompt editor: cluster-safe insertion, deletion, movement, history, and 1 to 8 row painting.
+- Screen layout: status bar, editor, overlay and transcript regions, with a minimum size message.
 
 ## [0.1.0-alpha.1] - 2026-12-30
 

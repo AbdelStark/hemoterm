@@ -1,0 +1,229 @@
+namespace hemoterm.tui
+
+@derive(Copy, Eq, Show) pub enum Level { Info, Warn, Error }
+@derive(Copy, Eq, Show) pub enum LineSign { Context, Add, Remove, Gap }
+pub struct DiffLine { pub sign: LineSign, pub old_no: u32, pub new_no: u32, pub text: str }
+@derive(Copy, Eq, Show) pub enum ScrollPos { Tail, At { block: u64, line: u64 } }
+
+pub enum Block {
+    User { text: str }
+    Assistant { text: str, done: bool }
+    Tool { card: ToolCard }
+    Notice { level: Level, text: str }
+}
+pub struct ToolCard { pub id: u64, pub title: str, pub status: CardStatus, pub body: CardBody, pub expanded: bool }
+@derive(Copy, Eq, Show) pub enum CardStatus { Waiting, Running, Ok, Failed, Denied, Interrupted }
+pub enum CardBody { Text { text: str }, Diff { hunks: Vec<DiffLine> } }
+
+pub struct Picker { pub query: str, pub items: Vec<str>, pub ranked: Vec<u64>, pub selected: u64 }
+pub struct ApprovePanel { pub title: str, pub lines: Vec<DiffLine>, pub scroll: u64, pub shown_at_ms: u64 }
+/// Picker or approval panel drawn above the editor. `None` leaves the transcript the rest of the screen.
+pub enum Overlay { None, Picker { p: Picker }, Approve { a: ApprovePanel } }
+/// Status bar fields. `mode` stays visible when the bar is too narrow for the rest.
+pub struct Status { pub model: str, pub tokens_in: u64, pub tokens_out: u64, pub branch: str, pub fuel_left: Option<u64>, pub mode: str }
+/// Whole screen state passed to `draw`.
+pub struct View { pub blocks: Vec<Block>, pub scroll: ScrollPos, pub editor: Editor, pub overlay: Overlay, pub status: Status }
+/// Laid-out transcript lines. Entries stay private until transcript rendering lands.
+pub struct LineCache { priv entries: Vec<CachedBlock> }
+priv struct CachedBlock { priv block: u64, priv width: u16, priv rev: u64, priv lines: Vec<str> }
+
+priv const MIN_COLS: u16 = 20
+priv const MIN_ROWS: u16 = 5
+priv const TOO_SMALL: str = "terminal too small"
+
+/// Empty line cache. Transcript layout fills it later.
+pub fn LineCache.new() -> LineCache {
+    LineCache { entries: Vec.new<CachedBlock>() }
+}
+
+/// Draws the whole view and says where the cursor goes and how far the transcript scrolled.
+/// Below 20 columns or 5 rows, only "terminal too small" is drawn and the cursor is hidden.
+pub fn draw(v: View, mut cache: LineCache, mut g: Grid, mut t: Tables) -> (Cursor, Option<Scroll>) {
+    layout_clear(mut g, mut t)
+    let rows = g.rows()
+    let cols = g.cols()
+    if cols < MIN_COLS || rows < MIN_ROWS {
+        let _ = Grid.put(mut g, mut t, 0, 0, cols, TOO_SMALL, default_style())
+        return (Cursor { row: 0, col: 0, visible: false }, Option.None)
+    }
+    let regions = layout_regions(rows, Editor.rows(v.editor, cols), layout_overlay_want(v.overlay))
+    layout_overlay(v.overlay, mut g, mut t, regions.transcript, regions.overlay, cols)
+    let editor_top = regions.transcript + regions.overlay
+    let cursor = editor_paint_cap(v.editor, mut g, mut t, editor_top, cols, regions.editor)
+    layout_status(v.status, mut g, mut t, rows - 1, cols)
+    (cursor, Option.None)
+}
+
+@derive(Copy) priv struct LayoutRegions { transcript: u16, overlay: u16, editor: u16 }
+
+priv fn layout_clear(mut g: Grid, mut t: Tables) {
+    let style = default_style()
+    for row in 0u16..g.rows() {
+        Grid.fill(mut g, mut t, row, 0, g.cols(), style)
+    }
+}
+
+priv fn layout_overlay_want(overlay: Overlay) -> u16 {
+    if overlay is .None { return 0 }
+    if overlay is .Picker(p) {
+        let n = if p.ranked.len() > 0 { p.ranked.len() } else { p.items.len() }
+        return layout_cap_u16(1 + n)
+    }
+    if overlay is .Approve(a) { return layout_cap_u16(1 + a.lines.len()) }
+    0
+}
+
+priv fn layout_cap_u16(n: u64) -> u16 {
+    if n > 512 { 512 } else { n.to_u16() }
+}
+
+priv fn layout_regions(rows: u16, editor_want: u16, overlay_want: u16) -> LayoutRegions {
+    let half = rows / 2
+    let overlay = if overlay_want > half { half } else { overlay_want }
+    let editor = if editor_want < 1 { 1 } else { editor_want }
+    let room = rows - 2
+    if editor + overlay > room {
+        if overlay > 0 {
+            let max_overlay = room - 1
+            if overlay > max_overlay { overlay = max_overlay }
+        }
+        editor = room - overlay
+        if editor < 1 { editor = 1 }
+    }
+    LayoutRegions { transcript: rows - 1 - editor - overlay, overlay, editor }
+}
+
+priv fn layout_overlay(overlay: Overlay, mut g: Grid, mut t: Tables, top: u16, height: u16, cols: u16) {
+    if height == 0 { return }
+    if overlay is .Picker(p) {
+        layout_overlay_line(mut g, mut t, top, cols, p.query)
+        let n = if p.ranked.len() > 0 { p.ranked.len() } else { p.items.len() }
+        let i: u64 = 0
+        while i < n && i + 1 < height.to_u64() {
+            let text = layout_picker_item(p, i)
+            layout_overlay_line(mut g, mut t, top + (i + 1).to_u16(), cols, text)
+            i = i + 1
+        }
+        return
+    }
+    if overlay is .Approve(a) {
+        layout_overlay_line(mut g, mut t, top, cols, a.title)
+        let i: u64 = 0
+        while i < a.lines.len() && i + 1 < height.to_u64() {
+            let .Some(line) = a.lines.get_view(i) else { break }
+            layout_overlay_line(mut g, mut t, top + (i + 1).to_u16(), cols, line.text)
+            i = i + 1
+        }
+    }
+}
+
+priv fn layout_picker_item(p: Picker, i: u64) -> str {
+    if p.ranked.len() > 0 {
+        let .Some(ix) = p.ranked.get_cloned(i) else { return "" }
+        let .Some(item) = p.items.get_cloned(ix) else { return "" }
+        return item
+    }
+    let .Some(item) = p.items.get_cloned(i) else { return "" }
+    item
+}
+
+priv fn layout_overlay_line(mut g: Grid, mut t: Tables, row: u16, cols: u16, text: str) {
+    if row >= g.rows() { return }
+    let _ = Grid.put(mut g, mut t, row, 0, cols, text, default_style())
+}
+
+priv fn layout_status(status: Status, mut g: Grid, mut t: Tables, row: u16, cols: u16) {
+    let bar = Style { fg: Color.Default, bg: Color.Default, attrs: 16 }
+    Grid.fill(mut g, mut t, row, 0, cols, bar)
+    let mode = layout_clip(status.mode, cols)
+    let mode_w = layout_text_width(mode)
+    if mode_w >= cols.to_u64() {
+        let _ = Grid.put(mut g, mut t, row, 0, cols, mode, bar)
+        return
+    }
+    let mode_cols = mode_w.to_u16()
+    let room = cols - mode_cols
+    let left = layout_left(status, room)
+    if !left.is_empty() {
+        let _ = Grid.put(mut g, mut t, row, 0, room, left, bar)
+    }
+    let _ = Grid.put(mut g, mut t, row, cols - mode_cols, cols, mode, bar)
+}
+
+priv fn layout_left(status: Status, room: u16) -> str {
+    let keep_model = true
+    let keep_tokens = true
+    let keep_branch = true
+    let keep_fuel = true
+    let text = layout_join(status, keep_model, keep_tokens, keep_branch, keep_fuel)
+    if layout_fits(text, room) { return text }
+    keep_fuel = false
+    text = layout_join(status, keep_model, keep_tokens, keep_branch, keep_fuel)
+    if layout_fits(text, room) { return text }
+    keep_tokens = false
+    text = layout_join(status, keep_model, keep_tokens, keep_branch, keep_fuel)
+    if layout_fits(text, room) { return text }
+    keep_model = false
+    text = layout_join(status, keep_model, keep_tokens, keep_branch, keep_fuel)
+    if layout_fits(text, room) { return text }
+    keep_branch = false
+    layout_join(status, keep_model, keep_tokens, keep_branch, keep_fuel)
+}
+
+priv fn layout_fits(text: str, room: u16) -> bool {
+    if text.is_empty() { return true }
+    layout_text_width(text) + 1 <= room.to_u64()
+}
+
+priv fn layout_join(status: Status, keep_model: bool, keep_tokens: bool, keep_branch: bool, keep_fuel: bool) -> str {
+    let out = ""
+    if keep_model && !status.model.is_empty() { layout_add(mut out, status.model) }
+    if keep_tokens {
+        let tokens = ""
+        std.text.push_u64(mut tokens, status.tokens_in)
+        tokens.push("/")
+        std.text.push_u64(mut tokens, status.tokens_out)
+        layout_add(mut out, tokens)
+    }
+    if keep_branch && !status.branch.is_empty() { layout_add(mut out, status.branch) }
+    if keep_fuel {
+        if status.fuel_left is .Some(n) {
+            let fuel = "fuel "
+            std.text.push_u64(mut fuel, n)
+            layout_add(mut out, fuel)
+        }
+    }
+    out
+}
+
+priv fn layout_add(mut out: str, part: str) {
+    if !out.is_empty() { out.push("  ") }
+    out.push(part)
+}
+
+priv fn layout_text_width(text: str) -> u64 {
+    let w: u64 = 0
+    let p: u64 = 0
+    while p < text.len() {
+        let end = std.text.next_grapheme(text, p)
+        w = w + cluster_width(text[p..end].clone()).to_u64()
+        p = end
+    }
+    w
+}
+
+priv fn layout_clip(text: str, cols: u16) -> str {
+    let out = ""
+    let w: u64 = 0
+    let p: u64 = 0
+    while p < text.len() {
+        let end = std.text.next_grapheme(text, p)
+        let piece = text[p..end].clone()
+        let cw = cluster_width(piece).to_u64()
+        if w + cw > cols.to_u64() { break }
+        out.push(piece)
+        w = w + cw
+        p = end
+    }
+    out
+}

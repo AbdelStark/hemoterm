@@ -13,7 +13,7 @@ blood toolchain install 0.0.28
 blood check
 blood lint
 blood test
-node parity/check-refusals.mjs
+node parity/refused.mjs
 ```
 
 `BLOOD_TOOLCHAIN=0.0.28` selects the same compiler if a default toolchain is already installed.

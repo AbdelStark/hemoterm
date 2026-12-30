@@ -1,0 +1,72 @@
+namespace fx
+
+@derive(Copy, Eq, Show) pub enum LogError { Full, Io { code: i32 } }
+@derive(Copy, Eq, Show) pub enum CommitError { Conflict, Io { code: i32 } }
+@derive(Copy, Eq, Show) pub enum ProcError { Denied, Io { code: i32 } }
+@derive(Copy, Eq, Show) pub enum Verdict { Approve, Deny, Ask }
+@derive(Copy, Eq, Show) pub enum Reap { Wait, Kill }
+@derive(Copy, Eq, Show) pub enum ChildPoll { Pending, Output { bytes: u64 }, Exited { code: i32 } }
+@derive(Eq, Show) pub enum StreamEvent { Pending, Text { delta: str }, Done, Failed { code: u16 } }
+@derive(Copy, Eq, Show) pub enum Event { Key { code: u32 }, Tick { now_ms: u64 }, Quit }
+
+/// A patch whose intent record is durable. Only `log_intent` creates one.
+pub linear struct LoggedPatch { priv patch: fx.tx.Patch, priv intent: u64 }
+
+pub service SessionLog { fn append(kind: u8, body: [u8]) -> u64 fails { LogError } }
+pub service LlmStream {
+    fn open(request: [u8]) -> u64 fails { LogError }
+    fn poll(id: u64) -> StreamEvent
+    fn cancel(id: u64)
+}
+pub service ToolExec {
+    fn commit(move p: LoggedPatch) -> u64 fails { CommitError }
+    fn spawn(command: str) -> fx.tx.ChildHandle fails { ProcError }
+    fn poll(h: fx.tx.ChildHandle, mut out: Vec<u8>) -> ChildPoll
+    fn reap(move h: fx.tx.ChildHandle, how: Reap) -> i32
+}
+pub service Approval { fn decide(p: fx.tx.Patch) -> Verdict }
+pub service Render { fn present(bytes: [u8]) }
+
+pub fn log_intent(move p: fx.tx.PendingPatch) -> LoggedPatch needs { SessionLog } fails { LogError } {
+    let (patch, inverse) = fx.tx.PendingPatch.into_parts(move p)
+    let intent = SessionLog.append(1, inverse.path)?
+    LoggedPatch { patch: move patch, intent }
+}
+pub fn LoggedPatch.into_patch(move p: LoggedPatch) -> fx.tx.Patch { let LoggedPatch { patch, intent: _ } = move p; move patch }
+
+/// Linear because it may hold a pending patch and a running child.
+pub linear struct App { priv awaiting: Option<fx.tx.PendingPatch>, priv child: Option<fx.tx.ChildHandle>, priv frames: u64 }
+pub fn App.new() -> App { App { awaiting: .None, child: .None, frames: 0 } }
+
+fn settle(move p: fx.tx.PendingPatch, ok: bool) -> bool needs { SessionLog, ToolExec } {
+    if !ok { fx.tx.PendingPatch.discard(move p); return false }
+    try { let logged = log_intent(move p)?; let _ = ToolExec.commit(move logged)?; true } catch { _ => false }
+}
+pub fn App.offer(mut a: App, move p: fx.tx.PendingPatch) needs { SessionLog, ToolExec, Approval } {
+    match Approval.decide(fx.tx.PendingPatch.patch(p)) {
+        .Approve => { let _ = settle(move p, true) }
+        .Deny => { let _ = settle(move p, false) }
+        .Ask => {
+            let old = std.mem.replace(mut a.awaiting, Option.Some(move p))
+            if move old is .Some(q) { fx.tx.PendingPatch.discard(move q) }
+        }
+    }
+}
+pub fn App.step(mut a: App, ev: Event) needs { LlmStream, ToolExec, SessionLog, Approval, Render } {
+    match ev {
+        .Key { code } => {
+            let held = std.mem.replace(mut a.awaiting, Option.None)
+            if move held is .Some(p) { let _ = settle(move p, code == 121) }
+        }
+        .Tick { .. } => { let _ = LlmStream.poll(0) }
+        .Quit => {}
+    }
+    a.frames += 1
+    Render.present(b"\x1b[H")
+}
+/// Rolls back the pending patch and kills the child.
+pub fn App.close(move a: App) needs { ToolExec } {
+    let App { awaiting, child, frames: _ } = move a
+    if move awaiting is .Some(p) { fx.tx.PendingPatch.discard(move p) }
+    if move child is .Some(h) { let _ = ToolExec.reap(move h, .Kill) }
+}

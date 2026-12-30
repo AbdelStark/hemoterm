@@ -1,0 +1,16 @@
+namespace refused
+pub fn drops_patch(move p: fx.tx.PendingPatch) -> u64 { 1 }
+pub fn drops_child(move h: fx.tx.ChildHandle) -> u64 { 1 }
+pub fn drops_on_error(move p: fx.tx.PendingPatch, n: u64) -> u64 needs { fx.SessionLog } fails { fx.LogError } {
+    let at = fx.SessionLog.append(0, b"")?
+    fx.tx.PendingPatch.discard(move p)
+    at
+}
+pub fn reaps_twice(move h: fx.tx.ChildHandle) needs { fx.ToolExec } { let _ = fx.ToolExec.reap(move h, .Kill); let _ = fx.ToolExec.reap(move h, .Kill) }
+pub fn commits_unlogged(move p: fx.tx.PendingPatch) needs { fx.ToolExec } { let _ = fx.ToolExec.commit(move p) ?? 0 }
+pub fn forges_logged(move patch: fx.tx.Patch) -> fx.LoggedPatch { fx.LoggedPatch { patch, intent: 0 } }
+pub fn forges_pending(move patch: fx.tx.Patch, move inverse: fx.tx.Patch) -> fx.tx.PendingPatch { fx.tx.PendingPatch { patch, inverse } }
+pub fn hidden_render() { fx.Render.present(b"x") }
+pub fn drops_app(move a: fx.App) -> u64 { 1 }
+pub fn ambient_stdout() { provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln("x") } }
+pub fn unsafe_code() { provide { std.Unsafe } { } }

@@ -29,6 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Workspace paths: `RelPath` holds a relative path that cannot name anything outside the workspace, and refuses changes under `.git`.
 - Patches: `stage_write` and `stage_edit` compute an exact change in memory as a linear `PendingPatch`, with an exact inverse. Nothing writes to the disk yet.
 - Line diffs: `diff_lines` gives hunks with three lines of context, and says when a final newline is missing. Work is bounded, and a diff that would exceed the bound shows the rest as removed and added.
+- File store service with an in-memory layer, and a layer that fails or crashes at a chosen operation.
 
 ### Fixed
 

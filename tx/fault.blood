@@ -1,0 +1,41 @@
+namespace hemoterm.tx
+
+@derive(Copy, Eq, Show) pub enum Fault {
+    None
+    /// The operation fails and has no effect.
+    Error
+    /// The process stops before or after the operation takes effect.
+    Crash { applied: bool }
+}
+
+/// Puts one fault at operation `at`, counted from 0 over every layer that shares the plan.
+pub linear struct FaultPlan { priv state: std.sync.Shared<std.sync.Mutex<FaultState>> }
+
+@derive(Copy) priv struct FaultState { priv at: u64, priv fault: Fault, priv seen: u64 }
+
+pub fn FaultPlan.new(at: u64, fault: Fault) -> FaultPlan {
+    FaultPlan { state: std.sync.Shared.new_mutex<FaultState>(FaultState { at, fault, seen: 0 }) }
+}
+
+pub fn FaultPlan.close(move p: FaultPlan) {
+    let FaultPlan { state } = move p
+    std.sync.Shared.release_mutex(move state)
+}
+
+/// Counts one operation and says what happens to it. After a crash, nothing takes effect.
+pub fn FaultPlan.next(p: FaultPlan) -> Fault {
+    std.sync.Shared.with_mutex(p.state) { mut s =>
+        let n = s.seen
+        s.seen = n + 1
+        if n == s.at { s.fault } else if n > s.at && s.fault is .Crash { .. } { Fault.Crash { applied: false } } else { Fault.None }
+    }
+}
+
+/// Operations so far. The fault has happened if this is more than `at`.
+pub fn FaultPlan.seen(p: FaultPlan) -> u64 {
+    std.sync.Shared.with_mutex(p.state) { mut s => s.seen }
+}
+
+pub fn Fault.takes_effect(f: Fault) -> bool {
+    f is .None | .Crash { applied: true }
+}

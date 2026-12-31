@@ -1,0 +1,204 @@
+namespace hemoterm.tx
+
+/// A workspace in memory. It outlives the layer, so a test can stop at a crash and open the same files again.
+pub linear struct MemoryFiles { priv state: std.sync.Shared<std.sync.Mutex<MemoryTree>> }
+
+/// A link names its target from the workspace root. `None` is a target outside it.
+priv enum MemoryNode { File { image: FileImage }, Dir, Link { target: Option<RelPath> } }
+priv struct MemoryEntry { priv path: str, priv node: MemoryNode }
+priv struct MemoryTree { priv entries: Vec<MemoryEntry>, priv temps: u64 }
+
+priv const DEFAULT_MODE: u32 = 0o644
+priv const MAX_LINKS: u64 = 8
+priv const NOT_A_DIRECTORY: i32 = 20
+
+pub fn MemoryFiles.new() -> MemoryFiles {
+    MemoryFiles { state: std.sync.Shared.new_mutex<MemoryTree>(MemoryTree { entries: [], temps: 0 }) }
+}
+
+pub fn MemoryFiles.close(move f: MemoryFiles) {
+    let MemoryFiles { state } = move f
+    std.sync.Shared.release_mutex(move state)
+}
+
+/// Creates or replaces what is at `path`, with its parents.
+pub fn MemoryFiles.put_file(f: MemoryFiles, path: RelPath, bytes: [u8], mode: u32) fails { StoreError } {
+    let node = MemoryNode.File { image: FileImage { bytes: bytes.to_vec(), mode } }
+    std.sync.Shared.with_mutex(f.state) { mut t => tree_put(mut t, path, node.clone())? }
+}
+
+/// Like `put_file`, for a symbolic link.
+pub fn MemoryFiles.put_link(f: MemoryFiles, path: RelPath, target: Option<RelPath>) fails { StoreError } {
+    let node = MemoryNode.Link { target: target.clone() }
+    std.sync.Shared.with_mutex(f.state) { mut t => tree_put(mut t, path, node.clone())? }
+}
+
+/// One line for each path with its kind, mode and content, sorted. Equal text means equal workspaces.
+pub fn MemoryFiles.listing(f: MemoryFiles) -> str {
+    let lines = std.sync.Shared.with_mutex(f.state) { mut t => [entry_line(e) for e in t.entries] }
+    lines.sort()
+    let out = ""
+    for line in lines { out.push("$line\n") }
+    out
+}
+
+pub layer Store.Memory(files: view MemoryFiles): Store {
+    pub fn load(path: RelPath, max: u64) -> Option<FileImage> fails { StoreError } {
+        std.sync.Shared.with_mutex(files.state) { mut t => tree_load(t, path, max)? }
+    }
+    pub fn write_temp(path: RelPath, bytes: [u8], mode: Option<u32>) -> TempName fails { StoreError } {
+        std.sync.Shared.with_mutex(files.state) { mut t => tree_write_temp(mut t, path, bytes, mode ?? DEFAULT_MODE)? }
+    }
+    pub fn publish(temp: TempName, path: RelPath) fails { StoreError } {
+        std.sync.Shared.with_mutex(files.state) { mut t => tree_publish(mut t, temp, path)? }
+    }
+    pub fn unlink(path: RelPath) fails { StoreError } {
+        std.sync.Shared.with_mutex(files.state) { mut t => tree_unlink(mut t, path)? }
+    }
+    pub fn drop_temp(temp: TempName) {
+        std.sync.Shared.with_mutex(files.state) { mut t => tree_remove(mut t, temp.text) }
+    }
+    pub fn missing_parents(path: RelPath) -> u8 fails { StoreError } {
+        std.sync.Shared.with_mutex(files.state) { mut t => tree_missing(t, path)?.len().to_u8() }
+    }
+    pub fn make_parents(path: RelPath) -> u8 fails { StoreError } {
+        std.sync.Shared.with_mutex(files.state) { mut t => tree_make_parents(mut t, path)? }
+    }
+    pub fn remove_parents(path: RelPath, count: u8) {
+        std.sync.Shared.with_mutex(files.state) { mut t => tree_remove_parents(mut t, path, count) }
+    }
+    pub fn list_temps() -> Vec<TempName> fails { StoreError } {
+        std.sync.Shared.with_mutex(files.state) { mut t => [TempName { text: e.path.clone() } for e in t.entries if is_temp(e.path)] }
+    }
+}
+
+priv fn tree_find(t: MemoryTree, path: str) -> Option<u64> {
+    for i in 0u64..t.entries.len() { if t.entries[i].path == path { return Option.Some(i) } }
+    Option.None
+}
+
+priv fn tree_remove(mut t: MemoryTree, path: str) {
+    t.entries.retain { e => e.path != path }
+}
+
+/// The parents of `path`, nearest first.
+priv fn parents(path: RelPath) -> Vec<str> {
+    let out = Vec.new<str>()
+    let i = path.text.len()
+    while i > 0 {
+        i = i - 1
+        if path.text.byte(i) == '/' { out.push(path.text[0..i].clone()) }
+    }
+    out
+}
+
+/// The parents that do not exist, nearest first. Fails if one is not a directory, or if there are more than 255.
+priv fn tree_missing(t: MemoryTree, path: RelPath) -> Vec<str> fails { StoreError } {
+    let out = Vec.new<str>()
+    for dir in parents(path) {
+        let .Some(i) = tree_find(t, dir) else {
+            out.push(dir.clone())
+            continue
+        }
+        match t.entries[i].node {
+            .Dir => {}
+            .File { .. } => fail .Io { code: NOT_A_DIRECTORY },
+            .Link { .. } => fail .Symlink,
+        }
+    }
+    if out.len() > 255 { fail .Denied }
+    out
+}
+
+priv fn tree_make_parents(mut t: MemoryTree, path: RelPath) -> u8 fails { StoreError } {
+    let missing = tree_missing(t, path)?
+    for dir in missing { t.entries.push(MemoryEntry { path: dir.clone(), node: MemoryNode.Dir }) }
+    missing.len().to_u8()
+}
+
+priv fn tree_remove_parents(mut t: MemoryTree, path: RelPath, count: u8) {
+    let dirs = parents(path)
+    for k in 0u64..std.num.min(count.to_u64(), dirs.len()) {
+        let inside = "${dirs[k]}/"
+        let used = false
+        for e in t.entries { if e.path.starts_with(inside) { used = true } }
+        if used { return }
+        tree_remove(mut t, dirs[k])
+    }
+}
+
+priv fn tree_put(mut t: MemoryTree, path: RelPath, move node: MemoryNode) fails { StoreError } {
+    let _ = tree_make_parents(mut t, path)?
+    tree_remove(mut t, path.text)
+    t.entries.push(MemoryEntry { path: path.text.clone(), node })
+}
+
+priv fn tree_load(t: MemoryTree, path: RelPath, max: u64) -> Option<FileImage> fails { StoreError } {
+    let at = path.clone()
+    for hop in 0u64..MAX_LINKS {
+        let _ = hop
+        if tree_missing(t, at)?.len() > 0 { return Option.None }
+        let .Some(i) = tree_find(t, at.text) else { return Option.None }
+        match t.entries[i].node {
+            .Dir => fail .IsDir,
+            .File { image } => {
+                let n = if image.bytes.len() > max { max + 1 } else { image.bytes.len() }
+                return Option.Some(FileImage { bytes: image.bytes.view_of()[0..n].to_vec(), mode: image.mode })
+            }
+            .Link { target } => {
+                let .Some(next) = target else { fail .Outside }
+                at = next.clone()
+            }
+        }
+    }
+    fail .Symlink
+}
+
+/// Checks that a file at `path` can be replaced or created. Returns whether it exists.
+priv fn tree_check_change(t: MemoryTree, path: RelPath) -> bool fails { StoreError } {
+    if tree_missing(t, path)?.len() > 0 { fail .NotFound }
+    let .Some(i) = tree_find(t, path.text) else { return false }
+    match t.entries[i].node {
+        .File { .. } => true,
+        .Dir => fail .IsDir,
+        .Link { .. } => fail .Symlink,
+    }
+}
+
+priv fn tree_write_temp(mut t: MemoryTree, path: RelPath, bytes: [u8], mode: u32) -> TempName fails { StoreError } {
+    let _ = tree_check_change(t, path)?
+    let dirs = parents(path)
+    let name = ".hemoterm-${t.temps}-memory.tmp"
+    let text = if dirs.is_empty() { name } else { "${dirs[0]}/$name" }
+    t.temps = t.temps + 1
+    t.entries.push(MemoryEntry { path: text.clone(), node: MemoryNode.File { image: FileImage { bytes: bytes.to_vec(), mode } } })
+    TempName { text }
+}
+
+priv fn tree_publish(mut t: MemoryTree, temp: TempName, path: RelPath) fails { StoreError } {
+    let _ = tree_check_change(t, path)?
+    if tree_find(t, temp.text) is .None { fail .NotFound }
+    tree_remove(mut t, path.text)
+    let .Some(i) = tree_find(t, temp.text) else { fail .NotFound }
+    t.entries[i].path = path.text.clone()
+}
+
+priv fn tree_unlink(mut t: MemoryTree, path: RelPath) fails { StoreError } {
+    if !tree_check_change(t, path)? { fail .NotFound }
+    tree_remove(mut t, path.text)
+}
+
+priv fn is_temp(path: str) -> bool {
+    let start: u64 = 0
+    for i in 0u64..path.len() { if path.byte(i) == '/' { start = i + 1 } }
+    let name = path[start..path.len()]
+    name.starts_with(".hemoterm-") && name.ends_with(".tmp")
+}
+
+priv fn entry_line(e: MemoryEntry) -> str {
+    match e.node {
+        .Dir => "${e.path}/",
+        .File { image } => "${e.path} ${image.mode} ${std.enc.hex_str(image.bytes.view_of())}",
+        .Link { target } => if target is .Some(to) { "${e.path} -> ${to.text}" } else { "${e.path} -> outside" },
+    }
+}

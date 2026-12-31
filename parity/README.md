@@ -24,6 +24,7 @@ node parity/run.mjs --kind patch --cases 1000
 node parity/run.mjs --kind patch --cases 1000 --target wasm
 node parity/run.mjs --kind session --cases 200
 node parity/run.mjs --kind session --cases 200 --target wasm
+node parity/run.mjs --kind crash --cases 1000
 ```
 
 The runner prints the seed. Repeat a failure with the same seed:
@@ -33,6 +34,8 @@ node parity/run.mjs --kind diff --cases 2000 --seed SEED
 ```
 
 A mismatch prints the seed, the case, the first differing byte, the cell when the cursor is known, and the decoded operations around that byte. For a patch or a session it prints the seed, the case with its outputs, and the output that differs.
+
+`--kind crash` runs sequences of changes on the file store and the log in memory. Operations crash or fail at random, and after each restart the file and the log have to agree. `blood test hemoterm.parity -k crash` also crashes 200 changes at every operation.
 
 ## Mutants
 

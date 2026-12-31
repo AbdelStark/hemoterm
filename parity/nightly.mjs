@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 
 // Nightly volumes of RFC-0015. A run keeps its cases in memory, so each volume is split.
 const VOLUMES = {
-  native: { diff: 200_000, terminals: 200_000, patch: 50_000, session: 5_000 },
+  native: { diff: 200_000, terminals: 200_000, patch: 50_000, session: 5_000, crash: 10_000 },
   wasm: { diff: 200_000, patch: 50_000, session: 5_000 },
 };
 const CHUNK = 10_000;

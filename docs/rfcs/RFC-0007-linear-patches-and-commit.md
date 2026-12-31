@@ -61,7 +61,7 @@ namespace hemoterm.session
 
 /// A patch whose intent record is durable. Only `log_intent` creates one.
 pub linear struct LoggedPatch { priv patch: hemoterm.tx.Patch, priv intent: u64 }
-pub fn log_intent(move p: hemoterm.tx.PendingPatch, call: str, reverts: Option<u64>) -> LoggedPatch
+pub fn log_intent(move p: hemoterm.tx.PendingPatch, call: str, reverts: Option<u64>, t_ms: u64) -> LoggedPatch
     needs { SessionLog } fails { LogError }
 pub fn LoggedPatch.intent(p: LoggedPatch) -> u64
 /// For `ToolExec` layers only.
@@ -105,11 +105,11 @@ After `unlink`, and after a failure that leaves no file at the path, `remove_par
 
 A failure in steps 2 to 5 drops the temporary file, and the App appends `abort` with the reason. An error from step 5 leaves the result unknown, so the file is loaded once more and the outcome recorded from its digest.
 
-Temporary files are named `.hemoterm-<intent>-<session prefix>.tmp` in the target's directory. Replacement keeps the permission bits of the old file. A new file gets mode 0644 reduced by the umask; the native layer sets it explicitly, because the standard library's durable write creates files with 0600.
+Temporary files are named `.hemoterm-<n>-<session prefix>.tmp` in the target's directory, where `<n>` counts the temporary files of the process. Replacement keeps the permission bits of the old file. A new file gets mode 0644 reduced by the umask; the native layer sets it explicitly, because the standard library's durable write creates files with 0600.
 
 ### Recovery
 
-On opening a session, for each `intent` without `commit` or `abort`:
+On opening a session, all temporary files with this session's prefix are removed first, because one of them may be in a directory that the change made. Then, for each `intent` without `commit` or `abort`:
 
 | Current file | Action |
 |---|---|
@@ -117,7 +117,7 @@ On opening a session, for each `intent` without `commit` or `abort`:
 | Digest equals `pre` | Append `abort` with reason `crash` |
 | Anything else | Append `abort` with reason `unknown`; keep the inverse; show a notice naming the file |
 
-If `pre` equals `post`, no patch is staged in the first place. If the file is absent afterwards, `remove_parents` runs with the `made_dirs` of the patch. Then all temporary files with this session's prefix are removed. Running recovery twice changes nothing further.
+If `pre` equals `post`, no patch is staged in the first place. If the file is absent, `remove_parents` runs with the `made_dirs` of the patch before the record is appended, so a crash in between repeats it. Running recovery twice changes nothing further.
 
 ### Undo
 

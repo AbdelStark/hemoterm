@@ -31,7 +31,8 @@ PRD section 2 asks for an append-only tree that supports `/tree` and `/fork` wit
 namespace hemoterm.session
 
 pub service SessionLog {
-    /// Appends one record and returns its id. `Sync` returns after the bytes are durable.
+    /// Appends one record below the head and returns its id. `record.parent` is ignored.
+    /// `Sync` returns after the bytes are durable.
     fn append(record: Record, durability: Durability) -> u64 fails { LogError }
 }
 @derive(Copy, Eq, Show) pub enum Durability { Buffered, Sync }

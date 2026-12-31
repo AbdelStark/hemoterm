@@ -70,8 +70,8 @@ Opening a session runs these steps in order, and each is safe to repeat:
 1. Take the lock.
 2. Cut a torn tail and keep its bytes.
 3. Verify the chain. Stop at read-only if it is broken.
-4. Close open intents by comparing digests ([RFC-0007](../rfcs/RFC-0007-linear-patches-and-commit.md#recovery)).
-5. Add results for interrupted tool calls.
-6. Remove temporary files of this session.
+4. Remove temporary files of this session.
+5. Close open intents by comparing digests ([RFC-0007](../rfcs/RFC-0007-linear-patches-and-commit.md#recovery)).
+6. Add results for interrupted tool calls.
 
 A read-only session can be viewed and verified. It accepts no prompts.

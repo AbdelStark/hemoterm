@@ -1,0 +1,191 @@
+namespace hemoterm.session
+
+@derive(Copy, Eq, Show) pub enum LoadError { Schema, Empty }
+/// `at` is the length of the good part. `line` counts from 1, and the records before it are loaded.
+@derive(Copy, Eq, Show) pub enum LoadState { Clean, TornTail { at: u64 }, ReadOnly { line: u64 } }
+pub struct Loaded { pub tree: Tree, pub state: LoadState }
+
+/// The structure of a log without its texts. Records are only added, so the path of a node never changes.
+pub struct Tree {
+    priv nodes: Vec<NodeMeta>
+    priv head: Option<u64>
+    priv branches: Vec<BranchName>
+    /// The name of the last fork, until its first node arrives.
+    priv forked: Option<str>
+    priv chain: [u8; 32]
+    priv bytes: u64
+}
+
+@derive(Copy) priv struct NodeMeta { priv parent: Option<u64>, priv offset: u64, priv is_node: bool, priv has_next: bool, priv edit: EditMeta }
+/// What undo needs from a record.
+@derive(Copy) priv enum EditMeta { None, Intent { reverts: Option<u64> }, Commit { intent: u64 } }
+/// `node` is the first node of the branch.
+priv struct BranchName { priv node: u64, priv name: str }
+
+pub fn Tree.new() -> Tree {
+    Tree { nodes: [], head: .None, branches: [], forked: .None, chain: NO_CHAIN, bytes: 0 }
+}
+
+/// How many records there are, which is also the id of the next one.
+pub fn Tree.len(t: Tree) -> u64 {
+    t.nodes.len()
+}
+
+pub fn Tree.head(t: Tree) -> Option<u64> {
+    t.head
+}
+
+/// The chain value of the last record.
+pub fn Tree.chain(t: Tree) -> [u8; 32] {
+    t.chain
+}
+
+/// Where the line of record `id` starts in the log.
+pub fn Tree.offset(t: Tree, id: u64) -> u64 {
+    t.nodes[id].offset
+}
+
+/// Adds a record below the head, and returns its line. `r.parent` is ignored.
+pub fn Tree.append(mut t: Tree, r: Record) -> Vec<u8> {
+    let placed = Record { parent: t.head, ..r.clone() }
+    let (line, chain) = write_line(placed, t.nodes.len(), t.chain)
+    tree_add(mut t, placed, line.len(), chain)
+    line
+}
+
+/// Reads a log. It stops at the first line that it cannot accept.
+/// A bad last line is a torn tail, except that an unknown kind may come from a newer version.
+/// Fails with `Empty` without any bytes, and with `Schema` if the first record is not a `session`.
+pub fn load(bytes: [u8]) -> Loaded fails { LoadError } {
+    if bytes.is_empty() { fail .Empty }
+    let tree = Tree.new()
+    while tree.bytes < bytes.len() {
+        let start = tree.bytes
+        let end = std.bytes.find_byte(bytes, start, bytes.len(), '\n')
+        if end == bytes.len() { return Loaded { tree, state: .TornTail { at: start } } }
+        let number = tree.nodes.len() + 1
+        let parsed = try parse_line(bytes[start..end], tree.nodes.len(), tree.chain)
+        let problem = match parsed {
+            .Err(e) => Option.Some(e),
+            .Ok((record, _)) => if record.parent != tree.head { Option.Some(LineError.Parent) } else { Option.None<LineError> },
+        }
+        if problem is .Some(e) {
+            let last = end + 1 == bytes.len() && e != LineError.Kind
+            return Loaded { tree, state: if last { LoadState.TornTail { at: start } } else { LoadState.ReadOnly { line: number } } }
+        }
+        let .Ok((record, chain)) = move parsed else { break }
+        if number == 1 {
+            let .Session { schema, .. } = record.body else { fail .Schema }
+            if schema != SCHEMA { return Loaded { tree, state: .ReadOnly { line: 1 } } }
+        }
+        tree_add(mut tree, record, end + 1 - start, chain)
+    }
+    Loaded { tree, state: .Clean }
+}
+
+/// From `node` to the root, nearest first.
+pub fn Tree.path(t: Tree, node: u64) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    let at: Option<u64> = if node < t.nodes.len() { Option.Some(node) } else { Option.None }
+    while at is .Some(i) {
+        out.push(i)
+        at = t.nodes[i].parent
+    }
+    out
+}
+
+/// The nodes directly below `node`, oldest first.
+pub fn Tree.children(t: Tree, node: u64) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    for i in node + 1..t.nodes.len() {
+        if t.nodes[i].is_node && t.nodes[i].parent == Option.Some(node) { out.push(i) }
+    }
+    out
+}
+
+/// The name of the branch at the head: `main`, the name of a fork, or `b1`, `b2` and so on.
+pub fn Tree.branch(t: Tree) -> str {
+    if t.forked is .Some(name) { return name.clone() }
+    let at = t.head
+    while at is .Some(i) {
+        for b in t.branches { if b.node == i { return b.name.clone() } }
+        at = t.nodes[i].parent
+    }
+    "main"
+}
+
+/// The next free name of the form `b1`, `b2` and so on.
+pub fn Tree.next_branch_name(t: Tree) -> str {
+    let n: u64 = 1
+    while true {
+        let name = "b$n"
+        let used = t.forked is .Some(f) && f == name
+        for b in t.branches { if b.name == name { used = true } }
+        if !used { return name }
+        n = n + 1
+    }
+    ""
+}
+
+/// The nearest `commit` on the path of the head that is not a revert and is not reverted.
+pub fn Tree.undo_target(t: Tree) -> Option<u64> {
+    let .Some(head) = t.head else { return Option.None }
+    let path = t.path(head)
+    let reverted = Vec.filled<bool>(t.nodes.len(), false)
+    for i in path {
+        if commit_reverts(t, i) is .Some(target) && target < reverted.len() { reverted[target] = true }
+    }
+    for i in path {
+        if t.nodes[i].edit is .Commit { intent } && commit_reverts(t, i) is .None && !reverted[intent] { return Option.Some(i) }
+    }
+    Option.None
+}
+
+/// The intent that commit `i` reverts.
+priv fn commit_reverts(t: Tree, i: u64) -> Option<u64> {
+    let .Commit { intent } = t.nodes[i].edit else { return Option.None }
+    if t.nodes[intent].edit is .Intent { reverts } { reverts } else { Option.None }
+}
+
+priv fn tree_add(mut t: Tree, r: Record, bytes: u64, chain: [u8; 32]) {
+    let id = t.nodes.len()
+    let is_node = r.body.is_node()
+    let edit = match r.body {
+        .Intent { reverts, .. } => EditMeta.Intent { reverts },
+        // A commit without its intent has nothing to undo.
+        .Commit { intent, .. } => if intent < id && t.nodes[intent].edit is .Intent { .. } { EditMeta.Commit { intent } } else { EditMeta.None },
+        _ => EditMeta.None,
+    }
+    if is_node {
+        name_branch(mut t, id)
+        t.head = Option.Some(id)
+    }
+    match r.body {
+        .Head { to } => if to < id && t.nodes[to].is_node {
+            t.head = Option.Some(to)
+            t.forked = Option.None
+        },
+        .Fork { at, name } => if at < id && t.nodes[at].is_node {
+            t.head = Option.Some(at)
+            t.forked = Option.Some(name.clone())
+        },
+        _ => {}
+    }
+    t.nodes.push(NodeMeta { parent: r.parent, offset: t.bytes, is_node, has_next: false, edit })
+    t.bytes = t.bytes + bytes
+    t.chain = chain
+}
+
+/// Node `id` starts a branch after a fork, or if its parent already has a node below it.
+priv fn name_branch(mut t: Tree, id: u64) {
+    let forked = std.mem.replace(mut t.forked, Option.None)
+    let .Some(head) = t.head else { return }
+    let split = t.nodes[head].has_next
+    t.nodes[head].has_next = true
+    if forked is .Some(name) {
+        t.branches.push(BranchName { node: id, name: name.clone() })
+    } else if split {
+        let name = t.next_branch_name()
+        t.branches.push(BranchName { node: id, name })
+    }
+}

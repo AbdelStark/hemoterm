@@ -33,6 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Atomic commit: `commit_file` checks the digest twice, replaces the file by a rename, and reads it again after an unclear error. It runs over the in-memory store so far.
 - Command handles: a running command is a linear value that must be reaped. A scripted layer simulates commands, and another refuses all of them.
 - Session lines: every record kind of `hemoterm.session/1` can be written and read, with one valid text for each record and a hash chain. [docs/session-format.md](docs/session-format.md) lists the fields.
+- Session tree: `load` reads a log into its branches and head, reports a torn tail, and opens a damaged or newer log read-only.
 
 ### Fixed
 

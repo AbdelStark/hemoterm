@@ -45,7 +45,7 @@ parity/
 |---|---|---|
 | diff | `prev`, `next`, cursors, hint, caps | Exact bytes |
 | patch | file, request | Patch, result, inverse, result of the inverse |
-| session | list of appends, forks and head moves | File bytes and all paths |
+| session | list of records, with forks and head moves | File bytes, all paths, the head and the undo target |
 | width | ranges | Width of each scalar and of each emoji test line |
 
 The generator draws grids with ASCII, CJK, emoji and combining clusters, styles, scrolls, resizes, and edits near the last column. It favours small differences, since a random pair of grids differs everywhere and tests little. Blood writes cases and results; `lake exe hemoterm-spec check` recomputes them.

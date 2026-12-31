@@ -1,0 +1,202 @@
+namespace hemoterm.session
+
+/// A session as the agent will hold it: the tree and the bytes of the log.
+struct History { tree: Tree, bytes: Vec<u8> }
+
+fn History.new() -> History { History { tree: Tree.new(), bytes: [] } }
+
+fn History.append(mut h: History, r: Record, durability: Durability) needs { SessionLog } fails { LogError } {
+    let _ = SessionLog.append(r, durability)?
+    h.bytes.push_bytes(h.tree.append(r).view_of())
+}
+
+fn History.commit(mut h: History, move p: hemoterm.tx.PendingPatch, reverts: Option<u64>) -> Result<hemoterm.tx.Receipt, hemoterm.tx.CommitError> needs { SessionLog, hemoterm.tx.Store } fails { LogError } {
+    let patch = p.patch().to_owned()
+    let logged = log_intent(move p, "c", reverts, 1)?
+    let intent = logged.intent()
+    h.bytes.push_bytes(h.tree.append(Record { parent: .None, t_ms: 1, body: .Intent { call: "c", patch, reverts } }).view_of())
+    let result = try hemoterm.tx.commit_file(LoggedPatch.release(move logged), intent)
+    h.append(Record { parent: .None, t_ms: 1, body: closing_body(intent, result) }, .Sync)?
+    result
+}
+
+fn History.write(mut h: History, name: str, text: str) -> bool needs { SessionLog, hemoterm.tx.Store } fails { LogError, hemoterm.tx.PathError, hemoterm.tx.StoreError } {
+    let path = hemoterm.tx.RelPath.parse(name)?
+    let base = hemoterm.tx.Store.load(path, 1000)?
+    let made_dirs = hemoterm.tx.Store.missing_parents(path)?
+    let new = std.bytes.of_str(text)
+    let staged = if base is .Some(i) { try hemoterm.tx.stage_write(path, .Some(i.bytes.view_of()), new.view_of()) } else { try hemoterm.tx.stage_write(path, .None, new.view_of()) }
+    let .Ok(p) = move staged else { return false }
+    let patch = hemoterm.tx.Patch { made_dirs, ..p.patch().to_owned() }
+    p.discard()
+    h.commit(hemoterm.tx.stage_patch(patch), .None)? is .Ok(_)
+}
+
+/// `None` if there is nothing to undo.
+fn History.undo(mut h: History) -> Option<Result<hemoterm.tx.Receipt, hemoterm.tx.CommitError>> needs { SessionLog, hemoterm.tx.Store } fails { LogError } {
+    let staged = try stage_undo(h.bytes.view_of(), h.tree)
+    let .Ok((p, info)) = move staged else { return Option.None }
+    Option.Some(h.commit(move p, .Some(info.reverts))?)
+}
+
+fn read(name: str) -> Option<str> needs { hemoterm.tx.Store } fails { hemoterm.tx.PathError, hemoterm.tx.StoreError } {
+    if hemoterm.tx.Store.load(hemoterm.tx.RelPath.parse(name)?, 1000)? is .Some(i) { Option.Some(std.text.from_utf8_lossy(i.bytes.view_of())) } else { Option.None }
+}
+
+/// A change in the reference: `before` and `after` are contents.
+struct Applied { node: u64, file: u64, before: Option<str>, after: Option<str>, reverted: Vec<u64> }
+
+fn is_ancestor(parents: Vec<Option<u64>>, head: u64, node: u64) -> bool {
+    let at = Option.Some(head)
+    while at is .Some(i) {
+        if i == node { return true }
+        at = parents[i]
+    }
+    false
+}
+
+test "undo over random sequences equals a reference map" (seed: u64) {
+    let names = ["a", "b", "d/e/c"]
+    let texts = ["x", "y", "xy", "", "yxy"]
+    let rng = std.rand.seeded(seed)
+    let log = MemoryLog.new()
+    defer MemoryLog.close(move log)
+    let files = hemoterm.tx.MemoryFiles.new()
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    let h = History.new()
+    // The reference: contents, the parent of every record, the head and the changes.
+    let now: Vec<Option<str>> = [.None, .None, .None]
+    let parents: Vec<Option<u64>> = [.None]
+    let head: u64 = 0
+    let applied = Vec.new<Applied>()
+    let undone: u64 = 0
+    let conflicts: u64 = 0
+    provide { SessionLog.Memory(log), hemoterm.tx.Store.Memory(files) } {
+        h.append(opening(), .Sync)?
+        for step in 0u64..300 {
+            let f = rng.below(3)
+            let path = hemoterm.tx.RelPath.parse(names[f])?
+            let text = texts[rng.below(texts.len())]
+            match rng.below(8) {
+                0 | 1 | 2 => {
+                    let changed = h.write(names[f], text)?
+                    assert changed == (now[f] != Option.Some(text.clone()))
+                    if changed {
+                        let intent = parents.len()
+                        parents.push(.Some(head))
+                        parents.push(.Some(intent))
+                        head = intent + 1
+                        applied.push(Applied { node: head, file: f, before: now[f].clone(), after: .Some(text.clone()), reverted: [] })
+                        now[f] = .Some(text.clone())
+                    }
+                }
+                3 => {
+                    // Denied: staged and discarded.
+                    let staged = try hemoterm.tx.stage_write(path, .None, b"denied")
+                    if move staged is .Ok(p) { p.discard() }
+                }
+                4 => {
+                    // Someone else.
+                    if now[f] is .Some(_) && rng.below(2) == 0 {
+                        hemoterm.tx.Store.unlink(path)?
+                        now[f] = .None
+                    } else {
+                        files.put_file(path, std.bytes.of_str(text).view_of(), 0o644)?
+                        now[f] = .Some(text.clone())
+                    }
+                }
+                5 => {
+                    let to = rng.below(parents.len())
+                    h.append(fork_at(to, "f$step"), .Sync)?
+                    parents.push(.Some(head))
+                    if h.tree.nodes[to].is_node { head = to }
+                }
+                _ => {
+                    let want: Option<u64> = .None
+                    for k in 0u64..applied.len() {
+                        let gone = false
+                        for r in applied[k].reverted { if is_ancestor(parents, head, r) { gone = true } }
+                        if !gone && is_ancestor(parents, head, applied[k].node) { want = .Some(k) }
+                    }
+                    let got = h.undo()?
+                    assert got.is_some() == want.is_some()
+                    if want is .Some(k) {
+                        let intent = parents.len()
+                        parents.push(.Some(head))
+                        parents.push(.Some(intent))
+                        head = intent + 1
+                        let c = applied[k].file
+                        if now[c] == applied[k].after {
+                            assert got is .Some(.Ok(_))
+                            now[c] = applied[k].before.clone()
+                            applied[k].reverted.push(head)
+                            undone += 1
+                        } else {
+                            assert got is .Some(.Err(.Conflict))
+                            conflicts += 1
+                        }
+                    }
+                }
+            }
+            for i in 0u64..3 { assert read(names[i])? == now[i] }
+            assert h.tree.head() == Option.Some(head)
+        }
+    }
+    assert log.bytes() == h.bytes
+    assert undone > 5 && conflicts > 5
+}
+
+test "undo of a created file removes it and its new directories" {
+    let log = MemoryLog.new()
+    defer MemoryLog.close(move log)
+    let files = files_with("a", "old")?
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    let before = files.listing()
+    let h = History.new()
+    provide { SessionLog.Memory(log), hemoterm.tx.Store.Memory(files) } {
+        h.append(opening(), .Sync)?
+        assert h.write("d/e/new", "x")? && h.write("d/e/new", "y")?
+        assert h.undo()? is .Some(.Ok(_)) && read("d/e/new")? == Option.Some("x")
+        assert h.undo()? is .Some(.Ok(_)) && files.listing() == before
+        assert h.undo()? is .None
+    }
+}
+
+test "undo on one branch does not touch a change of another" {
+    let log = MemoryLog.new()
+    defer MemoryLog.close(move log)
+    let files = files_with("a", "old")?
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    let h = History.new()
+    provide { SessionLog.Memory(log), hemoterm.tx.Store.Memory(files) } {
+        h.append(opening(), .Sync)?
+        assert h.write("a", "one")?
+        let first = h.tree.head() ?? 0
+        h.append(fork_at(0, "b1"), .Sync)?
+        assert h.write("b", "two")?
+        assert h.undo()? is .Some(.Ok(_))
+        // The change to `a` is on the other branch.
+        assert h.undo()? is .None
+        h.append(head_to(first), .Sync)?
+        assert h.undo()? is .Some(.Ok(_)) && read("a")? == Option.Some("old")
+    }
+}
+
+test "undo says how many commands ran since the change" {
+    let log = MemoryLog.new()
+    defer MemoryLog.close(move log)
+    let files = files_with("a", "old")?
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    let h = History.new()
+    let bash = Record { parent: .None, t_ms: 1, body: .ToolCall { call: "b", tool: "bash", args_json: "{}" } }
+    provide { SessionLog.Memory(log), hemoterm.tx.Store.Memory(files) } {
+        h.append(opening(), .Sync)?
+        h.append(bash, .Buffered)?
+        assert h.write("a", "new")?
+        let intent = (h.tree.head() ?? 0) - 1
+        for r in [bash.clone(), call_of("c"), bash.clone()] { h.append(r, .Buffered)? }
+        let (p, info) = stage_undo(h.bytes.view_of(), h.tree)?
+        p.discard()
+        assert info == UndoInfo { reverts: intent, path: "a", commands: 2 }
+    }
+}

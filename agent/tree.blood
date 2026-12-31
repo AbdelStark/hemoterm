@@ -1,0 +1,68 @@
+namespace hemoterm.agent
+
+/// The lines of `/tree`, with the head selected.
+pub fn App.tree_panel(a: App) -> hemoterm.tui.TreePanel {
+    let items = a.tree.outline()
+    // A node comes after the nodes above it, so the last line on the path is the nearest to the head.
+    let nearest: u64 = 0
+    for i in 0u64..items.len() { if items[i].on_path { nearest = i } }
+    let lines: Vec<hemoterm.tui.TreeLine> = []
+    for i in 0u64..items.len() {
+        let item = items[i]
+        let place = if !item.on_path { hemoterm.tui.TreePlace.Elsewhere } else if i == nearest { hemoterm.tui.TreePlace.Head } else { hemoterm.tui.TreePlace.OnPath }
+        lines.push(hemoterm.tui.TreeLine { node: item.node, depth: item.depth, branch: item.branch.clone(), place, text: outline_text(a, item) })
+    }
+    hemoterm.tui.TreePanel { lines, selected: nearest }
+}
+
+/// Continues the conversation from `to`. The files stay as they are, and the notice says so if that matters.
+pub fn App.move_head(mut a: App, to: u64) -> Option<hemoterm.tui.Block> needs { hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    if !a.tree.is_node(to) { return no_node(to) }
+    let left = a.tree.left_behind(to)
+    app_append(mut a, .Head { to }, .Sync)?
+    stay_notice(left)
+}
+
+/// Starts a branch at `at`, or at the latest message on the path.
+pub fn App.fork(mut a: App, at: Option<u64>) -> Option<hemoterm.tui.Block> needs { hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    let node = at ?? a.tree.last_user() ?? 0
+    if !a.tree.is_node(node) { return no_node(node) }
+    let left = a.tree.left_behind(node)
+    app_append(mut a, .Fork { at: node, name: a.tree.next_branch_name() }, .Sync)?
+    stay_notice(left)
+}
+
+priv fn no_node(id: u64) -> Option<hemoterm.tui.Block> {
+    Option.Some(hemoterm.tui.Block.Notice { level: .Error, text: "nothing can continue from $id; /tree shows the numbers" })
+}
+
+priv fn stay_notice(left: u64) -> Option<hemoterm.tui.Block> {
+    if left == 0 { return Option.None }
+    let what = if left == 1 { "1 change stays" } else { "$left changes stay" }
+    Option.Some(hemoterm.tui.Block.Notice { level: .Warn, text: "$what on disk; moving in the tree does not change files" })
+}
+
+priv fn outline_text(a: App, item: hemoterm.session.OutlineItem) -> str {
+    match item.kind {
+        .User => "user: ${first_line(a, item.node)}",
+        .Change { intent } => "change: ${changed_path(a, intent)}",
+        .Undo { intent } => "undo: ${changed_path(a, intent)}",
+        .Other => if item.node == 0 { "start" } else { record_kind(a, item.node) },
+    }
+}
+
+priv fn first_line(a: App, id: u64) -> str {
+    let .Some(r) = hemoterm.session.record_at(a.log.view_of(), a.tree, id) else { return "" }
+    let .User { text } = r.body else { return "" }
+    let end = std.bytes.find_byte(std.bytes.of_str(text), 0, text.len(), '\n')
+    text[..end].clone()
+}
+
+priv fn changed_path(a: App, intent: u64) -> str {
+    let .Some(r) = hemoterm.session.record_at(a.log.view_of(), a.tree, intent) else { return "" }
+    if r.body is .Intent { patch, .. } { patch.path.text() } else { "" }
+}
+
+priv fn record_kind(a: App, id: u64) -> str {
+    if hemoterm.session.record_at(a.log.view_of(), a.tree, id) is .Some(r) { r.body.kind() } else { "" }
+}

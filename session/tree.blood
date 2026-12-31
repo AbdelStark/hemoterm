@@ -16,7 +16,7 @@ pub struct Tree {
     priv bytes: u64
 }
 
-@derive(Copy) priv struct NodeMeta { priv parent: Option<u64>, priv offset: u64, priv is_node: bool, priv has_next: bool, priv edit: EditMeta }
+@derive(Copy) priv struct NodeMeta { priv parent: Option<u64>, priv offset: u64, priv is_node: bool, priv is_user: bool, priv has_next: bool, priv edit: EditMeta }
 /// What undo and recovery need from a record.
 @derive(Copy) priv enum EditMeta { None, Intent { reverts: Option<u64> }, Commit { intent: u64 }, Abort { intent: u64 } }
 /// `node` is the first node of the branch.
@@ -33,6 +33,11 @@ pub fn Tree.len(t: Tree) -> u64 {
 
 pub fn Tree.head(t: Tree) -> Option<u64> {
     t.head
+}
+
+/// Whether record `id` exists and can be the head.
+pub fn Tree.is_node(t: Tree, id: u64) -> bool {
+    id < t.nodes.len() && t.nodes[id].is_node
 }
 
 /// The chain value of the last record.
@@ -181,7 +186,7 @@ priv fn tree_add(mut t: Tree, r: Record, bytes: u64, chain: [u8; 32]) {
         },
         _ => {}
     }
-    t.nodes.push(NodeMeta { parent: r.parent, offset: t.bytes, is_node, has_next: false, edit })
+    t.nodes.push(NodeMeta { parent: r.parent, offset: t.bytes, is_node, is_user: r.body is .User { .. }, has_next: false, edit })
     t.bytes = t.bytes + bytes
     t.chain = chain
 }

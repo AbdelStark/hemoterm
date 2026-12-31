@@ -1,0 +1,45 @@
+namespace hemoterm.tui
+
+/// Where a line is, seen from the head: the last line at or above it, on its path, or elsewhere.
+@derive(Copy, Eq, Show) pub enum TreePlace { Head, OnPath, Elsewhere }
+
+/// `depth` counts the branches between the line and `main`. `branch` is set on the first line of a branch.
+pub struct TreeLine { pub node: u64, pub depth: u32, pub branch: Option<str>, pub place: TreePlace, pub text: str }
+pub struct TreePanel { pub lines: Vec<TreeLine>, pub selected: u64 }
+
+priv const TREE_TITLE: str = "Enter: continue here  f: new branch  Esc: close"
+/// How far PageUp and PageDown move.
+pub const TREE_PAGE: i64 = 10
+/// Deeper lines are not indented further, so that some text stays visible.
+priv const TREE_MAX_INDENT: u32 = 6
+
+/// Moves the selection down by `by` lines, or up if it is negative, and stops at the ends.
+pub fn TreePanel.step(mut p: TreePanel, by: i64) {
+    if p.lines.is_empty() { return }
+    let to = p.selected.to_i64() + by
+    p.selected = if to < 0 { 0 } else { std.num.min(to.to_u64(), p.lines.len() - 1) }
+}
+
+/// The node of the selected line.
+pub fn TreePanel.choice(p: TreePanel) -> Option<u64> {
+    if p.selected < p.lines.len() { Option.Some(p.lines[p.selected].node) } else { Option.None }
+}
+
+/// The title and the lines around the selection, at most `height` rows.
+priv fn tree_panel_rows(p: TreePanel, height: u16) -> Vec<str> {
+    let out: Vec<str> = [TREE_TITLE.clone()]
+    let room = std.num.min(height.to_u64().saturating_sub(1), p.lines.len())
+    let first = std.num.min(p.selected.saturating_sub(room / 2), p.lines.len() - room)
+    for i in first..first + room { out.push(tree_line_text(p.lines[i], i == p.selected)) }
+    out
+}
+
+priv fn tree_line_text(line: TreeLine, selected: bool) -> str {
+    let out = if selected { "> " } else { "  " }
+    out.push(match line.place { .Head => "@ ", .OnPath => "* ", .Elsewhere => "  " })
+    for _n in 0u32..std.num.min(line.depth, TREE_MAX_INDENT) { out.push("  ") }
+    out.push("${line.node} ")
+    if line.branch is .Some(name) { out.push("[$name] ") }
+    out.push(line.text)
+    out
+}

@@ -17,8 +17,8 @@ pub enum CardBody { Text { text: str }, Diff { hunks: Vec<DiffLine> } }
 
 pub struct Picker { pub query: str, pub items: Vec<str>, pub ranked: Vec<u64>, pub selected: u64 }
 pub struct ApprovePanel { pub title: str, pub lines: Vec<DiffLine>, pub scroll: u64, pub shown_at_ms: u64 }
-/// Picker or approval panel drawn above the editor. `None` leaves the transcript the rest of the screen.
-pub enum Overlay { None, Picker { p: Picker }, Approve { a: ApprovePanel } }
+/// Picker, session tree or approval panel drawn above the editor. `None` leaves the transcript the rest of the screen.
+pub enum Overlay { None, Picker { p: Picker }, Tree { t: TreePanel }, Approve { a: ApprovePanel } }
 /// Status bar fields. `mode` stays visible when the bar is too narrow for the rest.
 pub struct Status { pub model: str, pub tokens_in: u64, pub tokens_out: u64, pub branch: str, pub fuel_left: Option<u64>, pub mode: str }
 /// Whole screen state passed to `draw`.
@@ -98,6 +98,7 @@ priv fn layout_overlay_want(overlay: Overlay, cols: u16) -> u16 {
         let n = if p.ranked.len() > 0 { p.ranked.len() } else { p.items.len() }
         return layout_cap_u16(1 + n)
     }
+    if overlay is .Tree(p) { return layout_cap_u16(1 + p.lines.len()) }
     if overlay is .Approve(a) { return layout_cap_u16(card_approve_rows(a, cols).len()) }
     0
 }
@@ -133,6 +134,11 @@ priv fn layout_overlay(overlay: Overlay, mut g: Grid, mut t: Tables, top: u16, h
             layout_overlay_line(mut g, mut t, top + (i + 1).to_u16(), cols, text)
             i = i + 1
         }
+        return
+    }
+    if overlay is .Tree(p) {
+        let texts = tree_panel_rows(p, height)
+        for i in 0u64..texts.len() { layout_overlay_line(mut g, mut t, top + i.to_u16(), cols, texts[i]) }
         return
     }
     if overlay is .Approve(a) {

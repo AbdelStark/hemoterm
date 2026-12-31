@@ -44,6 +44,13 @@ pub fn App.close(move a: App) needs { LlmStream, ToolExec, hemoterm.session.Sess
     }
 }
 
+/// Adds a record below the head. If the log fails, the App stays as it was.
+priv fn app_append(mut a: App, body: hemoterm.session.Body, durability: hemoterm.session.Durability) needs { hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    let record = hemoterm.session.Record { parent: .None, t_ms: a.now_ms, body: body.clone() }
+    let _ = hemoterm.session.SessionLog.append(record, durability)?
+    a.log.push_bytes(a.tree.append(record).view_of())
+}
+
 priv fn phase_end(move p: Phase) needs { LlmStream, ToolExec } {
     match move p {
         .Idle | .DecidingCommand { .. } | .Backoff { .. } => {}

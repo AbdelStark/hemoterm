@@ -86,6 +86,7 @@ pub service Store {
     fn make_parents(path: RelPath) -> u8 fails { StoreError }                                      // how many it created
     fn remove_parents(path: RelPath, count: u8)                                                    // the nearest `count`, each only if empty
     fn list_temps() -> Vec<TempName> fails { StoreError }
+    fn list_files(skip: Vec<str>, max: u64) -> Vec<str> fails { StoreError }                       // for the picker; max + 1 paths if there are more
 }
 pub fn commit_file(p: Patch, intent: u64) -> Receipt needs { Store } fails { CommitError }
 ```

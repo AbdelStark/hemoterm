@@ -1,0 +1,70 @@
+namespace hemoterm.tx
+
+@derive(Copy, Eq, Show) pub enum CommitError { Conflict, Store { error: StoreError }, Unknown }
+
+/// Writes a logged patch. The file holds the old or the new bytes at every moment.
+/// `Conflict` and `Store` leave the old state. After `Unknown`, only the log says what was there before.
+pub fn commit_file(p: Patch, intent: u64) -> Receipt needs { Store } fails { CommitError } {
+    // The patch may come from a log or an extension.
+    let allowed = try p.path.check_change()
+    if allowed is .Err(_) { fail .Store { error: .Denied } }
+    let base = load_expected(p)?
+    let applied = try apply(p, if base is .Some(image) { Option.Some(image.bytes.view_of()) } else { Option.None })
+    let .Ok(next) = applied else { fail .Conflict }
+    let made: u8 = 0
+    if base is .None {
+        made = try { Store.make_parents(p.path)? } catch { e => fail .Store { error: e } }
+        if made != p.made_dirs {
+            Store.remove_parents(p.path, made)
+            fail .Conflict
+        }
+    }
+    try { replace_file(p, base, next)? } catch {
+        e => {
+            // Nothing was published, so new directories hold no file of ours.
+            if e != CommitError.Unknown { Store.remove_parents(p.path, made) }
+            fail e
+        }
+    }
+    if p.post is .Absent { Store.remove_parents(p.path, p.made_dirs) }
+    Receipt { intent, post: p.post }
+}
+
+/// Fails with `Conflict` if the file is not in the state that the patch expects.
+priv fn load_expected(p: Patch) -> Option<FileImage> needs { Store } fails { CommitError } {
+    let image = try { Store.load(p.path, MAX_FILE_BYTES)? } catch { e => fail .Store { error: e } }
+    if image_state(image) != p.pre { fail .Conflict }
+    image
+}
+
+priv fn image_state(image: Option<FileImage>) -> FileState {
+    if image is .Some(i) { FileState.of(Option.Some(i.bytes.view_of())) } else { FileState.Absent }
+}
+
+priv fn replace_file(p: Patch, base: Option<FileImage>, next: Option<Vec<u8>>) needs { Store } fails { CommitError } {
+    let .Some(bytes) = next else {
+        let _ = load_expected(p)?
+        try { Store.unlink(p.path)? } catch { e => settle(p, e)? }
+        return
+    }
+    let mode: Option<u32> = if base is .Some(image) { Option.Some(image.mode) } else { Option.None }
+    let temp = try { Store.write_temp(p.path, bytes.view_of(), mode)? } catch { e => fail .Store { error: e } }
+    try {
+        let _ = load_expected(p)?
+        try { Store.publish(temp, p.path)? } catch { e => settle(p, e)? }
+    } catch {
+        e => {
+            Store.drop_temp(temp)
+            fail e
+        }
+    }
+}
+
+/// The last operation reported `error`, but it may have taken effect. The file itself says so.
+priv fn settle(p: Patch, error: StoreError) needs { Store } fails { CommitError } {
+    let image = try { Store.load(p.path, MAX_FILE_BYTES)? } catch { _ => fail .Unknown }
+    let now = image_state(image)
+    if now == p.post { return }
+    if now == p.pre { fail .Store { error } }
+    fail .Unknown
+}

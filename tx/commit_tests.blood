@@ -1,0 +1,200 @@
+namespace hemoterm.tx
+
+/// What another program or the disk does to one commit.
+@derive(Copy) enum Meddle {
+    /// Writes `x` just before load number `load`.
+    ChangeAt { load: u64 }
+    /// The last step takes effect and then reports an error.
+    DoneThenError
+    /// The last step fails, and someone else has written `x`.
+    ChangedThenError
+}
+
+layer Store.Meddled(files: view MemoryFiles, target: view RelPath, how: Meddle, loads: view FaultPlan): Store needs { Store } {
+    fn load(path: RelPath, max: u64) -> Option<FileImage> fails { StoreError } {
+        if how is .ChangeAt { .. } && loads.next() is .Error { files.put_file(target, b"x", 0o644)? }
+        Store.load(path, max)?
+    }
+    fn write_temp(path: RelPath, bytes: [u8], mode: Option<u32>) -> TempName fails { StoreError } { Store.write_temp(path, bytes, mode)? }
+    fn publish(temp: TempName, path: RelPath) fails { StoreError } {
+        if how is .ChangeAt { .. } { return Store.publish(temp, path)? }
+        if how is .DoneThenError { Store.publish(temp, path)? } else { files.put_file(target, b"x", 0o644)? }
+        fail .Io { code: 5 }
+    }
+    fn unlink(path: RelPath) fails { StoreError } {
+        if how is .ChangeAt { .. } { return Store.unlink(path)? }
+        if how is .DoneThenError { Store.unlink(path)? } else { files.put_file(target, b"x", 0o644)? }
+        fail .Io { code: 5 }
+    }
+    fn drop_temp(temp: TempName) { Store.drop_temp(temp) }
+    fn missing_parents(path: RelPath) -> u8 fails { StoreError } { Store.missing_parents(path)? }
+    fn make_parents(path: RelPath) -> u8 fails { StoreError } { Store.make_parents(path)? }
+    fn remove_parents(path: RelPath, count: u8) { Store.remove_parents(path, count) }
+    fn list_temps() -> Vec<TempName> fails { StoreError } { Store.list_temps()? }
+}
+
+const CASES: u64 = 3
+
+/// A workspace and a patch for it: 0 edits, 1 creates in two new directories, 2 undoes that.
+fn commit_case(n: u64) -> (MemoryFiles, Patch) fails { PathError, StoreError, PatchError } {
+    let f = MemoryFiles.new()
+    errdefer f.close()
+    f.put_file(RelPath.parse("keep/a")?, b"old", 0o755)?
+    if n == 0 {
+        let p = staged(stage_edit(RelPath.parse("keep/a")?, b"old", b"o", b"g", false)?)
+        return (move f, p)
+    }
+    let path = RelPath.parse("keep/x/y/new")?
+    let create = Patch { made_dirs: 2, ..staged(stage_write(path, Option.None, b"fresh")?) }
+    if n == 1 { return (move f, create) }
+    f.put_file(path, b"fresh", 0o644)?
+    (move f, inverse(create))
+}
+
+fn commit_result(p: Patch) -> Result<Receipt, CommitError> needs { Store } { try commit_file(p, 41) }
+
+fn no_temps() -> bool needs { Store } fails { StoreError } { Store.list_temps()?.is_empty() }
+
+fn state_now(p: Patch) -> FileState needs { Store } fails { StoreError } { image_state(Store.load(p.path, 100)?) }
+
+/// The listing after a commit without faults.
+fn finished(n: u64) -> str fails { PathError, StoreError, PatchError, CommitError } {
+    let (f, p) = commit_case(n)?
+    defer MemoryFiles.close(move f)
+    provide { Store.Memory(f) } { let _ = commit_file(p, 41)? }
+    f.listing()
+}
+
+test "commit edits, creates and removes" {
+    assert finished(0)? == "keep/\nkeep/a 493 676c64\n"
+    assert finished(1)? == "keep/\nkeep/a 493 6f6c64\nkeep/x/\nkeep/x/y/\nkeep/x/y/new 420 6672657368\n"
+    assert finished(2)? == "keep/\nkeep/a 493 6f6c64\n"
+    let (f, p) = commit_case(0)?
+    defer MemoryFiles.close(move f)
+    provide { Store.Memory(f) } { assert commit_file(p, 41)? == Receipt { intent: 41, post: p.post } }
+}
+
+test "commit of a removal keeps directories with other content" {
+    let (f, p) = commit_case(2)?
+    defer MemoryFiles.close(move f)
+    f.put_file(RelPath.parse("keep/x/other")?, b"o", 0o644)?
+    provide { Store.Memory(f) } { let _ = commit_file(p, 41)? }
+    assert f.listing() == "keep/\nkeep/a 493 6f6c64\nkeep/x/\nkeep/x/other 420 6f\n"
+}
+
+test "commit stops if the file changed before either check" {
+    for n in 0u64..CASES {
+        for load in 0u64..2 {
+            let (f, p) = commit_case(n)?
+            defer MemoryFiles.close(move f)
+            let (g, _q) = commit_case(n)?
+            defer MemoryFiles.close(move g)
+            g.put_file(p.path, b"x", 0o644)?
+            let loads = FaultPlan.new(load, Fault.Error)
+            defer FaultPlan.close(move loads)
+            provide { Store.Memory(f), Store.Meddled(f, p.path, Meddle.ChangeAt { load }, loads) } {
+                assert commit_result(p) == Result.Err(CommitError.Conflict)
+            }
+            // Only the change by someone else is there.
+            assert f.listing() == g.listing()
+            assert loads.seen() == load + 1
+        }
+    }
+}
+
+test "commit stops if the new directories are not the planned ones" {
+    let (f, p) = commit_case(1)?
+    defer MemoryFiles.close(move f)
+    f.put_file(RelPath.parse("keep/x/other")?, b"o", 0o644)?
+    let before = f.listing()
+    provide { Store.Memory(f) } { assert commit_result(p) == Result.Err(CommitError.Conflict) }
+    assert f.listing() == before
+}
+
+test "commit with an error at each operation leaves old or new bytes" {
+    for n in 0u64..CASES {
+        let want = finished(n)?
+        let errors: u64 = 0
+        let k: u64 = 0
+        while true {
+            let (f, p) = commit_case(n)?
+            defer MemoryFiles.close(move f)
+            let before = f.listing()
+            let plan = FaultPlan.new(k, Fault.Error)
+            defer FaultPlan.close(move plan)
+            let result = provide { Store.Memory(f), Store.Faulty(plan) } { commit_result(p) }
+            if plan.seen() <= k { break }
+            if result is .Err(e) {
+                assert e == CommitError.Store { error: .Io { code: 5 } }
+                assert f.listing() == before
+                errors += 1
+            } else {
+                // Only removing the directories may fail without a report.
+                assert n == 2 && f.listing().starts_with(want) && !f.listing().contains("new")
+            }
+            k += 1
+        }
+        // Two loads and the last step, then a temporary file, then parents.
+        assert errors == [4u64, 5, 3][n]
+    }
+}
+
+test "commit with a crash at each operation leaves old or new bytes" {
+    for n in 0u64..CASES {
+        for applied in [false, true] {
+            let k: u64 = 0
+            while true {
+                let (f, p) = commit_case(n)?
+                defer MemoryFiles.close(move f)
+                let plan = FaultPlan.new(k, Fault.Crash { applied })
+                defer FaultPlan.close(move plan)
+                let result = provide { Store.Memory(f), Store.Faulty(plan) } { commit_result(p) }
+                if plan.seen() <= k { break }
+                provide { Store.Memory(f) } {
+                    let now = state_now(p)?
+                    assert now == p.pre || now == p.post
+                    if result is .Ok(_) { assert now == p.post }
+                }
+                k += 1
+            }
+            assert k >= 4
+        }
+    }
+}
+
+test "commit reads the file after an unclear error" {
+    for n in 0u64..CASES {
+        let (f, p) = commit_case(n)?
+        defer MemoryFiles.close(move f)
+        let loads = FaultPlan.new(0, Fault.None)
+        defer FaultPlan.close(move loads)
+        provide { Store.Memory(f), Store.Meddled(f, p.path, Meddle.DoneThenError, loads) } {
+            assert commit_result(p) == Result.Ok(Receipt { intent: 41, post: p.post })
+            assert no_temps()?
+        }
+        assert f.listing() == finished(n)?
+        let (g, q) = commit_case(n)?
+        defer MemoryFiles.close(move g)
+        provide { Store.Memory(g), Store.Meddled(g, q.path, Meddle.ChangedThenError, loads) } {
+            assert commit_result(q) == Result.Err(CommitError.Unknown)
+            assert no_temps()? && state_now(q)? == FileState.of(Option.Some(b"x"))
+        }
+    }
+}
+
+test "commit refuses a path under .git and a wrong patch" {
+    let f = MemoryFiles.new()
+    defer MemoryFiles.close(move f)
+    let path = RelPath.parse(".git/config")?
+    f.put_file(path, b"old", 0o644)?
+    let before = f.listing()
+    let p = staged(stage_write(path, Option.Some(b"old"), b"new")?)
+    let (_g, edit) = commit_case(0)?
+    defer MemoryFiles.close(move _g)
+    f.put_file(RelPath.parse("keep/a")?, b"old", 0o644)?
+    provide { Store.Memory(f) } {
+        assert commit_result(p) == Result.Err(CommitError.Store { error: .Denied })
+        assert commit_result(Patch { post: p.post, ..edit }) == Result.Err(CommitError.Conflict)
+    }
+    assert f.listing().starts_with(before) && f.listing().ends_with("keep/a 420 6f6c64\n")
+}

@@ -60,7 +60,7 @@ pub service Approval { fn decide(request: ApprovalRequest) -> Verdict }
 pub service Render { fn present(bytes: [u8]) }
 ```
 
-`SessionLog` is declared in `hemoterm.session` ([RFC-0008](RFC-0008-session-tree-and-log.md#service)), because `LoggedPatch` depends on it. `Verdict` is `Approve`, `Deny { reason: str }` or `Ask`.
+`SessionLog` is declared in `hemoterm.session` ([RFC-0008](RFC-0008-session-tree-and-log.md#service)), because `LoggedPatch` depends on it. `Verdict` is defined in [RFC-0010](RFC-0010-approval-policy.md).
 
 No signature carries time, randomness or a file descriptor. Lower-level services such as `Store`, `Proc` and `CheckpointSigner` exist below these five. They appear in the `needs` of layers, never in the `needs` of `App`.
 
@@ -71,11 +71,12 @@ pub enum Event { Input { input: hemoterm.tui.Input }, Resize { size: hemoterm.tu
 
 pub linear struct App { .. }
 
-pub fn App.open(config: AppConfig, move history: hemoterm.session.Tree) -> App
+/// `log` is the content that `history` was loaded from. The tree has only offsets, and undo and requests need the records.
+pub fn App.open(config: AppConfig, move history: hemoterm.session.Tree, move log: Vec<u8>) -> App
 pub fn App.step(mut a: App, now_ms: u64, event: Event) -> Wake
     needs { LlmStream, ToolExec, hemoterm.session.SessionLog, Approval, Render }
 /// Discards a pending patch, kills a running child, cancels the stream, records interruptions.
-pub fn App.close(move a: App) needs { LlmStream, ToolExec, hemoterm.session.SessionLog, Render }
+pub fn App.close(move a: App) needs { LlmStream, ToolExec, hemoterm.session.SessionLog }
 
 /// When the host must call `step` again even without input.
 @derive(Copy, Eq, Show) pub enum Wake { OnInput, Within { ms: u32 }, Exit { code: u8 } }
@@ -106,7 +107,7 @@ A turn is: append the user record; open a stream; on `Done`, append the assistan
 
 ### Interrupt
 
-Esc cancels the stream, discards a pending patch, records results for the current and remaining calls, and returns to `Idle` within one step. If a child is running, the App first calls `stop_child`, keeps polling, and calls `reap(Kill)` when the child has exited or after 2 seconds. `App.close` calls `reap(Kill)` at once. Partial assistant text is kept and marked `interrupted`.
+Esc cancels the stream, discards a pending patch, records results for the current and remaining calls, and returns to `Idle` within one step. If a child is running, the App first calls `stop_child`, keeps polling, and calls `reap(Kill)` when the child has exited or after 2 seconds. `App.close` calls `reap(Kill)` at once. It draws nothing, because the host restores the terminal. Partial assistant text is kept and marked `interrupted`.
 
 ### System prompt
 

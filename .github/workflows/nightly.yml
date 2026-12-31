@@ -1,0 +1,98 @@
+name: nightly
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      plant:
+        description: Plant a wrong byte, to see a failure reported
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+
+jobs:
+  parity:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: native }
+          - { os: ubuntu-24.04, target: wasm }
+          - { os: ubuntu-24.04, target: mutants }
+          - { os: macos-15, target: native }
+    name: ${{ matrix.target }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/lean/*.zip
+          key: lean-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/downloads.sha256') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/blood/*.tar.gz
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/downloads.sha256') }}
+      - run: |
+          tools/install-lean.sh "$HOME/lean"
+          echo "$HOME/lean/toolchain/bin" >> "$GITHUB_PATH"
+      - run: |
+          tools/install-blood.sh "$HOME/blood"
+          echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
+      - run: lake build
+        working-directory: spec
+      # Clang and wasm-ld must have the same major version.
+      - if: matrix.target == 'wasm'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends clang-18 lld-18
+          blood build hemoterm.web --target wasm32-unknown-unknown --emit cdylib --release -o hemoterm.wasm
+        env:
+          BLOOD_CC: /usr/bin/clang-18
+          BLOOD_WASM_LD: /usr/bin/wasm-ld-18
+      - run: node parity/nightly.mjs "$TARGET" "$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/nightly" ${{ inputs.plant && '--plant-wrong-byte' || '' }}
+        env:
+          TARGET: ${{ matrix.target }}
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-${{ matrix.target }}-${{ matrix.os }}
+          path: ${{ runner.temp }}/nightly
+          if-no-files-found: ignore
+
+  # Opens one issue for a failure, or adds to the open one. Only this job can write issues.
+  report:
+    if: failure()
+    needs: [parity]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/nightly
+          merge-multiple: true
+      - run: node tools/nightly-issue.mjs "$RUNNER_TEMP/nightly" "$RUN_URL"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

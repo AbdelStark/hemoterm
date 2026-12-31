@@ -83,7 +83,7 @@ pub enum ChangeArgs {
     /// An inverse for `/undo`, or an extension's change.
     Exact { patch: hemoterm.tx.Patch }
 }
-pub struct ToolText { pub text: str, pub dropped: u64 }
+pub struct ToolText { pub text: str, pub dropped: u64, pub state: hemoterm.tx.FileState }
 pub struct FileList { pub paths: Vec<str>, pub truncated: bool }
 pub struct ExtReply { pub text: str, pub is_error: bool, pub fuel_left: u64, pub changes: Vec<hemoterm.tx.Patch> }
 @derive(Copy, Eq, Show) pub enum ToolError {

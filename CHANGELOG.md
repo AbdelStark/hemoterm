@@ -31,6 +31,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Line diffs: `diff_lines` gives hunks with three lines of context, and says when a final newline is missing. Work is bounded, and a diff that would exceed the bound shows the rest as removed and added.
 - File store service with an in-memory layer, and a layer that fails or crashes at a chosen operation.
 - Atomic commit: `commit_file` checks the digest twice, replaces the file by a rename, and reads it again after an unclear error. It runs over the in-memory store so far.
+- Command handles: a running command is a linear value that must be reaped. A scripted layer simulates commands, and another refuses all of them.
 
 ### Fixed
 

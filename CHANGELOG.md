@@ -55,6 +55,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Request builder and stream parser for the `messages` wire format, version 2026-10-21. Signed reasoning goes back unchanged, and text blocks stay apart. Nothing connects to a server yet.
 - The same for the `chat` wire format. Calls that arrive interleaved are put in order.
 - Replies over HTTPS in tasks of their own, with timeouts, cancellation and a limit for a reader that is slow. The key does not leave the request header. [docs/providers.md](docs/providers.md) is the reference. No command uses it yet.
+- Configuration file `hemoterm.config/1`. A mistake stops hemoterm with `HT701`, the field and the line. No file in the workspace is read. [docs/configuration.md](docs/configuration.md) is the reference. No command uses the values yet.
 
 ### Fixed
 

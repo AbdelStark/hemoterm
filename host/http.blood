@@ -22,11 +22,17 @@ pub struct Provider { priv name: str, priv wire: hemoterm.agent.Wire, priv base_
 /// `NotSecure` is `http` to another machine.
 @derive(Copy, Eq, Show) pub enum BaseUrlError { NotUrl, NotSecure }
 
-/// Reads the key from the environment. If it is not set, `open` says so.
-pub fn Provider.new(name: str, wire: hemoterm.agent.Wire, base_url: str, key_env: Option<str>) -> Provider needs { std.sys.Env } fails { BaseUrlError } {
+/// Whether an address uses `http`. Only this machine may.
+pub fn is_clear(base_url: str) -> bool fails { BaseUrlError } {
     let url = http.parse_url(base_url) catch { http.BadUrl { .. } => fail .NotUrl }
     let clear = url.scheme is .Http
     if clear && !is_loopback(url.host) { fail .NotSecure }
+    clear
+}
+
+/// Reads the key from the environment. If it is not set, `open` says so.
+pub fn Provider.new(name: str, wire: hemoterm.agent.Wire, base_url: str, key_env: Option<str>) -> Provider needs { std.sys.Env } fails { BaseUrlError } {
+    let clear = is_clear(base_url)?
     let key: Option<ApiKey> = .None
     if key_env is .Some(var) {
         if std.sys.Env.var(var) is .Some(value) { if !value.is_empty() { key = Option.Some(ApiKey { value }) } }

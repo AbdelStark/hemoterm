@@ -1,0 +1,97 @@
+namespace hemoterm.cli
+
+/// Every field, all correct.
+const FULL: str = "{\"schema\":\"hemoterm.config/1\",\"providers\":[{\"name\":\"main\",\"wire\":\"messages\",\"base_url\":\"https://api.example.com\",\"key_env\":\"MAIN_API_KEY\",\"models\":[{\"id\":\"a\",\"context_tokens\":200000,\"max_output_tokens\":16000},{\"id\":\"b/c\",\"context_tokens\":8000,\"max_output_tokens\":8000}]},{\"name\":\"here\",\"wire\":\"chat\",\"base_url\":\"http://localhost:8080/v1\",\"models\":[{\"id\":\"a\",\"context_tokens\":2,\"max_output_tokens\":1}]}],\"default_model\":\"main/b/c\",\"approve\":\"edits\",\"policy\":\"/p.json\",\"max_rounds\":9,\"system_append\":\"Be brief\",\"bash\":{\"env_allow\":[\"NPM_TOKEN\"]},\"ignore_dirs\":[\"out\"],\"ext_secrets\":{\"weather\":\"WEATHER_KEY\"},\"signing_key\":\"/k\"}"
+
+fn parse(text: str) -> Config fails { hemoterm.agent.FieldError } { Config.parse(std.bytes.of_str(text))? }
+
+test "config: every field is read" {
+    let c = parse(FULL)?
+    assert c.approve == "edits" && c.policy == "/p.json" && c.max_rounds == 9 && c.system_append == "Be brief" && c.bash.env_allow == ["NPM_TOKEN"] && c.ignore_dirs == ["out"] && c.ext_secrets.get_cloned("weather") == .Some("WEATHER_KEY") && c.signing_key == "/k"
+    // The chosen model is the first one, and the others keep their order.
+    assert [full_name(m) for m in c.models()] == ["main/b/c", "main/a", "here/a"] && c.models()[0].max_output == 8000
+    let least = parse("{\"schema\":\"hemoterm.config/1\"}")?
+    assert least == Config { schema: CONFIG_SCHEMA } && least.approve == "ask" && least.max_rounds == 50 && least.ignore_dirs.contains("node_modules") && least.models().is_empty()
+}
+
+test "config: each field wrong once is named" {
+    // What is replaced in `FULL`, by what, and the field in the error.
+    let cases = [
+        ("config/1", "config/2", "schema"), ("\"schema\":\"hemoterm.config/1\",", "", "schema"), ("\"name\":\"here\"", "\"name\":\"main\"", "name"), ("\"name\":\"here\"", "\"name\":\"\"", "name"), ("\"name\":\"here\"", "\"name\":\"a/b\"", "name"), ("\"name\":\"here\",", "", "name"),
+        ("\"chat\"", "\"other\"", "wire"), ("\"wire\":\"chat\",", "", "wire"), ("https://api", "http://api", "base_url"), ("https://api", "api", "base_url"), ("MAIN_API_KEY", "sk-secret", "key_env"), ("MAIN_API_KEY", "1A", "key_env"),
+        ("\"id\":\"b/c\"", "\"id\":\"a\"", "id"), ("\"id\":\"b/c\"", "\"id\":\"\"", "id"), ("200000", "15999", "context_tokens"), ("200000", "-1", "context_tokens"), ("16000", "0", "max_output_tokens"), ("16000", "\"16000\"", "max_output_tokens"), ("16000", "99999999999", "max_output_tokens"),
+        ("main/b/c", "main/d", "default_model"), ("main/b/c", "a", "default_model"), ("\"edits\"", "\"yes\"", "approve"), ("\"edits\"", "true", "approve"), ("/p.json", "p.json", "policy"), ("\"edits\",\"policy\":\"/p.json\"", "\"policy\"", "policy"),
+        (":9,", ":0,", "max_rounds"), (":9,", ":1.5,", "max_rounds"), ("\"Be brief\"", "null", "system_append"), ("NPM_TOKEN", "sk-secret", "env_allow"), ("[\"NPM_TOKEN\"]", "\"NPM_TOKEN\"", "env_allow"), ("env_allow", "env_alow", "env_alow"),
+        ("[\"out\"]", "[\"a/b\"]", "ignore_dirs"), ("[\"out\"]", "[\"\"]", "ignore_dirs"), ("WEATHER_KEY", "sk-secret", "ext_secrets"), ("\"/k\"", "\"k\"", "signing_key"), ("max_rounds", "max_round", "max_round"), ("\"max_rounds\":9", "\"max_rounds\":9,\"max_rounds\":9", "max_rounds"), ("\"id\":\"b/c\"", "\"id\":\"b/c\",\"price\":1", "price"),
+    ]
+    for (from, to, field) in cases {
+        assert FULL.contains(from)
+        let got = try parse(FULL.replace(from, to))
+        let .Err(e) = got else { fail std.Malformed { at: 0 } }
+        assert e.field == field && !e.text.is_empty() && !e.text.contains("sk-secret")
+    }
+    let head = "{\"schema\":\"hemoterm.config/1\""
+    for (text, field, want) in [("", "", "is not JSON"), ("$head} x", "", "is not JSON"), ("[]", "", "must be an object"), ("{}", "schema", "is missing"), ("$head,\"bash\":[]}", "bash", "must be an object"), ("$head,\"providers\":{}}", "providers", "must be a list"), ("$head,\"providers\":[{}]}", "name", "is missing"), ("$head,\"max_rounds\":-1}", "max_rounds", "must be a whole number in range"), ("$head,\"approve\":\"ask\",\"approve\":\"ask\"}", "approve", "is given twice"), ("$head,\"x\":1}", "x", "does not exist")] {
+        assert (try parse(text)) is .Err(e) && e == hemoterm.agent.FieldError { field: field.clone(), text: "$want (line 1)" }
+    }
+}
+
+test "config: a key in the file is refused and not shown" {
+    for name in ["key", "api_key"] {
+        for text in [FULL.replace("\"key_env\":\"MAIN_API_KEY\"", "\n\"$name\":\"sk-secret\""), "{\"schema\":\"hemoterm.config/1\",\n\"$name\":\"sk-secret\"}"] {
+            let got = try parse(text)
+            assert got is .Err(e) && e.field == name && e.text.contains("(line 2)") && e.text.contains("key_env") && !e.text.contains("sk-secret")
+        }
+    }
+}
+
+test "config: options replace fields, and are checked" {
+    let c = parse(FULL)?
+    c.set(Overrides { model: Option.Some("here/a"), approve: Option.Some("policy"), policy: Option.Some("p.json") })?
+    assert full_name(c.models()[0]) == "here/a" && c.approve == "policy" && c.policy == "p.json"
+    c.set(Overrides {})?
+    assert c.approve == "policy"
+    let empty = Config { schema: CONFIG_SCHEMA }
+    for (o, field) in [(Overrides { model: Option.Some("x/y") }, "default_model"), (Overrides { approve: Option.Some("Ask") }, "approve"), (Overrides { approve: Option.Some("policy") }, "policy")] {
+        let copy = empty.clone()
+        assert (try copy.set(o)) is .Err(e) && e.field == field
+    }
+}
+
+/// An empty text stands for a variable that is not set.
+fn load(home: str, xdg: str, root: str) -> Result<Config, Output> needs { std.sys.Fs } fails { std.Malformed } {
+    let vars = [(name.clone(), value.clone()) for (name, value) in [("HOME", home.clone()), ("XDG_CONFIG_HOME", xdg.clone())] if !value.is_empty()]
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from(vars)?) } { try Config.load(root, Overrides {}) }
+}
+
+test "config: only the file of the user is read" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("hemoterm-config") { made =>
+            let base = std.sys.Fs.resolve(made)?
+            let bad = std.bytes.of_str("{\"schema\":\"hemoterm.config/1\",\"approve\":\"all\"}")
+            let good = std.bytes.of_str("{\"schema\":\"hemoterm.config/1\",\"approve\":\"deny\"}")
+            for d in ["work/hemoterm", "work/.config/hemoterm", "home/.config/hemoterm", "xdg/hemoterm", "none"] { std.sys.Fs.make_dir_all("$base/$d")? }
+            for f in ["work/config.json", "work/hemoterm/config.json", "work/.config/hemoterm/config.json"] { std.sys.Fs.write("$base/$f", bad)? }
+            std.sys.Fs.write("$base/home/.config/hemoterm/config.json", good)?
+            std.sys.Fs.write("$base/xdg/hemoterm/config.json", std.bytes.of_str("{\"schema\":\"hemoterm.config/1\",\n\"approve\":1}"))?
+            std.sys.Fs.symlink("$base/work", "$base/link")?
+            // A relative `XDG_CONFIG_HOME` could name the workspace, and does not count.
+            for xdg in ["", "."] { assert load("$base/home", xdg, "$base/work")? is .Ok(c) && c.approve == "deny" }
+            for home in ["", ".", "$base/none"] { assert load(home, "", "$base/work")? is .Ok(c) && c == Config { schema: CONFIG_SCHEMA } }
+            provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", ".")])?) } { assert (try config_path()) is .Err(_) }
+            provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", "$base/home")])?) } { assert Config.load("$base/work", Overrides { approve: Option.Some("ask") })?.approve == "ask" }
+            // The model could change a file that is inside.
+            for (home, root) in [("work", "$base/work"), ("link", "$base/work"), ("home", "$base/home"), ("home", "/")] {
+                assert load("$base/$home", "", root)? is .Err(o) && o.code == 2 && o.out == "" && o.err.contains("HT701") && o.err.contains("inside the workspace")
+            }
+            assert load("$base/work", "", "$base/wor")? is .Ok(_) && load("$base/none", "", "$base/none")? is .Ok(_)
+            // A file that cannot be read is not the same as no file.
+            std.sys.Fs.make_dir_all("$base/none/.config/hemoterm/config.json")?
+            assert load("$base/none", "", "$base/work")? is .Err(o) && o.code == 2 && o.err.contains("HT701")
+            assert load("$base/home", "$base/xdg", "$base/work")? is .Err(o) && o.err == "error[HT701]: $base/xdg/hemoterm/config.json: `approve` must be a string (line 2)\n"
+            provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("XDG_CONFIG_HOME", "$base/xdg")])?) } { assert print_keys().code == 2 }
+            std.sys.Fs.write("$base/xdg/hemoterm/config.json", b"approve: all")?
+            assert load("", "$base/xdg", "$base/work")? is .Err(o) && o.err == "error[HT701]: $base/xdg/hemoterm/config.json: the file is not JSON (line 1)\n"
+        }?
+    }
+}

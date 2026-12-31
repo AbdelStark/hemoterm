@@ -120,7 +120,7 @@ lake exe hemoterm-spec check  --kind diff      # reads cases on stdin, prints th
 
 `check` reads JSON lines with inputs and the output that Blood produced, recomputes, and compares. Exit code 0 means equal, 1 mismatch, 2 invalid input.
 
-`--out DIR` writes `DIR/{diff,patch,session,width}.jsonl`. Session lines include SHA-256 chain values computed in Lean. The M1 model has no timestamps, so those lines omit `t`. Case formats are in [`parity/README.md`](../../parity/README.md).
+`--out DIR` writes `DIR/{diff,patch,session,width}.jsonl`. Session lines include SHA-256 chain values computed in Lean. The model has no time and no content, so the time and the body of each record come from the case. Case formats are in [`parity/README.md`](../../parity/README.md).
 
 ### Discipline
 

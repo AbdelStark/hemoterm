@@ -205,17 +205,8 @@ def kindName : Body → String
   | .ext => "ext"
   | .checkpoint => "checkpoint"
 
-def encodeBody : Body → Json
-  | .intent id reverts =>
-    .obj [("intent", .num id), ("reverts", match reverts with | none => .null | some n => .num n)]
-  | .commit intent recovered =>
-    .obj [("intent", .num intent), ("recovered", .bool recovered)]
-  | .abort intent => .obj [("intent", .num intent)]
-  | .head to => .obj [("to", .num to)]
-  | .fork to => .obj [("to", .num to)]
-  | _ => .obj []
-
-def decodeBody (kind : String) (body : Json) : Option Body :=
+/-- The model keeps only what paths, the head and undo depend on. An intent is known by the id of its line. -/
+def decodeBody (id : Nat) (kind : String) (body : Json) : Option Body :=
   match kind with
   | "session" => some .session
   | "user" => some .user
@@ -225,8 +216,7 @@ def decodeBody (kind : String) (body : Json) : Option Body :=
   | "tool_result" => some .toolResult
   | "ext" => some .ext
   | "checkpoint" => some .checkpoint
-  | "intent" => do
-    let id ← jsonNatField body "intent"
+  | "intent" =>
     match jsonField body "reverts" with
     | some .null => some (.intent id none)
     | some value => (jsonNat value).map fun n => .intent id (some n)
@@ -240,32 +230,46 @@ def decodeBody (kind : String) (body : Json) : Option Body :=
   | "fork" => (jsonNatField body "to").map Body.fork
   | _ => none
 
-def encodeParent : Option Nat → Json
+def encodeId : Option Nat → Json
   | none => .null
   | some n => .num n
 
-def sessionPrefix (id : Nat) (record : Record) : String :=
+/-- One appended record: its time and its body as the session file has it. -/
+structure SessionOp where
+  time : Nat
+  kind : String
+  body : Json
+
+def decodeSessionOp (value : Json) : Option SessionOp := do
+  let time ← jsonNatField value "t"
+  let kind ← jsonStrField value "kind"
+  let body ← jsonField value "body"
+  some { time, kind, body }
+
+def sessionPrefix (id : Nat) (record : Record) (op : SessionOp) : String :=
   jsonPrint <|
     .obj
       [ ("id", .num id)
-      , ("parent", encodeParent record.parent)
+      , ("parent", encodeId record.parent)
+      , ("t", .num op.time)
       , ("kind", .str (kindName record.body))
-      , ("body", encodeBody record.body)
+      , ("body", op.body)
       ]
 
-def sessionLine (prevChain : List UInt8) (id : Nat) (record : Record) : String × List UInt8 :=
-  let printed := sessionPrefix id record
+def sessionLine (prevChain : List UInt8) (id : Nat) (record : Record) (op : SessionOp) :
+    String × List UInt8 :=
+  let printed := sessionPrefix id record op
   let hashed := String.ofList printed.toList.dropLast ++ ","
   let chain := sha256 (prevChain ++ hashed.toUTF8.toList)
   (hashed ++ "\"chain\":\"" ++ toHex chain ++ "\"}", chain)
 
-def sessionFile (log : Log) : String :=
-  let rec walk (prev : List UInt8) (id : Nat) : List Record → List String
+def sessionFile (log : Log) (ops : List SessionOp) : String :=
+  let rec walk (prev : List UInt8) (id : Nat) : List (Record × SessionOp) → List String
     | [] => []
-    | record :: rest =>
-      let (line, chain) := sessionLine prev id record
+    | (record, op) :: rest =>
+      let (line, chain) := sessionLine prev id record op
       line :: walk chain (id + 1) rest
-  String.intercalate "\n" (walk (List.replicate 32 0) 0 log.records) ++
+  String.intercalate "\n" (walk (List.replicate 32 0) 0 (log.records.zip ops)) ++
     (if log.records.isEmpty then "" else "\n")
 
 def encodePaths (log : Log) : Json :=
@@ -323,15 +327,14 @@ def patchOutputs (path : String) (file : Option Bytes) (request : Json) : Option
       | _, _, _, _ => none
     | some "apply" => (jsonField request "patch").bind decodePatch
     | _ => none
+  let refused : Json :=
+    .obj [("patch", .null), ("result", .null), ("inverse", .null), ("undone", .null)]
   match staged with
-  | none =>
-    some <|
-      .obj
-        [ ("patch", .null), ("result", .null), ("inverse", .null), ("undone", .null) ]
+  | none => some refused
   | some patch =>
     let base : FileState := match file with | none => .absent | some bytes => .present bytes
     match patch.apply base with
-    | none => none
+    | none => some refused
     | some result =>
       let inverse := patch.inverse
       match inverse.apply result with
@@ -354,32 +357,25 @@ def patchCase (path : String) (file : Option Bytes) (request : Json) : String :=
       .obj ([("path", .str path), ("file", fileJson), ("request", request)] ++ fields)
   | _ => "{}"
 
-def applySessionOp (log : Log) : Json → Option Log
-  | value =>
-    match jsonStrField value "op" with
-    | some "append" => do
-      let kind ← jsonStrField value "kind"
-      let body ← (jsonField value "body").getD (.obj []) |> decodeBody kind
-      some (log.append { parent := none, body })
-    | some "fork" => (jsonNatField value "to").map log.fork
-    | some "head" =>
-      (jsonNatField value "to").map fun to => log.append { parent := none, body := .head to }
-    | _ => none
+def replaySession (ops : List SessionOp) : Option Log :=
+  ops.foldlM (init := Log.empty) fun log op => do
+    let body ← decodeBody log.length op.kind op.body
+    some (log.append { parent := none, body })
 
-def replaySession (ops : List Json) : Option Log :=
-  ops.foldlM applySessionOp Log.empty
+def sessionOutputs (ops : List Json) : Option (List (String × Json)) := do
+  let decoded ← ops.mapM decodeSessionOp
+  let log ← replaySession decoded
+  some
+    [ ("bytes", .str (toHex (sessionFile log decoded).toUTF8.toList))
+    , ("paths", encodePaths log)
+    , ("head", encodeId log.head)
+    , ("undo", encodeId log.undo_target)
+    ]
 
 def sessionCase (ops : List Json) : String :=
-  match replaySession ops with
+  match sessionOutputs ops with
   | none => "{}"
-  | some log =>
-    jsonPrint <|
-      .obj
-        [ ("ops", .arr ops)
-        , ("bytes", .str (toHex (sessionFile log).toUTF8.toList))
-        , ("paths", encodePaths log)
-        , ("head", match log.head with | none => .null | some n => .num n)
-        ]
+  | some outputs => jsonPrint (.obj (("ops", .arr ops) :: outputs))
 
 def widthRangeLine (range : ScalarRange) : String :=
   jsonPrint <|
@@ -434,6 +430,9 @@ def editReq (old new : String) (all : Bool) : Json :=
     , ("all", .bool all)
     ]
 
+def applyReq (patch : Patch) : Json :=
+  .obj [("op", .str "apply"), ("patch", encodePatch patch)]
+
 def goldenPatch : String :=
   String.intercalate "\n"
     [ patchCase "new.txt" none (writeReq "hello")
@@ -444,38 +443,77 @@ def goldenPatch : String :=
     , patchCase "a.txt" (some (utf8Bytes "aaa")) (editReq "aa" "b" false)
     , patchCase "a.txt" (some (utf8Bytes "hello")) (editReq "z" "y" false)
     , patchCase "bin" (some [0]) (editReq "a" "b" false)
+    , patchCase "a.txt" (some (utf8Bytes "hello")) (applyReq helloPatch)
+    , patchCase "a.txt" (some (utf8Bytes "hello!")) (applyReq helloPatch)
+    , patchCase "a.txt" none (applyReq helloPatch)
     ] ++ "\n"
 
-def appendOp (kind : String) (body : Json := .obj []) : Json :=
-  .obj [("op", .str "append"), ("kind", .str kind), ("body", body)]
+def appendOp (kind : String) (body : List (String × Json)) : Json :=
+  .obj [("t", .num 1767052800000), ("kind", .str kind), ("body", .obj body)]
+
+def presentState (text : String) : Json :=
+  .obj [("sha256", .str (toHex (sha256 (utf8Bytes text)))), ("len", .num (utf8Bytes text).length)]
+
+/-- Creates `new.txt` with `hello`, or removes it again. -/
+def helloIntent (reverts : Option Nat) : Json :=
+  let (pre, post, change) :=
+    if reverts.isNone then (.null, presentState "hello", "create")
+    else (presentState "hello", .null, "remove")
+  appendOp "intent"
+    [ ("call", .str "c1")
+    , ("patch",
+        .obj
+          [ ("path", .str "new.txt")
+          , ("pre", pre)
+          , ("post", post)
+          , ("change", .obj [(change, .str "aGVsbG8=")])
+          , ("made_dirs", .num 0)
+          ])
+    , ("reverts", encodeId reverts)
+    ]
+
+def commitOp (intent : Nat) (post : Json) : Json :=
+  appendOp "commit" [("intent", .num intent), ("post", post), ("recovered", .bool false)]
 
 def goldenSession : String :=
+  let digest := .str (toHex (List.replicate 32 0))
+  let forkOp (to : Nat) := appendOp "fork" [("to", .num to), ("name", .str "b1")]
+  let headOp (to : Nat) := appendOp "head" [("to", .num to)]
   let root :=
-    [ appendOp "session", appendOp "user", appendOp "assistant" ]
-  let forked := root ++ [.obj [("op", .str "fork"), ("to", .num 0)]]
-  let heads :=
+    [ appendOp "session"
+        [ ("schema", .str "hemoterm.session/1")
+        , ("workspace", .str "/w")
+        , ("prompt", .str "prompt/1")
+        , ("build", .str "0")
+        ]
+    , appendOp "user" [("text", .str "say \"é\"\n\ta\\b")]
+    , appendOp "assistant"
+        [("message", .obj [("parts", .arr [])]), ("epoch", digest), ("interrupted", .bool false)]
+    ]
+  let edited := root ++ [helloIntent none, commitOp 3 (presentState "hello")]
+  let undone := edited ++ [helloIntent (some 3), commitOp 5 .null]
+  let others :=
     root ++
-      [ .obj [("op", .str "head"), ("to", .num 0)]
-      , .obj [("op", .str "head"), ("to", .num 1)]
+      [ appendOp "tool_call" [("call", .str "c1"), ("tool", .str "bash"), ("args", .obj [])]
+      , appendOp "approval" [("call", .str "c1"), ("approved", .bool true), ("source", .str "user")]
+      , appendOp "tool_result"
+          [("call", .str "c1"), ("text", .str ""), ("is_error", .bool false), ("dropped", .num 7)]
+      , appendOp "ext"
+          [("name", .str "x"), ("action", .str "load"), ("manifest", digest), ("module", digest)]
+      , appendOp "checkpoint"
+          [("chain", digest), ("scheme", .str "s"), ("key", digest), ("signature", .str "")]
+      , helloIntent none
+      , appendOp "abort" [("intent", .num 8), ("reason", .str "conflict")]
       ]
-  let edited :=
-    root ++
-      [ appendOp "intent" (.obj [("intent", .num 1), ("reverts", .null)])
-      , appendOp "commit" (.obj [("intent", .num 1), ("recovered", .bool false)])
-      ]
-  let undone :=
-    edited ++
-      [ appendOp "intent" (.obj [("intent", .num 2), ("reverts", .num 1)])
-      , appendOp "commit" (.obj [("intent", .num 2), ("recovered", .bool false)])
-      ]
-  let badFork := root ++ [.obj [("op", .str "fork"), ("to", .num 9)]]
   String.intercalate "\n"
     [ sessionCase root
-    , sessionCase forked
-    , sessionCase heads
+    , sessionCase (root ++ [forkOp 0])
+    , sessionCase (root ++ [headOp 0, headOp 1])
     , sessionCase edited
     , sessionCase undone
-    , sessionCase badFork
+    , sessionCase (undone ++ [headOp 4])
+    , sessionCase (root ++ [forkOp 9])
+    , sessionCase others
     ] ++ "\n"
 
 def goldenWidth : String :=
@@ -540,15 +578,12 @@ def checkSessionLine (lineNo : Nat) (value : Json) : CheckOutcome :=
   match (jsonField value "ops").bind jsonArr with
   | none => .invalid lineNo "session ops"
   | some ops =>
-    match replaySession ops with
+    match sessionOutputs ops with
     | none => .invalid lineNo "session replay"
-    | some log =>
-      let bytes := toHex (sessionFile log).toUTF8.toList
-      let same :=
-        jsonStrField value "bytes" == some bytes &&
-          jsonField value "paths" == some (encodePaths log) &&
-          jsonField value "head" == some (match log.head with | none => .null | some n => .num n)
-      if same then .ok else .mismatch lineNo "session outputs"
+    | some outputs =>
+      match outputs.find? fun (key, want) => jsonField value key != some want with
+      | none => .ok
+      | some (key, _) => .mismatch lineNo s!"session {key}"
 
 def rangeWidthsOk (start stop width : Nat) : Bool :=
   (List.range (stop - start + 1)).all fun offset =>

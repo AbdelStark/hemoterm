@@ -79,28 +79,22 @@ One staging request per line.
 
 - `file` is `null` or the current bytes.
 - `request.op` is `write` with `content`, `edit` with `old`, `new` and `all`, or `apply` with a full `patch`.
-- A failed staging request sets `patch`, `result`, `inverse` and `undone` to `null`.
+- If the request is refused, or if the patch does not apply to `file`, then `patch`, `result`, `inverse` and `undone` are `null`.
 - A file state is `null` or hex bytes. A change is `{"create":HEX}`, `{"remove":HEX}`, or `{"edit":[...]}`.
 
 ## session
 
-One sequence of appends, forks and head moves per line.
+One session per line, as the list of its records.
 
 ```json
-{"ops":[{"op":"append","kind":"session","body":{}}],"bytes":"...","paths":[[0]],"head":0}
+{"ops":[{"t":1767052800000,"kind":"user","body":{"text":"hi"}}],"bytes":"...","paths":[[0]],"head":0,"undo":null}
 ```
 
-- `ops` entries are `{"op":"append","kind":KIND,"body":BODY}`, `{"op":"fork","to":N}`, or `{"op":"head","to":N}`.
-- `bytes` is the UTF-8 session file. Each record is one canonical line:
-
-```json
-{"id":0,"parent":null,"kind":"session","body":{},"chain":"<64 hex>"}
-```
-
-Keys appear in that order. `chain` is SHA-256 of the previous chain value (32 zero bytes for the first line) followed by the bytes of this line up to and including the comma before `"chain"`. The Lean model has no timestamps, so golden lines omit `t`. Body fields follow the model: `intent` and `reverts`, `commit` and `recovered`, `abort` and `intent`, `head`/`fork` and `to`. Other kinds use `{}`.
-
-- `paths` lists the path of every record. Control records are `null`.
+- An entry of `ops` is a record without `id`, `parent` and `chain`. `kind` and `body` are those of [the session format](../docs/session-format.md). Bodies hold no fractions, which the JSON reader of the model does not know.
+- `bytes` is the UTF-8 session file. Lean chooses `id` and `parent`, prints the body again, and computes `chain`.
+- `paths` lists the path of every record. Records that cannot be the head are `null`.
 - `head` is the active head, or `null`.
+- `undo` is the commit that an undo would revert, or `null`.
 
 ## width
 

@@ -62,6 +62,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 - `Grid.put` checks only the cells beside each write. It scanned the whole row after every cell, so a frame took time quadratic in the width.
 - A change through a linked directory is refused. It could write to a place that the approval did not name, such as `.github` behind a link in `src`. A path in other letter case than on the disk is refused too.
+- PageUp and PageDown scroll the transcript. The keys were listed, but did nothing.
 - A terminal that reads slowly no longer gets a garbled screen. The event loop dropped frames that it had counted as shown.
 
 ## [0.1.0-alpha.1] - 2026-12-30

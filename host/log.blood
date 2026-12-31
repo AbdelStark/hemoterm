@@ -1,0 +1,163 @@
+namespace hemoterm.host
+
+/// `Id` is a session id that could not have come from `new_session_id`.
+@derive(Copy, Eq, Show) pub enum LogOpenError { Id, Locked }
+
+/// The locked log file of one session. The lock ends with `close` or with the process.
+pub linear struct SessionFile { priv state: std.sync.Shared<std.sync.Mutex<FileState>> }
+priv linear struct FileState { fd: std.os.Fd, tree: hemoterm.session.Tree, len: u64, read_only: bool }
+
+/// `bytes` is the content without a torn tail. `torn` is how many bytes went to the `.torn` file.
+pub linear struct OpenedLog { pub file: SessionFile, pub loaded: hemoterm.session.Loaded, pub bytes: Vec<u8>, pub torn: u64 }
+
+/// HT304 text for a session that another process has open.
+pub fn locked_text(id: str) -> str {
+    "error[HT304]: session ${id} is open in another process; close it or use another --session"
+}
+
+/// Where the sessions of a workspace are. `root` is its resolved path. A relative `XDG_STATE_HOME` is ignored, as its specification says.
+pub fn sessions_dir(root: str) -> str needs { std.sys.Env } fails { std.NotFound } {
+    let xdg = std.os.env("XDG_STATE_HOME") ?? ""
+    let state = if xdg.starts_with("/") { xdg } else { std.path.join(std.os.env("HOME")?, ".local/state") }
+    let digest = std.text.to_hex(std.crypto.sha256(std.bytes.of_str(root)).to_vec())
+    std.path.join(state, "hemoterm/sessions/${digest}")
+}
+
+/// The time in UTC and 8 random hex digits. Sorts by time.
+pub fn new_session_id() -> str needs { std.sys.Clock, std.sys.Random } fails { std.os.Errno } {
+    let time = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%dT%H%M%SZ")
+    let random = std.text.to_hex(std.sys.Random.bytes(4)?)
+    "${time}-${random}"
+}
+
+/// Creates the log of a new session, and the directories above it for this user only.
+pub fn SessionFile.create(dir: str, id: str) -> SessionFile needs { std.sys.Fs } fails { LogOpenError, std.sys.IoError } {
+    let path = log_path(dir, id)?
+    make_private_dir(dir)?
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNew, 0o600)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    lock(fd)?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+    session_file(move fd, hemoterm.session.Tree.new(), 0, false)
+}
+
+/// Opens the log of an earlier session. Only the bytes after the last good line are moved. Other damage makes the log read-only.
+pub fn SessionFile.open(dir: str, id: str) -> OpenedLog needs { std.sys.Fs } fails { LogOpenError, std.sys.IoError } {
+    let path = log_path(dir, id)?
+    let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    lock(fd)?
+    let bytes = std.sys.Fs.read_exact_at(fd, 0, std.sys.Fs.size(fd)?)?
+    let loaded = load_log(bytes)
+    let torn = 0u64
+    if loaded.state is .TornTail { at } {
+        torn = bytes.len() - at
+        keep_torn(dir, path, bytes[at..])?
+        std.sys.Fs.truncate(fd, at)?
+        std.sys.Fs.sync(fd, .Stable)?
+        bytes.truncate(at)
+    }
+    let file = session_file(move fd, loaded.tree.clone(), bytes.len(), loaded.state is .ReadOnly { .. })
+    OpenedLog { file, loaded, bytes, torn }
+}
+
+/// Makes the buffered records durable. The lock ends even if that fails.
+pub fn SessionFile.close(move f: SessionFile) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let SessionFile { state } = move f
+    let synced: Result<(), std.sys.IoError> = .Ok(())
+    std.sync.Shared.release_mutex_with(move state) { move s =>
+        let FileState { fd, .. } = move s
+        synced = try std.sys.Fs.sync(fd, .Stable)
+        std.sys.Fs.close_quiet(move fd)
+    }
+    synced?
+}
+
+/// After a failed append, the log takes no more records. What the failure left is a torn tail for the next start.
+pub layer FileLog(file: view SessionFile): hemoterm.session.SessionLog needs { std.sys.Fs } {
+    pub fn append(record: hemoterm.session.Record, durability: hemoterm.session.Durability) -> u64 fails { hemoterm.session.LogError } {
+        std.sync.Shared.with_mutex(file.state) { mut s => append_line(mut s, record, durability)? }
+    }
+}
+
+priv fn append_line(mut s: FileState, record: hemoterm.session.Record, durability: hemoterm.session.Durability) -> u64 needs { std.sys.Fs } fails { hemoterm.session.LogError } {
+    if s.read_only { fail .ReadOnly }
+    let id = s.tree.len()
+    let line = s.tree.append(record)
+    try {
+        write_at_all(s.fd, s.len, line.view_of())?
+        if durability is .Sync { std.sys.Fs.sync(s.fd, .Stable)? }
+    } catch { std.sys.IoError { kind, .. } => {
+        s.read_only = true
+        fail log_error(kind)
+    } }
+    s.len += line.len()
+    id
+}
+
+priv fn log_error(kind: std.sys.IoKind) -> hemoterm.session.LogError {
+    match kind {
+        .Other { code } => if code == std.os.ENOSPC { .Full } else { .Io { code } },
+        _ => .Io { code: std.os.EIO }
+    }
+}
+
+priv fn write_at_all(fd: std.os.Fd, at: u64, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let done = 0u64
+    while done < bytes.len() { done += std.sys.Fs.write_at(fd, at + done, bytes[done..])? }
+}
+
+priv fn session_file(move fd: std.os.Fd, move tree: hemoterm.session.Tree, len: u64, read_only: bool) -> SessionFile {
+    SessionFile { state: std.sync.Shared.new_mutex<FileState>(FileState { fd, tree, len, read_only }) }
+}
+
+/// The id may come from the command line, so it must not lead to another directory.
+priv fn log_path(dir: str, id: str) -> str fails { LogOpenError } {
+    let plain = !id.is_empty() && id.len() <= 64
+    for b in std.bytes.of_str(id) {
+        if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45) { plain = false }
+    }
+    if !plain { fail .Id }
+    std.path.join(dir, "${id}.jsonl")
+}
+
+priv fn lock(fd: std.os.Fd) needs { std.sys.Fs } fails { LogOpenError, std.sys.IoError } {
+    std.sys.Fs.lock(fd, .ExclusiveNonBlocking) catch { e => {
+        if e.kind is .WouldBlock { fail LogOpenError.Locked }
+        fail e
+    } }
+}
+
+/// Creates what is missing of `dir`. A new directory is durable before anything is put in it.
+priv fn make_private_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let made = try std.sys.Fs.create_dir_mode(dir, 0o700)
+    match made {
+        .Ok(_) => {}
+        .Err(e) => {
+            if e.kind is .Exists { return }
+            let parent = std.path.parent(dir) catch { std.NotFound => fail e }
+            if !(e.kind is .NotFound) { fail e }
+            make_private_dir(parent)?
+            std.sys.Fs.create_dir_mode(dir, 0o700)?
+        }
+    }
+    let parent = std.path.parent(dir) catch { std.NotFound => return }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent))?
+}
+
+/// Adds to the file, because an earlier tail may be there.
+priv fn keep_torn(dir: str, path: str, tail: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("${path}.torn"), .ReadWriteCreateNoFollow, 0o600)?
+    defer std.sys.Fs.close_quiet(move fd)
+    write_at_all(fd, std.sys.Fs.size(fd)?, tail)?
+    std.sys.Fs.sync(fd, .Stable)?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+}
+
+/// An empty file is a session that stopped before its first record.
+priv fn load_log(bytes: Vec<u8>) -> hemoterm.session.Loaded {
+    hemoterm.session.load(bytes.view_of()) catch {
+        hemoterm.session.LoadError.Empty => hemoterm.session.Loaded { tree: hemoterm.session.Tree.new(), state: .Clean },
+        hemoterm.session.LoadError.Schema => hemoterm.session.Loaded { tree: hemoterm.session.Tree.new(), state: .ReadOnly { line: 1 } }
+    }
+}

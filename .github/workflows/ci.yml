@@ -69,6 +69,7 @@ jobs:
           tools/install-blood.sh "$HOME/blood"
           echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
       - run: blood check && blood lint && blood test
+      - run: umask 000 && blood test hemoterm.host -k log
       - run: tools/check-core.sh
       - run: python3 host/tests/terminal.py
       - run: python3 host/tests/loop.py

@@ -1,0 +1,185 @@
+namespace hemoterm.host
+
+fn user(text: str) -> hemoterm.session.Record {
+    hemoterm.session.Record { parent: .None, t_ms: 1, body: .User { text: text.clone() } }
+}
+
+fn start() -> hemoterm.session.Record {
+    hemoterm.session.Record { parent: .None, t_ms: 1, body: .Session { schema: hemoterm.session.SCHEMA.clone(), workspace: "/w", prompt: "1", build: "dev" } }
+}
+
+fn mode_of(path: str) -> u16 needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.stat(path)?.mode & 0o777 }
+
+/// The result of each append.
+fn append_all(file: SessionFile, records: Vec<(hemoterm.session.Record, hemoterm.session.Durability)>) -> Vec<Result<u64, hemoterm.session.LogError>> needs { std.sys.Fs } {
+    provide { FileLog(file) } { [try hemoterm.session.SessionLog.append(r.0, r.1) for r in records] }
+}
+
+/// Opens and closes the log: what was loaded, its bytes, and the length of the torn tail.
+fn look(dir: str, id: str) -> (hemoterm.session.Loaded, Vec<u8>, u64) needs { std.sys.Fs } fails { LogOpenError, std.sys.IoError } {
+    let OpenedLog { file, loaded, bytes, torn } = SessionFile.open(dir, id)?
+    file.close()?
+    (loaded, bytes, torn)
+}
+
+test "log keeps its records and continues after a restart" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        std.test.with_temp_dir("hemoterm-log") { base =>
+            let dir = std.path.join(base, "state/sessions")
+            let file = SessionFile.create(dir, "s-1")?
+            let first = append_all(file, [(start(), .Sync), (user("one"), .Buffered)])
+            file.close()?
+            assert first == [.Ok(0), .Ok(1)]
+            let OpenedLog { file, loaded, bytes, torn } = SessionFile.open(dir, "s-1")?
+            let second = append_all(file, [(user("two"), .Sync)])
+            file.close()?
+            assert second == [.Ok(2)]
+            assert loaded.state == .Clean && loaded.tree.len() == 2 && torn == 0
+            let (again, after, _) = look(dir, "s-1")?
+            assert after[..bytes.len()] == bytes.view_of()
+            assert again.state == .Clean && again.tree.path(2) == [2, 1, 0]
+        }?
+    }
+}
+
+// CI runs this also with umask 000.
+test "log is for this user only" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        std.test.with_temp_dir("hemoterm-log") { base =>
+            let state = std.path.join(base, "state")
+            let dir = std.path.join(state, "sessions")
+            SessionFile.create(dir, "s")?.close()?
+            std.sys.Fs.write(std.path.join(dir, "t.jsonl"), b"torn".to_vec())?
+            assert look(dir, "t")?.2 == 4
+            assert mode_of(state)? == 0o700
+            assert mode_of(dir)? == 0o700
+            assert mode_of(std.path.join(dir, "s.jsonl"))? == 0o600
+            assert mode_of(std.path.join(dir, "t.jsonl.torn"))? == 0o600
+        }?
+    }
+}
+
+test "log can be open only once" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        std.test.with_temp_dir("hemoterm-log") { dir =>
+            let file = SessionFile.create(dir, "s")?
+            let locked = try { let _ = look(dir, "s")?; false } catch { LogOpenError.Locked => true, LogOpenError.Id => false, std.sys.IoError { .. } => false }
+            file.close()?
+            assert locked
+            let _ = look(dir, "s")?
+            assert locked_text("s").starts_with("error[HT304]: session s ")
+        }?
+    }
+}
+
+test "log of an existing session is not replaced" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        std.test.with_temp_dir("hemoterm-log") { dir =>
+            SessionFile.create(dir, "s")?.close()?
+            let again: Option<bool> = try { SessionFile.create(dir, "s")?.close()?; true }
+            assert again == .None
+        }?
+    }
+}
+
+test "log moves each torn tail to a side file" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        std.test.with_temp_dir("hemoterm-log") { dir =>
+            let path = std.path.join(dir, "s.jsonl")
+            let file = SessionFile.create(dir, "s")?
+            let _ = append_all(file, [(start(), .Sync)])
+            file.close()?
+            let good = std.sys.Fs.read(path)?
+            let tails: Vec<str> = ["{\"id\":1", "{\"id\":1,\"par"]
+            for tail in tails {
+                let damaged = good.clone()
+                damaged.push_bytes(std.bytes.of_str(tail))
+                std.sys.Fs.write(path, damaged)?
+                let (loaded, bytes, torn) = look(dir, "s")?
+                assert loaded.state == .TornTail { at: good.len() }
+                assert torn == tail.len() && bytes == good
+                assert std.sys.Fs.read(path)? == good
+            }
+            assert std.sys.Fs.read_text("${path}.torn")? == "${tails[0]}${tails[1]}"
+        }?
+    }
+}
+
+test "log with other damage is left as it is" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        std.test.with_temp_dir("hemoterm-log") { dir =>
+            let path = std.path.join(dir, "s.jsonl")
+            std.sys.Fs.write(path, b"no log\nat all\n".to_vec())?
+            let OpenedLog { file, loaded, torn, .. } = SessionFile.open(dir, "s")?
+            let got = append_all(file, [(user("x"), .Sync)])
+            file.close()?
+            assert got == [.Err(.ReadOnly)]
+            assert loaded.state is .ReadOnly { .. } && torn == 0
+            assert std.sys.Fs.read_text(path)? == "no log\nat all\n"
+        }?
+    }
+}
+
+test "log id cannot name another directory" {
+    for id in ["", "..", "../s", "a/b", "/s", "s.jsonl", "a b", "é", "x".repeat(65)] {
+        let got = try log_path("/d", id)
+        assert got == .Err(.Id)
+    }
+}
+
+test "log takes nothing more after a full disk" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let file = SessionFile.create("/s", "s")?
+        let first = append_all(file, [(start(), .Sync)])
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 100 })
+        let full = append_all(file, [(user("x".repeat(1000)), .Sync)])
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 1_000_000 })
+        let next = append_all(file, [(user("y"), .Sync)])
+        file.close()?
+        assert first == [.Ok(0)] && full == [.Err(.Full)] && next == [.Err(.ReadOnly)]
+        assert look("/s", "s")?.0.tree.len() == 1
+    }
+}
+
+test "log loses only what was not synced when the power fails" (seed: u64) {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let file = SessionFile.create("/a/b", "s")?
+        let _ = append_all(file, [(start(), .Buffered), (user("kept"), .Sync), (user("maybe"), .Buffered)])
+        std.sim.Disk.crash(seed)
+        let closed = try file.close()
+        assert closed is .Err(_)
+        let (loaded, _, _) = look("/a/b", "s")?
+        assert loaded.tree.len() >= 2
+        assert !(loaded.state is .ReadOnly { .. })
+    }
+}
+
+test "log is durable once it is closed" (seed: u64) {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let file = SessionFile.create("/a", "s")?
+        let _ = append_all(file, [(start(), .Buffered), (user("last"), .Buffered)])
+        file.close()?
+        std.sim.Disk.crash(seed)
+        assert look("/a", "s")?.0.tree.len() == 2
+    }
+}
+
+test "sessions of a workspace have their own directory" {
+    let relative = std.sys.EnvMap.from([("HOME", "/h"), ("XDG_STATE_HOME", "relative")])?
+    let absolute = std.sys.EnvMap.from([("HOME", "/h"), ("XDG_STATE_HOME", "/x")])?
+    provide { std.sys.Env.Fixed(relative) } {
+        let a = sessions_dir("/w/a")?
+        assert a.starts_with("/h/.local/state/hemoterm/sessions/")
+        assert a.len() == "/h/.local/state/hemoterm/sessions/".len() + 64
+        assert a != sessions_dir("/w/b")?
+    }
+    provide { std.sys.Env.Fixed(absolute) } {
+        assert sessions_dir("/w/a")?.starts_with("/x/hemoterm/sessions/")
+    }
+}
+
+test "session id is the time and random digits" {
+    let id = provide { std.sys.Clock.Live, std.sys.Random.Live } { new_session_id()? }
+    assert id.len() == 25 && id[8..9] == "T" && id[15..17] == "Z-"
+    assert log_path("/s", id)? == "/s/${id}.jsonl"
+}

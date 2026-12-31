@@ -1,0 +1,271 @@
+namespace hemoterm.session
+
+/// Why a line is not record `id` of its log. `Kind` may come from a newer version.
+@derive(Copy, Eq, Show) pub enum LineError { Syntax, Chain, Id, Parent, Kind }
+
+/// The chain value before the first line.
+pub const NO_CHAIN: [u8; 32] = [0u8; 32]
+
+/// The length of `"chain":"<64 hex>"}`.
+priv const CHAIN_BYTES: u64 = 75
+
+/// The chain value of a line, from the one before it and the bytes up to and including the comma before `"chain"`.
+pub fn next_chain(before: [u8; 32], head: [u8]) -> [u8; 32] {
+    let hash = std.crypto.Sha256.new()
+    hash.update(before)
+    hash.update(head)
+    hash.finish()
+}
+
+/// The line for record `id`, with its newline, and its chain value.
+pub fn write_line(r: Record, id: u64, before: [u8; 32]) -> (Vec<u8>, [u8; 32]) {
+    let line = line_head(r, id)
+    let chain = next_chain(before, line.view_of())
+    line.push_bytes(std.bytes.of_str("\"chain\":\"${std.enc.hex_32(chain)}\"}\n").view_of())
+    (line, chain)
+}
+
+/// Reads one line without its newline. Accepts only the bytes that `write_line` gives for the same record.
+pub fn parse_line(line: [u8], id: u64, before: [u8; 32]) -> (Record, [u8; 32]) fails { LineError } {
+    if line.len() < CHAIN_BYTES { fail .Syntax }
+    let head = line[0..line.len() - CHAIN_BYTES]
+    let chain = next_chain(before, head)
+    let tail = "\"chain\":\"${std.enc.hex_32(chain)}\"}"
+    if !std.bytes.eq(line[head.len()..line.len()], std.bytes.of_str(tail).view_of()) { fail .Chain }
+    let (found, record) = try { read_record(line)? } catch {
+        LineError.Kind => fail .Kind,
+        _ => fail .Syntax,
+    }
+    if found != id { fail .Id }
+    if record.parent is .Some(p) && p >= id { fail .Parent }
+    // One comparison covers unknown fields, key order, spaces and escapes.
+    if !std.bytes.eq(line_head(record, id).view_of(), head) { fail .Syntax }
+    (record, chain)
+}
+
+priv fn line_head(r: Record, id: u64) -> Vec<u8> {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_u64("id", id)
+        write_opt(mut w, "parent", r.parent)
+        w.field_u64("t", r.t_ms)
+        w.field_str("kind", r.body.kind())
+        w.field_object("body") { mut w => write_body(mut w, r.body) }
+    }
+    let line = w.finish_bytes().into_vec()
+    // The chain follows as the last field.
+    let last = line.len() - 1
+    line[last] = ','
+    line
+}
+
+priv fn write_opt(mut w: std.json.Writer, name: str, value: Option<u64>) {
+    if value is .Some(n) { w.field_u64(name, n) } else { w.field_null(name) }
+}
+
+priv fn write_hex(mut w: std.json.Writer, name: str, digest: [u8; 32]) {
+    w.field_str(name, std.enc.hex_32(digest))
+}
+
+priv fn write_base64(mut w: std.json.Writer, name: str, bytes: Vec<u8>) {
+    w.field_str(name, std.enc.base64_str(bytes.view_of(), .Standard))
+}
+
+/// Valid JSON is embedded without spaces. Other text, such as broken arguments from a model, becomes a string.
+priv fn write_json(mut w: std.json.Writer, name: str, text: str) {
+    let check = std.json.Writer.new()
+    try {
+        check.raw(text)?
+        w.field_raw(name, compact(text))?
+    } catch { std.json.Bad { .. } => w.field_str(name, text) }
+}
+
+/// Removes the spaces between the tokens of valid JSON.
+priv fn compact(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let quoted = false
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '"' { quoted = !quoted }
+        if quoted && b == '\\' {
+            out.push_byte(b)
+            i = i + 1
+            out.push_byte(text.byte(i))
+        } else if quoted || !(b == ' ' || b == '\n' || b == '\r' || b == '\t') {
+            out.push_byte(b)
+        }
+        i = i + 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn write_body(mut w: std.json.Writer, body: Body) {
+    match body {
+        .Session { schema, workspace, prompt, build } => {
+            w.field_str("schema", schema)
+            w.field_str("workspace", workspace)
+            w.field_str("prompt", prompt)
+            w.field_str("build", build)
+        }
+        .User { text } => w.field_str("text", text),
+        .Assistant { json, epoch, interrupted } => {
+            write_json(mut w, "message", json)
+            write_hex(mut w, "epoch", epoch)
+            w.field_bool("interrupted", interrupted)
+        }
+        .ToolCall { call, tool, args_json } => {
+            w.field_str("call", call)
+            w.field_str("tool", tool)
+            write_json(mut w, "args", args_json)
+        }
+        .Approval { call, approved, source } => {
+            w.field_str("call", call)
+            w.field_bool("approved", approved)
+            w.field_str("source", source)
+        }
+        .Intent { call, patch, reverts } => {
+            w.field_str("call", call)
+            w.field_object("patch") { mut w => write_patch(mut w, patch) }
+            write_opt(mut w, "reverts", reverts)
+        }
+        .Commit { intent, post, recovered } => {
+            w.field_u64("intent", intent)
+            write_state(mut w, "post", post)
+            w.field_bool("recovered", recovered)
+        }
+        .Abort { intent, reason } => {
+            w.field_u64("intent", intent)
+            w.field_str("reason", reason)
+        }
+        .ToolResult { call, text, is_error, dropped } => {
+            w.field_str("call", call)
+            w.field_str("text", text)
+            w.field_bool("is_error", is_error)
+            w.field_u64("dropped", dropped)
+        }
+        .Head { to } => w.field_u64("to", to),
+        .Fork { at, name } => {
+            w.field_u64("to", at)
+            w.field_str("name", name)
+        }
+        .Ext { name, action, manifest, module } => {
+            w.field_str("name", name)
+            w.field_str("action", action)
+            write_hex(mut w, "manifest", manifest)
+            write_hex(mut w, "module", module)
+        }
+        .Checkpoint { chain, scheme, key, signature } => {
+            write_hex(mut w, "chain", chain)
+            w.field_str("scheme", scheme)
+            write_hex(mut w, "key", key)
+            write_base64(mut w, "signature", signature)
+        }
+    }
+}
+
+priv fn write_patch(mut w: std.json.Writer, p: hemoterm.tx.Patch) {
+    w.field_str("path", p.path.text())
+    write_state(mut w, "pre", p.pre)
+    write_state(mut w, "post", p.post)
+    w.field_object("change") { mut w =>
+        match p.change {
+            .Create { bytes } => write_base64(mut w, "create", bytes),
+            .Remove { bytes } => write_base64(mut w, "remove", bytes),
+            .Edit { splices } => w.field_array("edit") { mut w =>
+                for s in splices {
+                    w.object { mut w =>
+                        w.field_u64("skip", s.skip)
+                        write_base64(mut w, "old", s.old)
+                        write_base64(mut w, "new", s.new)
+                    }
+                }
+            },
+        }
+    }
+    w.field_u64("made_dirs", p.made_dirs.to_u64())
+}
+
+priv fn write_state(mut w: std.json.Writer, name: str, state: hemoterm.tx.FileState) {
+    match state {
+        .Absent => w.field_null(name),
+        .Present { sha256, len } => w.field_object(name) { mut w =>
+            write_hex(mut w, "sha256", sha256)
+            w.field_u64("len", len)
+        },
+    }
+}
+
+priv fn read_record(line: [u8]) -> (u64, Record) fails { LineError, std.json.Bad, std.Malformed, hemoterm.tx.PathError } {
+    let c = std.json.Cursor.new(line)
+    let kind = c.field("kind")?.as_str()?
+    let body = read_body(kind, c.field("body")?)?
+    (c.field("id")?.as_u64()?, Record { parent: read_opt(c.field("parent")?)?, t_ms: c.field("t")?.as_u64()?, body })
+}
+
+priv fn read_opt(c: std.json.Cursor) -> Option<u64> fails { std.json.Bad } {
+    if c.kind()? is .Null { Option.None } else { Option.Some(c.as_u64()?) }
+}
+
+priv fn read_hex(c: std.json.Cursor) -> [u8; 32] fails { LineError, std.json.Bad, std.Malformed } {
+    let text = c.as_str()?
+    if text.len() != 64 { fail .Syntax }
+    let out = [0u8; 32]
+    let _ = std.enc.hex_decode(text, mut out)?
+    out
+}
+
+priv fn read_base64(c: std.json.Cursor) -> Vec<u8> fails { std.json.Bad, std.Malformed } {
+    std.enc.base64_decode_vec(std.bytes.of_str(c.as_str()?).view_of(), .Standard)?
+}
+
+priv fn read_json(c: std.json.Cursor) -> str fails { std.json.Bad, std.Malformed } {
+    std.text.from_utf8_slice(c.raw()?)?
+}
+
+priv fn read_body(kind: str, c: std.json.Cursor) -> Body fails { LineError, std.json.Bad, std.Malformed, hemoterm.tx.PathError } {
+    match kind {
+        "session" => Body.Session { schema: c.field("schema")?.as_str()?, workspace: c.field("workspace")?.as_str()?, prompt: c.field("prompt")?.as_str()?, build: c.field("build")?.as_str()? },
+        "user" => Body.User { text: c.field("text")?.as_str()? },
+        "assistant" => Body.Assistant { json: read_json(c.field("message")?)?, epoch: read_hex(c.field("epoch")?)?, interrupted: c.field("interrupted")?.as_bool()? },
+        "tool_call" => Body.ToolCall { call: c.field("call")?.as_str()?, tool: c.field("tool")?.as_str()?, args_json: read_json(c.field("args")?)? },
+        "approval" => Body.Approval { call: c.field("call")?.as_str()?, approved: c.field("approved")?.as_bool()?, source: c.field("source")?.as_str()? },
+        "intent" => Body.Intent { call: c.field("call")?.as_str()?, patch: read_patch(c.field("patch")?)?, reverts: read_opt(c.field("reverts")?)? },
+        "commit" => Body.Commit { intent: c.field("intent")?.as_u64()?, post: read_state(c.field("post")?)?, recovered: c.field("recovered")?.as_bool()? },
+        "abort" => Body.Abort { intent: c.field("intent")?.as_u64()?, reason: c.field("reason")?.as_str()? },
+        "tool_result" => Body.ToolResult { call: c.field("call")?.as_str()?, text: c.field("text")?.as_str()?, is_error: c.field("is_error")?.as_bool()?, dropped: c.field("dropped")?.as_u64()? },
+        "head" => Body.Head { to: c.field("to")?.as_u64()? },
+        "fork" => Body.Fork { at: c.field("to")?.as_u64()?, name: c.field("name")?.as_str()? },
+        "ext" => Body.Ext { name: c.field("name")?.as_str()?, action: c.field("action")?.as_str()?, manifest: read_hex(c.field("manifest")?)?, module: read_hex(c.field("module")?)? },
+        "checkpoint" => Body.Checkpoint { chain: read_hex(c.field("chain")?)?, scheme: c.field("scheme")?.as_str()?, key: read_hex(c.field("key")?)?, signature: read_base64(c.field("signature")?)? },
+        _ => fail .Kind,
+    }
+}
+
+priv fn read_patch(c: std.json.Cursor) -> hemoterm.tx.Patch fails { LineError, std.json.Bad, std.Malformed, hemoterm.tx.PathError } {
+    let made_dirs = c.field("made_dirs")?.as_u64()?
+    if made_dirs > 255 { fail LineError.Syntax }
+    hemoterm.tx.Patch {
+        path: hemoterm.tx.RelPath.parse(c.field("path")?.as_str()?)?,
+        pre: read_state(c.field("pre")?)?,
+        post: read_state(c.field("post")?)?,
+        change: read_change(c.field("change")?)?,
+        made_dirs: made_dirs.to_u8(),
+    }
+}
+
+priv fn read_change(c: std.json.Cursor) -> hemoterm.tx.Change fails { std.json.Bad, std.Malformed } {
+    if c.opt_field("create")? is .Some(bytes) { return hemoterm.tx.Change.Create { bytes: read_base64(bytes)? } }
+    if c.opt_field("remove")? is .Some(bytes) { return hemoterm.tx.Change.Remove { bytes: read_base64(bytes)? } }
+    let splices = Vec.new<hemoterm.tx.Splice>()
+    let list = c.field("edit")?
+    while list.next_elem()? is .Some(s) {
+        splices.push(hemoterm.tx.Splice { skip: s.field("skip")?.as_u64()?, old: read_base64(s.field("old")?)?, new: read_base64(s.field("new")?)? })
+    }
+    hemoterm.tx.Change.Edit { splices }
+}
+
+priv fn read_state(c: std.json.Cursor) -> hemoterm.tx.FileState fails { LineError, std.json.Bad, std.Malformed } {
+    if c.kind()? is .Null { return hemoterm.tx.FileState.Absent }
+    hemoterm.tx.FileState.Present { sha256: read_hex(c.field("sha256")?)?, len: c.field("len")?.as_u64()? }
+}

@@ -1,0 +1,134 @@
+namespace hemoterm.session
+
+fn digest(b: u8) -> [u8; 32] { [b; 32] }
+
+fn patch(text: str) -> hemoterm.tx.Patch fails { hemoterm.tx.PathError, hemoterm.tx.PatchError } {
+    let p = hemoterm.tx.stage_edit(hemoterm.tx.RelPath.parse("src/é.txt")?, b"one two one", b"one", std.bytes.of_str(text).view_of(), true)?
+    let out = p.patch().to_owned()
+    p.discard()
+    out
+}
+
+/// One record of every kind, and more where a field has several forms.
+fn samples() -> Vec<Record> fails { hemoterm.tx.PathError, hemoterm.tx.PatchError } {
+    let edit = patch("a")?
+    let create = hemoterm.tx.Patch { pre: .Absent, change: .Create { bytes: b"\x00\xFFnew" }, made_dirs: 2, ..edit.clone() }
+    let bodies: Vec<Body> = [
+        .Session { schema: SCHEMA.clone(), workspace: "/w", prompt: "1", build: "dev" },
+        .User { text: "quote \" slash \\ / tab \t line \n escape \u{1B} é \u{2028}" },
+        .Assistant { json: r#"{"parts":[{"text":"a b"}],"usage":{"input":1.50}}"#, epoch: digest(7), interrupted: false },
+        .ToolCall { call: "c1", tool: "edit", args_json: "{}" },
+        .Approval { call: "c1", approved: true, source: "policy:3" },
+        .Intent { call: "c1", patch: edit.clone(), reverts: .None },
+        .Intent { call: "undo", patch: hemoterm.tx.inverse(create), reverts: .Some(5) },
+        .Intent { call: "c2", patch: move create, reverts: .None },
+        .Commit { intent: 5, post: edit.post, recovered: false },
+        .Commit { intent: 6, post: .Absent, recovered: true },
+        .Abort { intent: 7, reason: "crash" },
+        .ToolResult { call: "c1", text: "ok", is_error: false, dropped: 0 },
+        .Head { to: 1 },
+        .Fork { at: 2, name: "b1" },
+        .Ext { name: "x", action: "load", manifest: digest(1), module: digest(2) },
+        .Checkpoint { chain: digest(3), scheme: "ml-dsa-65", key: digest(4), signature: b"\x01\x02" },
+    ]
+    let out = Vec.new<Record>()
+    for body in move bodies {
+        let n = out.len()
+        out.push(Record { parent: if n == 0 { Option.None } else { Option.Some(n - 1) }, t_ms: 1767052800000 + n, body })
+    }
+    out
+}
+
+fn line_text(r: Record) -> str fails { std.Malformed } {
+    let (line, _chain) = write_line(r, 9, NO_CHAIN)
+    std.text.from_utf8_slice(line.view_of())?
+}
+
+/// The error of a line with a correct chain.
+fn head_error(head: str) -> Option<LineError> {
+    let bytes = std.bytes.of_str(head)
+    let line = "$head\"chain\":\"${std.enc.hex_32(next_chain(NO_CHAIN, bytes.view_of()))}\"}"
+    let result = try parse_line(std.bytes.of_str(line).view_of(), 3, NO_CHAIN)
+    if result is .Err(e) { Option.Some(e) } else { Option.None }
+}
+
+test "line of every kind parses and serializes to equal bytes" {
+    let chain = NO_CHAIN
+    let records = samples()?
+    for id in 0u64..records.len() {
+        let (line, next) = write_line(records[id], id, chain)
+        assert std.bytes.count_byte(line.view_of(), '\n') == 1
+        let (read, read_chain) = parse_line(line.view_of()[0..line.len() - 1], id, chain)?
+        assert read == records[id] && read_chain == next
+        let (again, _c) = write_line(read, id, chain)
+        assert again == line
+        chain = next
+    }
+}
+
+test "line has the documented keys and order" {
+    let r = Record { parent: .Some(2), t_ms: 1767052800000, body: .ToolCall { call: "c1", tool: "edit", args_json: "{}" } }
+    assert line_text(r)?.starts_with(r#"{"id":9,"parent":2,"t":1767052800000,"kind":"tool_call","body":{"call":"c1","tool":"edit","args":{}},"chain":""#)
+    let text = Record { parent: .None, t_ms: 0, body: .User { text: "\u{1}\u{8}\n/é\"\u{7F}" } }
+    assert line_text(text)?.starts_with("{\"id\":9,\"parent\":null,\"t\":0,\"kind\":\"user\",\"body\":{\"text\":\"\\u0001\\b\\n/é\\\"\u{7F}\"},")
+}
+
+test "line embeds model JSON without spaces, and broken JSON as text" {
+    let cases = [
+        ("{ \"a\" : [ 1.50 ,\n 2e3 ] , \"b c\\\" \" : \" x \" }", r#""args":{"a":[1.50,2e3],"b c\" ":" x "}}"#),
+        ("{\"path\": ", r#""args":"{\"path\": "}"#),
+        ("", r#""args":""}"#),
+        ("1 2", r#""args":"1 2"}"#),
+        ("{}\n{\"id\":0}", r#""args":"{}\n{\"id\":0}"}"#),
+    ]
+    for (args, want) in cases {
+        let r = Record { parent: .None, t_ms: 0, body: .ToolCall { call: "c", tool: "t", args_json: args.clone() } }
+        let (line, _c) = write_line(r, 0, NO_CHAIN)
+        assert std.text.from_utf8_slice(line.view_of())?.contains(want)
+        let (read, _d) = parse_line(line.view_of()[0..line.len() - 1], 0, NO_CHAIN)?
+        let (again, _e) = write_line(read, 0, NO_CHAIN)
+        assert again == line
+    }
+}
+
+test "line with any flipped byte is refused" {
+    let records = samples()?
+    for id in 0u64..records.len() {
+        let (line, _c) = write_line(records[id], id, digest(9))
+        for i in 0u64..line.len() - 1 {
+            line[i] = line[i] ^ 1
+            assert (try parse_line(line.view_of()[0..line.len() - 1], id, digest(9))) is .Err(_)
+            line[i] = line[i] ^ 1
+        }
+        // The same line after another one.
+        assert (try parse_line(line.view_of()[0..line.len() - 1], id, digest(8))) is .Err(.Chain)
+    }
+}
+
+test "line that is not canonical is refused even with a correct chain" {
+    assert head_error(r#"{"id":3,"parent":2,"t":0,"kind":"head","body":{"to":1},"#) is .None
+    let cases: Vec<(str, LineError)> = [
+        (r#"{"id":3, "parent":2,"t":0,"kind":"head","body":{"to":1},"#, .Syntax),
+        (r#"{"parent":2,"id":3,"t":0,"kind":"head","body":{"to":1},"#, .Syntax),
+        (r#"{"id":3,"parent":2,"t":0,"kind":"head","body":{"to":1,"x":1},"#, .Syntax),
+        (r#"{"id":3,"parent":2,"t":0,"kind":"head","body":{"to":1.0},"#, .Syntax),
+        (r#"{"id":3,"parent":2,"t":0,"kind":"head","body":{},"#, .Syntax),
+        (r#"{"id":3,"parent":2,"t":0,"kind":"user","body":{"text":"\u0041"},"#, .Syntax),
+        (r#"{"id":3,"parent":2,"kind":"head","body":{"to":1},"#, .Syntax),
+        (r#"{"id":4,"parent":2,"t":0,"kind":"head","body":{"to":1},"#, .Id),
+        (r#"{"id":3,"parent":3,"t":0,"kind":"head","body":{"to":1},"#, .Parent),
+        (r#"{"id":3,"parent":2,"t":0,"kind":"later","body":{},"#, .Kind),
+        ("", .Syntax),
+    ]
+    for (head, want) in cases { assert head_error(head) == Option.Some(want) }
+}
+
+test "line with a path outside the workspace is refused" {
+    let r = Record { parent: .None, t_ms: 0, body: .Intent { call: "c", patch: patch("a")?, reverts: .None } }
+    let (line, _c) = write_line(r, 3, NO_CHAIN)
+    let text = std.text.from_utf8_slice(line.view_of())?
+    let head = text[0..text.len() - 76].clone()
+    assert head_error(head) is .None
+    assert head_error(head.replace("src/é.txt", "../é.txt")) == Option.Some(LineError.Syntax)
+    assert head_error(head.replace("\"made_dirs\":0", "\"made_dirs\":256")) == Option.Some(LineError.Syntax)
+}

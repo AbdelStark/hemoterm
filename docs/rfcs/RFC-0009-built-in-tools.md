@@ -115,7 +115,7 @@ The child's environment is the parent's without variables named in any provider'
 
 ### File listing
 
-`list_files` walks the workspace for the `@` picker, at most 50,000 entries, skipping directories named in `ignore_dirs` (default `.git`, `node_modules`, `target`, `dist`, `.venv`, `.lake`) and symbolic links to directories. Order is by path bytes. It is not offered to the model.
+`list_files` walks the workspace for the `@` picker, at most 50,000 entries, skipping directories named in `ignore_dirs` (default `.git`, `node_modules`, `target`, `dist`, `.venv`, `.lake`) and symbolic links to directories. Order is by path bytes. It is not offered to the model. `Tools` gets `ignore_dirs` and asks `Store.list_files` ([RFC-0007](RFC-0007-linear-patches-and-commit.md)). The list has only what `read` could open: a link to a file inside the root is listed, and a name that is not UTF-8 or not a valid `RelPath` is not. A directory that cannot be read is left out. With more than 50,000 files, the first ones in this order are listed.
 
 ### Failure modes
 

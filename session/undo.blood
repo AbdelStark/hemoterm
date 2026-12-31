@@ -1,0 +1,34 @@
+namespace hemoterm.session
+
+/// No change on the active branch is left to undo.
+@derive(Copy, Eq, Show) pub struct NothingToUndo {}
+
+/// What an undo is about. `commands` counts `bash` calls since the change, whose effects stay.
+@derive(Eq, Show) pub struct UndoInfo { pub reverts: u64, pub path: str, pub commands: u64 }
+
+/// Stages the inverse of the latest change on the path of the head. Nothing is written.
+/// Log it with `reverts`, and commit it like an edit. The commit stops with `Conflict` if the file has changed since.
+/// `bytes` is the log that `t` belongs to.
+pub fn stage_undo(bytes: [u8], t: Tree) -> (hemoterm.tx.PendingPatch, UndoInfo) fails { NothingToUndo } {
+    let .Some(target) = t.undo_target() else { fail NothingToUndo {} }
+    let .Commit { intent } = t.nodes[target].edit else { fail NothingToUndo {} }
+    let .Some(record) = record_at(bytes, t, intent) else { fail NothingToUndo {} }
+    let .Intent { patch, .. } = record.body else { fail NothingToUndo {} }
+    let commands: u64 = 0
+    let .Some(head) = t.head() else { fail NothingToUndo {} }
+    for i in t.path(head) {
+        if i == target { break }
+        if record_at(bytes, t, i) is .Some(r) && r.body is .ToolCall { tool, .. } && tool == "bash" { commands = commands + 1 }
+    }
+    (hemoterm.tx.stage_patch(hemoterm.tx.inverse(patch)), UndoInfo { reverts: intent, path: patch.path.text(), commands })
+}
+
+/// The record that closes an intent after its commit returned.
+pub fn closing_body(intent: u64, result: Result<hemoterm.tx.Receipt, hemoterm.tx.CommitError>) -> Body {
+    match result {
+        .Ok(receipt) => Body.Commit { intent, post: receipt.post, recovered: false },
+        .Err(.Conflict) => Body.Abort { intent, reason: "conflict" },
+        .Err(.Store { .. }) => Body.Abort { intent, reason: "store" },
+        .Err(.Unknown) => Body.Abort { intent, reason: "unknown" },
+    }
+}

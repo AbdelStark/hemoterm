@@ -36,6 +36,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Session tree: `load` reads a log into its branches and head, reports a torn tail, and opens a damaged or newer log read-only.
 - Session log service with an in-memory layer and a layer that fails or crashes at a chosen append. Only a patch whose intent record is durable becomes a `LoggedPatch`.
 - Recovery: opening a session after a crash decides from the content of each file whether an open edit happened, answers interrupted tool calls, and removes temporary files and empty new directories.
+- Undo: `stage_undo` finds the latest change on the active branch and stages its exact inverse. It goes through the same log and commit as an edit, so it stops if the file has changed since.
 
 ### Fixed
 

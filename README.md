@@ -85,7 +85,7 @@ What it will not do: `bash` runs with your rights once you approve it. hemoterm 
 
 | Exists | Not built yet |
 |---|---|
-| Specification: architecture, security and 19 RFCs | Approval rules, interrupts and command processes |
+| Specification: architecture, security and 19 RFCs | Approval rules and command processes |
 | Lean model of widths, grids, terminal output, the renderer, patches and the session tree | Model providers and extensions |
 | Proof that the rows that are painted equal the next grid, in the model | The interactive command |
 | Packages for the interface, for edits with undo, and for sessions, compared with the model on random cases | A release |

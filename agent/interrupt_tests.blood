@@ -1,0 +1,151 @@
+namespace hemoterm.agent
+
+fn command(name: str, ms: u64, ignores_stop: bool) -> hemoterm.tx.ScriptedCommand {
+    hemoterm.tx.ScriptedCommand { command: name.clone(), output: b"part".to_vec(), exit: 0, ms, ignores_stop }
+}
+
+fn bash(id: str, name: str) -> Part { call(id, "bash", "{\"command\":\"$name\",\"timeout_ms\":5000}") }
+
+/// A turn that Esc interrupts at step `at`.
+fn interrupted_at(at: u64, verdict: Verdict, ignores_stop: bool) -> Ended fails { hemoterm.session.LogError, hemoterm.session.LoadError, hemoterm.tx.PathError, hemoterm.tx.StoreError } {
+    let inputs = typed(0, "go")
+    inputs.push((at, key(.Escape)))
+    let edit = call("c2", "edit", "{\"path\":\"a\",\"old\":\"one\",\"new\":\"1\"}")
+    play_scene(Scene { replies: [ScriptedReply { parts: [Part.Text { text: "I look first." }, bash("c1", "sleep"), edit, call("c3", "read", "{\"path\":\"a\"}")], stop: StopReason.ToolUse }, says("done")], commands: [command("sleep", 200, ignores_stop)], verdict: verdict.clone(), inputs })?
+}
+
+test "interrupt at every step leaves nothing open and answers each call once" {
+    let ended: u64 = 0
+    let kept: u64 = 0
+    for verdict in [Verdict.Approve { source: "test" }, Verdict.Ask] {
+        for at in 2u64..120 {
+            // The harness checks that no command, stream or patch is left.
+            let e = interrupted_at(at, verdict, at % 2 == 0)?
+            check_pairs(e)
+            if e.notices == ["interrupted"] { ended += 1 } else { assert e.notices.is_empty() }
+            if story(e).contains("assistant, interrupted") { kept += 1 }
+            // A turn goes on after a denial, and that waits for an answer.
+            assert e.idle || verdict is .Ask
+        }
+    }
+    assert ended > 40 && kept > 5
+}
+
+test "interrupt stops the running command, and the other calls do not run" {
+    let scene = Scene { replies: [asks([bash("c1", "sleep"), call("c2", "write", "{\"path\":\"b\",\"content\":\"x\"}")]), says("done")], inputs: typed(0, "go") }
+    scene.inputs.push((100, key(.Escape)))
+    let ends: Vec<u64> = []
+    for ignores_stop in [false, true] {
+        scene.commands = [command("sleep", 100000, ignores_stop)]
+        let e = play_scene(scene)?
+        ends.push(e.ended_ms)
+        assert story(e)[5..] == ["approval c1 true test", "result c1 true interrupted", "result c2 true interrupted"]
+        assert e.idle && !has_file(e, "b") && e.titles == ["interrupted bash sleep", "interrupted write b"] && e.asked_ms.len() == 1
+    }
+    assert ends[1] - ends[0] >= 1900 && ends[1] - ends[0] <= 2016
+    // A second Esc does not give the command more time.
+    scene.inputs.push((150, key(.Escape)))
+    assert play_scene(scene)?.ended_ms == ends[1]
+}
+
+test "interrupt: a command ends at its timeout, or 2 seconds later" {
+    for (ignores_stop, seconds) in [(false, "5.0"), (true, "7.0")] {
+        let e = play_scene(Scene { replies: [asks([bash("c1", "sleep"), bash("c2", "quick")]), says("done")], commands: [command("sleep", 100000, ignores_stop), command("quick", 0, false)], inputs: typed(0, "go") })?
+        let lines = story(e)
+        assert lines[6].starts_with("result c1 true part\n[hemoterm: timed out, and all its processes were ended after $seconds")
+        assert lines[7..] == ["approval c2 true test", "result c2 false part\n[hemoterm: exit status 0 after 0.0 s]", "assistant"]
+    }
+}
+
+/// Runs a command that never stops printing.
+layer Proc.Flood: hemoterm.tx.Proc {
+    pub fn spawn(command: str) -> hemoterm.tx.ChildHandle { hemoterm.tx.ChildHandle.adopt(0) }
+    pub fn poll(h: hemoterm.tx.ChildHandle, mut out: Vec<u8>) -> hemoterm.tx.ChildPoll {
+        out.push_bytes(b"y\n")
+        hemoterm.tx.ChildPoll.Output { bytes: 2 }
+    }
+    pub fn stop(h: hemoterm.tx.ChildHandle) {}
+    pub fn reap(move h: hemoterm.tx.ChildHandle, how: hemoterm.tx.Reap) -> hemoterm.tx.ChildExit {
+        let id = hemoterm.tx.ChildHandle.retire(move h)
+        assert how is .Kill && id == 0
+        // It ended by itself at the last moment, which does not make it a success.
+        hemoterm.tx.ChildExit.Code { n: 0 }
+    }
+}
+
+test "interrupt: the timeout also ends a command that never stops printing" {
+    let log = hemoterm.session.MemoryLog.new()
+    defer hemoterm.session.MemoryLog.close(move log)
+    let files = hemoterm.tx.MemoryFiles.new()
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    let shown = std.sync.Shared.new_mutex<Shown>(Shown { frames: [], ready: true })
+    defer std.sync.Shared.release_mutex(move shown)
+    let model = ModelScript.new([asks([bash("c1", "yes")])], 1)
+    defer ModelScript.close(move model)
+    let verdict = Verdict.Approve { source: "test" }
+    provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Store.Memory(files), Proc.Flood, ExtHost.None, Tools, LlmReplay(model), Approval.Fixed(verdict), Render.Keep(shown) } {
+        let _ = hemoterm.session.SessionLog.append(session_record(.Session { schema: hemoterm.session.SCHEMA, workspace: "/w", prompt: "prompt/1", build: "test" }), .Sync)?
+        let bytes = log.bytes()
+        let a = App.open(config(), hemoterm.session.load(bytes.view_of())?.tree.clone(), bytes.clone())
+        for (_, e) in typed(0, "go") { let _ = App.step(mut a, 1, e) }
+        let now: u64 = 1
+        while !(a.phase is .Running { .. }) { let _ = App.step(mut a, now, .Tick) }
+        while a.phase is .Running { .. } {
+            now += 100
+            let _ = App.step(mut a, now, .Tick)
+        }
+        assert now == 7001 && card_title(a.view.blocks[a.view.blocks.len() - 1]) == "failed bash yes"
+        App.close(move a)
+    }
+}
+
+/// When the requests of a turn are sent if the first events are these failures.
+fn asked(failures: Vec<StreamEvent>) -> (Vec<u64>, Vec<str>) fails { hemoterm.session.LogError, hemoterm.session.LoadError, hemoterm.tx.PathError, hemoterm.tx.StoreError } {
+    let faults = [(i + 1, failures[i].clone()) for i in 0u64..failures.len()]
+    let e = play_scene(Scene { replies: [ScriptedReply { parts: [], stop: StopReason.EndTurn } for _ in 0u64..6], model_faults: faults, inputs: typed(0, "go") })?
+    assert e.idle
+    let first = e.asked_ms[0]
+    ([t - first for t in e.asked_ms], e.notices.clone())
+}
+
+fn failure(error: LlmError, retry_after_ms: Option<u32>) -> StreamEvent { StreamEvent.Failed { error, retry_after_ms } }
+
+// The times are from RFC-0011 and RFC-0013 for seed 1, computed by another program. Each failure comes 16 ms after its request.
+test "interrupt: a request is repeated at exact times, at most four times" {
+    let (times, notices) = asked([failure(.Overloaded, .None) for _ in 0u64..5])?
+    assert times == [0, 1104, 3084, 6256, 13992]
+    assert notices.len() == 5 && notices[0].starts_with("the model provider is overloaded. Next try in 2 s") && notices[4] == "the model provider is overloaded"
+    // The provider asks for more time, but never gets more than 60 seconds.
+    let (longer, _) = asked([failure(.RateLimited, Option.Some(30000)), failure(.Timeout, Option.Some(90000)), failure(.Transport, Option.Some(3999))])?
+    assert longer == [0, 32656, 91592, 94764]
+}
+
+test "interrupt: a request is not repeated after its first event, or if that cannot help" {
+    for error in [LlmError.Quota, .BadRequest, .Auth, .Config, .ContextTooLong, .Protocol, .Cancelled] {
+        let (times, notices) = asked([failure(error, Option.Some(1))])?
+        assert times == [0] && notices == [llm_error_text(error)]
+    }
+    let (times, notices) = asked([StreamEvent.Usage { input: 1, output: 0 }, failure(.Overloaded, .None)])?
+    assert times == [0] && notices == ["the model provider is overloaded"]
+}
+
+test "interrupt ends the wait for the next try" {
+    let waits: u64 = 0
+    for at in 2u64..12 {
+        let inputs = typed(0, "go")
+        inputs.push((at, key(.Escape)))
+        let e = play_scene(Scene { replies: [says("done"), says("done")], model_faults: [(1u64, failure(.Overloaded, .None))], inputs })?
+        assert e.idle
+        if e.asked_ms.len() == 1 && e.notices.len() == 2 { waits += 1 }
+    }
+    assert waits > 0
+}
+
+test "interrupt: each request of a turn has its own four tries" {
+    let faults: Vec<(u64, StreamEvent)> = []
+    // The reply between them has three events: the start and the end of the call, and its own end.
+    for at in [1u64, 2, 3, 7, 8, 9] { faults.push((at, failure(.Overloaded, .None))) }
+    let ask = asks([call("c1", "read", "")])
+    let e = play_scene(Scene { replies: [ask.clone(), ask.clone(), ask.clone(), ask.clone(), says("done"), says("done"), says("done"), says("done")], model_faults: faults, inputs: typed(0, "go") })?
+    assert e.idle && e.asked_ms.len() == 8 && story(e).count { l => l == "assistant" } == 2
+}

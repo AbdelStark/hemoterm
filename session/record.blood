@@ -1,0 +1,44 @@
+namespace hemoterm.session
+
+pub const SCHEMA: str = "hemoterm.session/1"
+
+@derive(Eq) pub struct Record { pub parent: Option<u64>, pub t_ms: u64, pub body: Body }
+
+@derive(Eq) pub enum Body {
+    Session { schema: str, workspace: str, prompt: str, build: str }
+    User { text: str }
+    Assistant { json: str, epoch: [u8; 32], interrupted: bool }
+    ToolCall { call: str, tool: str, args_json: str }
+    Approval { call: str, approved: bool, source: str }
+    Intent { call: str, patch: hemoterm.tx.Patch, reverts: Option<u64> }
+    Commit { intent: u64, post: hemoterm.tx.FileState, recovered: bool }
+    Abort { intent: u64, reason: str }
+    ToolResult { call: str, text: str, is_error: bool, dropped: u64 }
+    Head { to: u64 }
+    Fork { at: u64, name: str }
+    Ext { name: str, action: str, manifest: [u8; 32], module: [u8; 32] }
+    Checkpoint { chain: [u8; 32], scheme: str, key: [u8; 32], signature: Vec<u8> }
+}
+
+/// Whether the record can be the head and appear on a path.
+pub fn Body.is_node(b: Body) -> bool {
+    !(b is .Head { .. } | .Fork { .. } | .Ext { .. } | .Checkpoint { .. })
+}
+
+pub fn Body.kind(b: Body) -> str {
+    match b {
+        .Session { .. } => "session",
+        .User { .. } => "user",
+        .Assistant { .. } => "assistant",
+        .ToolCall { .. } => "tool_call",
+        .Approval { .. } => "approval",
+        .Intent { .. } => "intent",
+        .Commit { .. } => "commit",
+        .Abort { .. } => "abort",
+        .ToolResult { .. } => "tool_result",
+        .Head { .. } => "head",
+        .Fork { .. } => "fork",
+        .Ext { .. } => "ext",
+        .Checkpoint { .. } => "checkpoint",
+    }
+}

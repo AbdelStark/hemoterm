@@ -1,5 +1,22 @@
 namespace hemoterm.parity
 
-test "loads" {
-    assert true
+test "session line chain matches the golden file" {
+    provide { std.sys.Host } {
+        let lines: u64 = 0
+        for case in std.sys.Fs.read_text("parity/golden/session.jsonl")?.lines() {
+            let bytes = std.enc.hex_decode_vec(std.json.Cursor.new(std.bytes.of_str(case).view_of()).field("bytes")?.as_str()?)?
+            let chain = hemoterm.session.NO_CHAIN
+            let at: u64 = 0
+            while at < bytes.len() {
+                let start = at
+                let end = std.bytes.next_line(bytes.view_of(), mut at)
+                // The chain field and the closing brace are the last 75 bytes.
+                chain = hemoterm.session.next_chain(chain, bytes.view_of()[start..end - 75])
+                let want = "\"chain\":\"${std.enc.hex_32(chain)}\"}"
+                assert std.bytes.eq(bytes.view_of()[end - 75..end], std.bytes.of_str(want).view_of())
+                lines += 1
+            }
+        }
+        assert lines > 20
+    }
 }

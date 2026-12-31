@@ -1,0 +1,81 @@
+namespace hemoterm.tui
+
+fn tree_line(node: u64, depth: u32, branch: str, place: TreePlace, text: str) -> TreeLine {
+    TreeLine { node, depth, branch: if branch.is_empty() { Option.None } else { Option.Some(branch.clone()) }, place, text: text.clone() }
+}
+
+/// Three branches, with a tab and a wide character in the text.
+fn tree_sample(selected: u64) -> TreePanel {
+    TreePanel {
+        lines: [
+            tree_line(0, 0, "main", .OnPath, "start"),
+            tree_line(1, 0, "", .OnPath, "user: add a parser for the configuration file"),
+            tree_line(9, 1, "b1", .Elsewhere, "user: use the library\tinstead"),
+            tree_line(12, 2, "try", .Elsewhere, "user: 図書館"),
+            tree_line(14, 1, "", .Elsewhere, "change: src/lib.blood"),
+            tree_line(5, 0, "", .Head, "change: src/parser.blood"),
+        ],
+        selected,
+    }
+}
+
+fn tree_draw(rows: u16, cols: u16, move panel: TreePanel) -> Vec<str> {
+    let view = View { blocks: [], scroll: .Tail, editor: Editor.new(), overlay: Overlay.Tree { t: panel }, status: layout_test_status("ask") }
+    let (g, t, _) = layout_draw(rows, cols, view)
+    [layout_trim(layout_test_row(g, t, row)) for row in 0u16..rows]
+}
+
+test "tree with three branches at 80x24" {
+    let rows = tree_draw(24, 80, tree_sample(5))
+    assert rows[14] == ""
+    assert rows[15] == "Enter: continue here  f: new branch  Esc: close"
+    assert rows[16] == "  * 0 [main] start"
+    assert rows[17] == "  * 1 user: add a parser for the configuration file"
+    assert rows[18].starts_with("      9 [b1] user: use the library") && rows[18].ends_with("instead")
+    assert rows[19].starts_with("        12 [try] user: 図")
+    assert rows[20] == "      14 change: src/lib.blood"
+    assert rows[21] == "> @ 5 change: src/parser.blood"
+}
+
+test "tree with three branches at 40x10" {
+    // Half the screen: the title and four lines around the selection.
+    let rows = tree_draw(10, 40, tree_sample(2))
+    assert rows[3] == "Enter: continue here  f: new branch  Esc"
+    assert rows[4] == "  * 0 [main] start"
+    assert rows[5] == "  * 1 user: add a parser for the configu"
+    assert rows[6].starts_with(">     9 [b1] user: use the library")
+    assert rows[7].starts_with("        12 [try] user:")
+    let last = tree_draw(10, 40, tree_sample(5))
+    assert last[7] == "> @ 5 change: src/parser.blood"
+}
+
+test "tree lays out only the lines that fit" {
+    let lines = [tree_line(i, i.to_u32(), "", .Elsewhere, "user: $i") for i in 0u64..10_000]
+    let panel = TreePanel { lines, selected: 0 }
+    for at in [0u64, 1, 5_000, 9_998, 9_999] {
+        panel.selected = at
+        let rows = tree_panel_rows(panel, 12)
+        assert rows.len() == 12
+        let selected = [r.clone() for r in rows if r.starts_with("> ")]
+        assert selected.len() == 1 && selected[0].ends_with(" user: $at")
+    }
+    assert tree_panel_rows(panel, 1).len() == 1
+    assert tree_panel_rows(TreePanel { lines: [], selected: 0 }, 5).len() == 1
+}
+
+test "tree selection stops at the ends" {
+    let p = tree_sample(5)
+    TreePanel.step(mut p, 1)
+    assert p.choice() == Option.Some(5)
+    TreePanel.step(mut p, -1)
+    assert p.choice() == Option.Some(14)
+    TreePanel.step(mut p, -TREE_PAGE)
+    assert p.choice() == Option.Some(0)
+    TreePanel.step(mut p, TREE_PAGE)
+    assert p.choice() == Option.Some(5)
+    let empty = TreePanel { lines: [], selected: 0 }
+    TreePanel.step(mut empty, 1)
+    assert empty.choice() is .None
+    assert keymap(.Tree, .Enter) == Option.Some(Action.MoveHead) && keymap(.Tree, .Char { c: 102 }) == Option.Some(Action.Fork)
+    assert keymap(.Tree, .Char { c: 121 }) is .None
+}

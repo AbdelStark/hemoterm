@@ -1,0 +1,79 @@
+namespace hemoterm.session
+
+@derive(Copy, Eq, Show) pub enum OutlineKind { User, Change { intent: u64 }, Undo { intent: u64 }, Other }
+
+/// A node that a person looks for: a message, an applied change or undo, or the start of a branch.
+/// `depth` counts the branches between the node and `main`.
+@derive(Eq, Show) pub struct OutlineItem { pub node: u64, pub depth: u32, pub branch: Option<str>, pub on_path: bool, pub kind: OutlineKind }
+
+priv const NONE: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+/// The nodes in reading order. A branch comes directly after the node where it leaves its parent branch.
+pub fn Tree.outline(t: Tree) -> Vec<OutlineItem> {
+    let n = t.nodes.len()
+    let on_path = Vec.filled<bool>(n, false)
+    if t.head is .Some(head) { for i in t.path(head) { on_path[i] = true } }
+    let name_of = Vec.filled<u64>(n, NONE)
+    for i in 0u64..t.branches.len() { name_of[t.branches[i].node] = i }
+    // Lists of children, with the last one first.
+    let last_child = Vec.filled<u64>(n, NONE)
+    let before = Vec.filled<u64>(n, NONE)
+    for i in 0u64..n {
+        if !t.nodes[i].is_node { continue }
+        let .Some(parent) = t.nodes[i].parent else { continue }
+        before[i] = last_child[parent]
+        last_child[parent] = i
+    }
+    let out: Vec<OutlineItem> = []
+    let todo: Vec<(u64, u32)> = if n == 0 { [] } else { [(0, 0)] }
+    while todo.len() > 0 {
+        let (node, depth) = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        let branch: Option<str> = if node == 0 { Option.Some("main") } else if name_of[node] != NONE { Option.Some(t.branches[name_of[node]].name.clone()) } else { Option.None }
+        let kind = outline_kind(t, node)
+        if branch.is_some() || kind != .Other { out.push(OutlineItem { node, depth, branch, on_path: on_path[node], kind }) }
+        // What is pushed last comes out first: the side branches, oldest first, and then the rest of this one.
+        let child = last_child[node]
+        while child != NONE {
+            if name_of[child] == NONE { todo.push((child, depth)) }
+            child = before[child]
+        }
+        child = last_child[node]
+        while child != NONE {
+            if name_of[child] != NONE { todo.push((child, depth + 1)) }
+            child = before[child]
+        }
+    }
+    out
+}
+
+priv fn outline_kind(t: Tree, node: u64) -> OutlineKind {
+    if t.nodes[node].is_user { return .User }
+    let .Commit { intent } = t.nodes[node].edit else { return .Other }
+    if commit_reverts(t, node) is .Some(_) { OutlineKind.Undo { intent } } else { OutlineKind.Change { intent } }
+}
+
+/// The latest message on the path of the head.
+pub fn Tree.last_user(t: Tree) -> Option<u64> {
+    let .Some(head) = t.head else { return Option.None }
+    for i in t.path(head) { if t.nodes[i].is_user { return Option.Some(i) } }
+    Option.None
+}
+
+/// How many changes stay on disk although `to`, as the new head, does not have them on its path.
+/// A change that was undone on the way does not count, and an undo of a change that `to` has does.
+pub fn Tree.left_behind(t: Tree, to: u64) -> u64 {
+    let .Some(head) = t.head else { return 0 }
+    let kept = Vec.filled<bool>(t.nodes.len(), false)
+    for i in t.path(to) { kept[i] = true }
+    let left = [i for i in t.path(head) if !kept[i] && t.nodes[i].edit is .Commit { .. }]
+    let changed = Vec.filled<bool>(t.nodes.len(), false)
+    for i in left { if t.nodes[i].edit is .Commit { intent } && commit_reverts(t, i) is .None { changed[intent] = true } }
+    let count: u64 = 0
+    for i in left {
+        // An undo and its change cancel each other.
+        if commit_reverts(t, i) is .Some(target) && changed[target] { changed[target] = false } else if commit_reverts(t, i) is .Some(_) { count += 1 }
+    }
+    for c in changed { if c { count += 1 } }
+    count
+}

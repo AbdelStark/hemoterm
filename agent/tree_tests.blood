@@ -1,0 +1,89 @@
+namespace hemoterm.agent
+
+/// 0 start, 1 and 5 messages, 2 a reply, 3 and 4 a change.
+fn session_with_change() -> hemoterm.session.MemoryLog fails { hemoterm.session.LogError, hemoterm.tx.PathError, hemoterm.tx.PatchError } {
+    let staged = hemoterm.tx.stage_write(hemoterm.tx.RelPath.parse("src/a")?, .None, b"new")?
+    let patch = staged.patch().to_owned()
+    let post = patch.post
+    staged.discard()
+    let log = hemoterm.session.MemoryLog.new()
+    errdefer log.close()
+    provide { hemoterm.session.SessionLog.Memory(log) } {
+        for body in [
+            hemoterm.session.Body.Session { schema: hemoterm.session.SCHEMA, workspace: "/w", prompt: "prompt/1", build: "test" },
+            hemoterm.session.Body.User { text: "first line\nsecond line" },
+            hemoterm.session.Body.Assistant { json: "{}", epoch: [0u8; 32], interrupted: false },
+            hemoterm.session.Body.Intent { call: "c", patch, reverts: .None },
+            hemoterm.session.Body.Commit { intent: 3, post, recovered: false },
+            hemoterm.session.Body.User { text: "more" },
+        ] { let _ = hemoterm.session.SessionLog.append(session_record(body), .Sync)? }
+    }
+    log
+}
+
+@derive(Copy) enum Walk { Move { to: u64 }, Fork { at: Option<u64> } }
+
+/// The notices of some steps on one App, its lines after them, and whether its log is the log.
+fn walk(log: hemoterm.session.MemoryLog, steps: Vec<Walk>) -> (Vec<str>, Vec<str>, bool) needs { hemoterm.session.SessionLog } fails { hemoterm.session.LoadError } {
+    let bytes = log.bytes()
+    let a = App.open(config(), hemoterm.session.load(bytes.view_of())?.tree.clone(), bytes.clone())
+    let notices: Vec<str> = []
+    for s in steps {
+        let got = try { match s { .Move { to } => App.move_head(mut a, to)?, .Fork { at } => App.fork(mut a, at)? } }
+        notices.push(match got { .Err(e) => "$e", .Ok(.Some(.Notice { text, .. })) => text.clone(), .Ok(_) => "" })
+    }
+    let panel = a.tree_panel()
+    let same = a.log == log.bytes()
+    let script = hemoterm.tx.ProcScript.new([])
+    defer hemoterm.tx.ProcScript.close(move script)
+    let streams = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move streams)
+    provide { hemoterm.tx.Proc.Script(script), ToolExec.Commands, LlmStream.Count(streams) } { App.close(move a) }
+    let lines: Vec<str> = []
+    for l in panel.lines { lines.push("${match l.place { .Head => "@", .OnPath => "*", .Elsewhere => " " }}${l.node} ${l.branch ?? ""} ${l.text}") }
+    (notices, lines, same)
+}
+
+test "app tree shows messages and changes, and moving appends one head record" {
+    let log = session_with_change()?
+    defer hemoterm.session.MemoryLog.close(move log)
+    provide { hemoterm.session.SessionLog.Memory(log) } {
+        let (_, lines, _) = walk(log, [])?
+        assert lines == ["*0 main start", "*1  user: first line", "*4  change: src/a", "@5  user: more"]
+        let before = log.bytes()
+        let (notices, moved, same) = walk(log, [.Move { to: 1 }])?
+        assert notices == ["1 change stays on disk; moving in the tree does not change files"]
+        assert moved == ["*0 main start", "@1  user: first line", " 4  change: src/a", " 5  user: more"]
+        let after = log.bytes()
+        assert same && after[..before.len()] == before.view_of()
+        let tree = hemoterm.session.load(after.view_of())?.tree
+        assert tree.len() == 7
+        assert hemoterm.session.record_at(after.view_of(), tree, 6).map { move r => r.body.clone() } == Option.Some(hemoterm.session.Body.Head { to: 1 })
+    }
+}
+
+test "app fork starts a named branch at the last message, and refuses what is not in the session" {
+    let log = session_with_change()?
+    defer hemoterm.session.MemoryLog.close(move log)
+    provide { hemoterm.session.SessionLog.Memory(log) } {
+        let (notices, _, same) = walk(log, [.Fork { at: .None }, .Fork { at: .Some(2) }, .Fork { at: .Some(99) }, .Move { to: 6 }])?
+        assert same && notices[0] == "" && notices[1].starts_with("1 change stays")
+        assert notices[2].starts_with("nothing can continue from 99") && notices[3].starts_with("nothing can continue from 6")
+        let bytes = log.bytes()
+        let tree = hemoterm.session.load(bytes.view_of())?.tree
+        assert tree.len() == 8 && tree.head() == Option.Some(2) && tree.branch() == "b2"
+    }
+}
+
+test "app stays as it is if the log fails" {
+    let log = session_with_change()?
+    defer hemoterm.session.MemoryLog.close(move log)
+    let plan = hemoterm.tx.FaultPlan.new(0, .Error)
+    defer hemoterm.tx.FaultPlan.close(move plan)
+    provide { hemoterm.session.SessionLog.Memory(log) } {
+        provide { hemoterm.session.SessionLog.Faulty(plan) } {
+            let (notices, lines, same) = walk(log, [.Move { to: 1 }])?
+            assert notices[0].contains("Io") && same && lines[3].starts_with("@5")
+        }
+    }
+}

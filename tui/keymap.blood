@@ -1,10 +1,10 @@
 namespace hemoterm.tui
 
-@derive(Copy, Eq, Show) pub enum Mode { Idle, Streaming, Picker, Approval }
+@derive(Copy, Eq, Show) pub enum Mode { Idle, Streaming, Picker, Tree, Approval }
 
 @derive(Copy, Eq, Show) pub enum Action {
     Submit, NewLine, Interrupt, Close, Deny, Insert, Filter
-    Approve, ApproveSession, Choose, HistoryOrMove, Move
+    Approve, ApproveSession, Choose, HistoryOrMove, Move, MovePage, MoveHead, Fork
     ScrollTranscript, ScrollDiff, Expand, Repaint
     LineStart, DeleteToStart, DeleteToEnd
 }
@@ -13,6 +13,7 @@ namespace hemoterm.tui
     key: Key
     idle: Option<Action>
     picker: Option<Action>
+    tree: Option<Action>
     approval: Option<Action>
 }
 
@@ -25,6 +26,7 @@ pub fn keymap(mode: Mode, key: Key) -> Option<Action> {
         let .Some(row) = rows.get_view(i) else { return Option.None }
         if row.key == key {
             if mode is .Picker { return row.picker }
+            if mode is .Tree { return row.tree }
             if mode is .Approval { return row.approval }
             return row.idle
         }
@@ -43,8 +45,8 @@ pub fn keys_markdown() -> str {
     out.push("Generated from the keymap and the command table in `tui/`.\n\n")
     out.push("A line that starts with `/` is a command. A line that starts with a space is sent to the model.\n\n")
     out.push("## Keys\n\n")
-    out.push("| Key | Idle or streaming | Picker | Approval |\n")
-    out.push("|---|---|---|---|\n")
+    out.push("| Key | Idle or streaming | Picker | Tree | Approval |\n")
+    out.push("|---|---|---|---|---|\n")
     let rows = keymap_binds()
     for i in 0u64..rows.len() {
         let .Some(row) = rows.get_view(i) else { break }
@@ -54,6 +56,8 @@ pub fn keys_markdown() -> str {
         out.push(keymap_action_label(row.idle))
         out.push(" | ")
         out.push(keymap_action_label(row.picker))
+        out.push(" | ")
+        out.push(keymap_action_label(row.tree))
         out.push(" | ")
         out.push(keymap_action_label(row.approval))
         out.push(" |\n")
@@ -79,28 +83,29 @@ pub fn keys_markdown() -> str {
 
 priv fn keymap_binds() -> Vec<Bind> {
     let rows = Vec.new<Bind>()
-    rows.push(keymap_bind(Key.Enter, .Some(Action.Submit), .Some(Action.Choose), .None))
-    rows.push(keymap_bind(Key.AltEnter, .Some(Action.NewLine), .None, .None))
-    rows.push(keymap_bind(Key.Ctrl { c: 10 }, .Some(Action.NewLine), .None, .None))
-    rows.push(keymap_bind(Key.Escape, .Some(Action.Interrupt), .Some(Action.Close), .Some(Action.Deny)))
-    rows.push(keymap_bind(Key.Ctrl { c: 3 }, .Some(Action.Interrupt), .Some(Action.Close), .Some(Action.Deny)))
-    rows.push(keymap_bind(Key.Char { c: 121 }, .Some(Action.Insert), .Some(Action.Filter), .Some(Action.Approve)))
-    rows.push(keymap_bind(Key.Char { c: 110 }, .Some(Action.Insert), .Some(Action.Filter), .Some(Action.Deny)))
-    rows.push(keymap_bind(Key.Char { c: 97 }, .Some(Action.Insert), .Some(Action.Filter), .Some(Action.ApproveSession)))
-    rows.push(keymap_bind(Key.Up, .Some(Action.HistoryOrMove), .Some(Action.Move), .Some(Action.ScrollDiff)))
-    rows.push(keymap_bind(Key.Down, .Some(Action.HistoryOrMove), .Some(Action.Move), .Some(Action.ScrollDiff)))
-    rows.push(keymap_bind(Key.PageUp, .Some(Action.ScrollTranscript), .None, .Some(Action.ScrollDiff)))
-    rows.push(keymap_bind(Key.PageDown, .Some(Action.ScrollTranscript), .None, .Some(Action.ScrollDiff)))
-    rows.push(keymap_bind(Key.Ctrl { c: 5 }, .Some(Action.Expand), .None, .Some(Action.Expand)))
-    rows.push(keymap_bind(Key.Ctrl { c: 7 }, .Some(Action.Repaint), .Some(Action.Repaint), .Some(Action.Repaint)))
-    rows.push(keymap_bind(Key.Ctrl { c: 1 }, .Some(Action.LineStart), .None, .None))
-    rows.push(keymap_bind(Key.Ctrl { c: 21 }, .Some(Action.DeleteToStart), .None, .None))
-    rows.push(keymap_bind(Key.Ctrl { c: 11 }, .Some(Action.DeleteToEnd), .None, .None))
+    rows.push(keymap_bind(Key.Enter, .Some(Action.Submit), .Some(Action.Choose), .Some(Action.MoveHead), .None))
+    rows.push(keymap_bind(Key.AltEnter, .Some(Action.NewLine), .None, .None, .None))
+    rows.push(keymap_bind(Key.Ctrl { c: 10 }, .Some(Action.NewLine), .None, .None, .None))
+    rows.push(keymap_bind(Key.Escape, .Some(Action.Interrupt), .Some(Action.Close), .Some(Action.Close), .Some(Action.Deny)))
+    rows.push(keymap_bind(Key.Ctrl { c: 3 }, .Some(Action.Interrupt), .Some(Action.Close), .Some(Action.Close), .Some(Action.Deny)))
+    rows.push(keymap_bind(Key.Char { c: 121 }, .Some(Action.Insert), .Some(Action.Filter), .None, .Some(Action.Approve)))
+    rows.push(keymap_bind(Key.Char { c: 110 }, .Some(Action.Insert), .Some(Action.Filter), .None, .Some(Action.Deny)))
+    rows.push(keymap_bind(Key.Char { c: 97 }, .Some(Action.Insert), .Some(Action.Filter), .None, .Some(Action.ApproveSession)))
+    rows.push(keymap_bind(Key.Char { c: 102 }, .Some(Action.Insert), .Some(Action.Filter), .Some(Action.Fork), .None))
+    rows.push(keymap_bind(Key.Up, .Some(Action.HistoryOrMove), .Some(Action.Move), .Some(Action.Move), .Some(Action.ScrollDiff)))
+    rows.push(keymap_bind(Key.Down, .Some(Action.HistoryOrMove), .Some(Action.Move), .Some(Action.Move), .Some(Action.ScrollDiff)))
+    rows.push(keymap_bind(Key.PageUp, .Some(Action.ScrollTranscript), .None, .Some(Action.MovePage), .Some(Action.ScrollDiff)))
+    rows.push(keymap_bind(Key.PageDown, .Some(Action.ScrollTranscript), .None, .Some(Action.MovePage), .Some(Action.ScrollDiff)))
+    rows.push(keymap_bind(Key.Ctrl { c: 5 }, .Some(Action.Expand), .None, .None, .Some(Action.Expand)))
+    rows.push(keymap_bind(Key.Ctrl { c: 7 }, .Some(Action.Repaint), .Some(Action.Repaint), .Some(Action.Repaint), .Some(Action.Repaint)))
+    rows.push(keymap_bind(Key.Ctrl { c: 1 }, .Some(Action.LineStart), .None, .None, .None))
+    rows.push(keymap_bind(Key.Ctrl { c: 21 }, .Some(Action.DeleteToStart), .None, .None, .None))
+    rows.push(keymap_bind(Key.Ctrl { c: 11 }, .Some(Action.DeleteToEnd), .None, .None, .None))
     rows
 }
 
-priv fn keymap_bind(key: Key, idle: Option<Action>, picker: Option<Action>, approval: Option<Action>) -> Bind {
-    Bind { key, idle, picker, approval }
+priv fn keymap_bind(key: Key, idle: Option<Action>, picker: Option<Action>, tree: Option<Action>, approval: Option<Action>) -> Bind {
+    Bind { key, idle, picker, tree, approval }
 }
 
 priv fn keymap_key_label(key: Key) -> str {
@@ -142,6 +147,9 @@ priv fn keymap_action_label(action: Option<Action>) -> str {
     if value is .Choose { return "Choose" }
     if value is .HistoryOrMove { return "History or move" }
     if value is .Move { return "Move" }
+    if value is .MovePage { return "Move by 10 lines" }
+    if value is .MoveHead { return "Move the head to the line" }
+    if value is .Fork { return "Start a branch at the line" }
     if value is .ScrollTranscript { return "Scroll the transcript" }
     if value is .ScrollDiff { return "Scroll the diff" }
     if value is .Expand { return "Expand or collapse" }

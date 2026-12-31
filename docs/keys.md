@@ -6,25 +6,26 @@ A line that starts with `/` is a command. A line that starts with a space is sen
 
 ## Keys
 
-| Key | Idle or streaming | Picker | Approval |
-|---|---|---|---|
-| Enter | Submit | Choose |  |
-| Alt+Enter | New line |  |  |
-| Ctrl+J | New line |  |  |
-| Esc | Interrupt | Close | Deny |
-| Ctrl+C | Interrupt | Close | Deny |
-| y | Insert | Filter | Approve |
-| n | Insert | Filter | Deny |
-| a | Insert | Filter | Approve for the session |
-| Up | History or move | Move | Scroll the diff |
-| Down | History or move | Move | Scroll the diff |
-| PageUp | Scroll the transcript |  | Scroll the diff |
-| PageDown | Scroll the transcript |  | Scroll the diff |
-| Ctrl+E | Expand or collapse |  | Expand or collapse |
-| Ctrl+G | Repaint | Repaint | Repaint |
-| Ctrl+A | Line start |  |  |
-| Ctrl+U | Delete to start |  |  |
-| Ctrl+K | Delete to end |  |  |
+| Key | Idle or streaming | Picker | Tree | Approval |
+|---|---|---|---|---|
+| Enter | Submit | Choose | Move the head to the line |  |
+| Alt+Enter | New line |  |  |  |
+| Ctrl+J | New line |  |  |  |
+| Esc | Interrupt | Close | Close | Deny |
+| Ctrl+C | Interrupt | Close | Close | Deny |
+| y | Insert | Filter |  | Approve |
+| n | Insert | Filter |  | Deny |
+| a | Insert | Filter |  | Approve for the session |
+| ? | Insert | Filter | Start a branch at the line |  |
+| Up | History or move | Move | Move | Scroll the diff |
+| Down | History or move | Move | Move | Scroll the diff |
+| PageUp | Scroll the transcript |  | Move by 10 lines | Scroll the diff |
+| PageDown | Scroll the transcript |  | Move by 10 lines | Scroll the diff |
+| Ctrl+E | Expand or collapse |  |  | Expand or collapse |
+| Ctrl+G | Repaint | Repaint | Repaint | Repaint |
+| Ctrl+A | Line start |  |  |  |
+| Ctrl+U | Delete to start |  |  |  |
+| Ctrl+K | Delete to end |  |  |  |
 
 Ctrl+C twice within 1 s quits. No action uses Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab, Ctrl+L, Ctrl+R, Ctrl+D or Ctrl+P.
 

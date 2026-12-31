@@ -1,0 +1,166 @@
+namespace hemoterm.agent
+
+/// The example of RFC-0013.
+const FIX_TYPO: str = "{\"schema\":\"hemoterm.scenario/1\",\"id\":\"fix-typo\",\"title\":\"Fix a typo and undo it\",\"size\":{\"rows\":24,\"cols\":80},\"start_ms\":1767052800000,\"workspace\":[{\"path\":\"README.md\",\"text\":\"Helo\\n\"}],\"replies\":[{\"parts\":[{\"text\":\"Fixing it.\"},{\"tool\":\"edit\",\"args\":{\"path\":\"README.md\",\"old\":\"Helo\",\"new\":\"Hello\"}}],\"stop\":\"tool_use\"},{\"parts\":[{\"text\":\"Done.\"}],\"stop\":\"end_turn\"}],\"commands\":[{\"command\":\"make test\",\"output\":\"ok\\n\",\"exit\":0,\"ms\":300}],\"input\":[{\"at_ms\":0,\"text\":\"fix the typo\\r\"},{\"at_ms\":900,\"text\":\"y\"},{\"at_ms\":2000,\"text\":\"/undo\\r\"}],\"extensions\":[],\"faults\":{\"crash_ppm\":0,\"store_error_ppm\":0,\"llm_error_ppm\":0}}"
+
+fn scenario(text: str) -> Scenario fails { FieldError } { Scenario.parse(std.bytes.of_str(text))? }
+
+struct Played { frames: Vec<u8>, log: Vec<u8>, files: str, ended_ms: u64, notices: Vec<str> }
+
+fn played(s: Scenario, seed: u64) -> Played fails { FieldError } {
+    let p = Playback.open(s.clone(), seed)?
+    let ended_ms = Playback.run(mut p)
+    let out = Played { frames: p.take_frames(), log: p.log(), files: p.files(), ended_ms, notices: [text.clone() for b in p.app.view.blocks if b is .Notice { text, .. }] }
+    assert p.stage.commands.live() == 0 && p.stage.model.live() == 0 && p.take_frames().is_empty()
+    Playback.close(move p)
+    out
+}
+
+/// The kinds of the records, in the order of the log.
+fn kinds(log: [u8]) -> Vec<str> fails { hemoterm.session.LoadError } {
+    let tree = hemoterm.session.load(log)?.tree.clone()
+    [match r.body { .Session { .. } => "session", .User { .. } => "user", .Assistant { .. } => "assistant", .ToolCall { .. } => "call", .Approval { .. } => "approval", .Intent { .. } => "intent", .Commit { .. } => "commit", .ToolResult { .. } => "result", _ => "other" } for i in 0u64..tree.len() if hemoterm.session.record_at(log, tree, i) is .Some(r)]
+}
+
+fn file_line(path: str, text: str) -> str { "$path 420 ${std.enc.hex_str(std.bytes.of_str(text))}\n" }
+
+test "scenario: the example of the RFC runs to its end" {
+    let s = scenario(FIX_TYPO)?
+    let all = played(s, 0)?
+    assert all.files == file_line("README.md", "Helo\n") && all.ended_ms >= s.start_ms + 2000 && all.ended_ms < s.start_ms + 3000
+    assert kinds(all.log.view_of())? == ["session", "user", "assistant", "call", "approval", "intent", "commit", "result", "assistant", "intent", "commit"]
+    s.input.truncate(2)
+    assert played(s, 0)?.files == file_line("README.md", "Hello\n")
+    s.input.truncate(1)
+    // Nobody answers the question.
+    let asked = played(s, 0)?
+    assert asked.files == file_line("README.md", "Helo\n") && asked.ended_ms < s.start_ms + 900
+}
+
+test "scenario: a command runs for its time, and an escape byte becomes a key" {
+    let s = scenario(FIX_TYPO)?
+    s.replies = [ScenarioReply { parts: [ScenarioPart { tool: Option.Some("bash"), args: Option.Some(std.json.decode<std.json.Value>("{\"command\":\"make test\"}")?) }], stop: "tool_use", expect_last_tool: .None }, ScenarioReply { parts: [ScenarioPart { text: Option.Some("Done.") }], stop: "end_turn", expect_last_tool: Option.Some("bash") }]
+    s.input[2] = ScenarioInput { at_ms: 2000, text: "\u{1b}" }
+    let ran = played(s, 3)?
+    let log = std.text.from_utf8(ran.log)?
+    assert log.contains("ok\\n[hemoterm: exit status 0 after 0.3 s]") && kinds(ran.log.view_of())?.len() == 7
+    // With the escape at 1000, the command is stopped.
+    s.input[2].at_ms = 1000
+    let stopped = std.text.from_utf8(played(s, 3)?.log)?
+    assert !stopped.contains("exit status 0") && !stopped.contains("Done.")
+    // The last tool is not the one that the reply is for.
+    s.input.truncate(2)
+    s.replies[1].expect_last_tool = Option.Some("read")
+    assert !std.text.from_utf8(played(s, 3)?.log)?.contains("Done.")
+}
+
+test "scenario: what the file says reaches the agent" {
+    let s = scenario(FIX_TYPO)?
+    s.replies = [scenario(FIX_TYPO.replace("{\"text\":\"Fixing it.\"}", "{\"tool\":\"read\",\"args\":{\"path\":\"README.md\"}}"))?.replies[0].clone(), s.replies[1].clone()]
+    let ids: Vec<str> = []
+    for r in scripted_replies(s)? { for p in r.parts { if p is .ToolCall { id, .. } { ids.push(id.clone()) } } }
+    assert ids == ["c1", "c2"]
+    s.input.truncate(1)
+    for (stop, notice) in [("max_tokens", "the reply reached the output limit"), ("refused", "the model refused")] {
+        s.replies = [ScenarioReply { parts: [ScenarioPart { text: Option.Some("Well.") }], stop: stop.clone(), expect_last_tool: .None }]
+        assert played(s, 0)?.notices.any { n => n.contains(notice) }
+    }
+    // Nothing is read after the end.
+    s.input[0].text = "/quit\rgo\r"
+    assert kinds(played(s, 0)?.log.view_of())? == ["session"]
+}
+
+test "scenario: the wait never goes past the next input" {
+    let s = scenario(FIX_TYPO)?
+    for seed in 0u64..20 {
+        let p = Playback.open(s.clone(), seed)?
+        let now = s.start_ms
+        let ticks: Vec<u64> = []
+        while Playback.tick(mut p, now) is .Within { ms } {
+            let next = p.next
+            if next < s.input.len() { assert now + ms.to_u64() <= s.start_ms + s.input[next].at_ms.to_u64() }
+            ticks.push(now)
+            now += ms.to_u64()
+        }
+        assert p.next == 3 && ticks.contains(s.start_ms + 900) && ticks.contains(s.start_ms + 2000)
+        Playback.close(move p)
+    }
+}
+
+test "scenario: equal seeds give equal frames and logs" {
+    let s = scenario(FIX_TYPO)?
+    s.faults = ScenarioFaults { crash_ppm: 20000, store_error_ppm: 20000, llm_error_ppm: 100000 }
+    let frames: Vec<Vec<u8>> = []
+    for seed in 0u64..100 {
+        let a = played(s, seed)?
+        let b = played(s, seed)?
+        assert a.frames == b.frames && a.log == b.log && a.files == b.files && a.ended_ms == b.ended_ms
+        // The file is the old one or the new one, whatever failed.
+        assert a.files == file_line("README.md", "Helo\n") || a.files == file_line("README.md", "Hello\n")
+        assert hemoterm.session.load(a.log.view_of())?.state is .Clean
+        if !frames.contains(a.frames) { frames.push(a.frames.clone()) }
+    }
+    assert frames.len() > 50
+}
+
+test "scenario: faults" {
+    let s = scenario(FIX_TYPO)?
+    // Every operation stops the process, and each start works again.
+    s.faults.crash_ppm = 1000000
+    let crashed = played(s, 1)?
+    assert crashed.files == file_line("README.md", "Helo\n") && crashed.ended_ms < s.start_ms + 3000
+    s.faults = ScenarioFaults { store_error_ppm: 1000000 }
+    assert played(s, 1)?.notices.any { n => n.contains("cannot be written") }
+    // Some logs go on after a file could not be written.
+    s.faults = ScenarioFaults { store_error_ppm: 100000 }
+    let failed: u64 = 0
+    for seed in 0u64..50 { if std.text.from_utf8(played(s, seed)?.log)?.contains("\"is_error\":true") { failed += 1 } }
+    assert failed > 0
+    // A crash can lose records that were not synced.
+    s.faults = ScenarioFaults { crash_ppm: 100000 }
+    let lost: u64 = 0
+    for seed in 0u64..50 {
+        let p = Playback.open(s.clone(), seed)?
+        let now = s.start_ms
+        let size: u64 = 0
+        while Playback.tick(mut p, now) is .Within { ms } {
+            if p.log().len() < size { lost += 1 }
+            size = p.log().len()
+            now += ms.to_u64()
+        }
+        Playback.close(move p)
+    }
+    assert lost > 0
+    // The model is asked five times, and then the turn ends.
+    s.faults = ScenarioFaults { llm_error_ppm: 1000000 }
+    s.input.truncate(1)
+    let late = played(s, 1)?
+    assert kinds(late.log.view_of())? == ["session", "user"] && late.ended_ms > s.start_ms + 11000 && late.notices.len() == 5
+    // A request that failed uses up no reply.
+    s.faults.llm_error_ppm = 500000
+    let some: u64 = 0
+    for seed in 0u64..20 {
+        let p = played(s, seed)?
+        if p.ended_ms > s.start_ms + 700 && std.text.from_utf8(p.log)?.contains("Fixing it.") { some += 1 }
+    }
+    assert some > 3
+}
+
+test "scenario: each field wrong once is named" {
+    let cases = [
+        ("scenario/1", "scenario/2", "schema"), ("\"fix-typo\"", "\"\"", "id"), ("\"fix-typo\"", "\"Fix\"", "id"), ("\"fix-typo\"", "\"a_b\"", "id"), ("\"fix-typo\"", "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"", "id"), ("\"title\":\"Fix a typo and undo it\",", "", "title"),
+        ("\"rows\":24", "\"rows\":0", "rows"), ("\"rows\":24", "\"rows\":1001", "rows"), ("\"cols\":80", "\"cols\":0", "cols"), ("\"cols\":80", "\"cols\":1001", "cols"), ("\"cols\":80", "\"cols\":70000", "cols"), ("1767052800000", "9007199254740992", "start_ms"), ("1767052800000", "-1", "start_ms"),
+        ("\"README.md\",\"text\"", "\"../a\",\"text\"", "path"), ("\"README.md\",\"text\"", "\"/a\",\"text\"", "path"), ("\"Helo\\n\"}", "\"\"},{\"path\":\"README.md\",\"text\":\"\"}", "path"), ("\"Helo\\n\"}", "\"\"},{\"path\":\"README.md/a\",\"text\":\"\"}", "path"), ("\"text\":\"Helo\\n\"", "\"content\":\"\"", "content"),
+        ("{\"text\":\"Done.\"}", "{}", "parts"), ("{\"text\":\"Done.\"}", "{\"text\":\"Done.\",\"tool\":\"read\",\"args\":{}}", "parts"), ("{\"text\":\"Done.\"}", "{\"tool\":\"read\"}", "parts"), ("{\"text\":\"Done.\"}", "{\"args\":{}}", "parts"), ("{\"text\":\"Done.\"}", "{\"tool\":\"read\",\"args\":[]}", "args"), ("{\"text\":\"Done.\"}", "{\"txt\":\"\"}", "txt"),
+        ("end_turn", "end", "stop"), ("\"exit\":0", "\"exit\":256", "exit"), ("\"ms\":300", "\"ms\":3600001", "ms"), ("\"at_ms\":900", "\"at_ms\":2001", "at_ms"), ("\"at_ms\":2000", "\"at_ms\":3600001", "at_ms"), ("\"extensions\":[]", "\"extensions\":[{}]", "extensions"),
+        ("\"crash_ppm\":0,\"store_error_ppm\":0", "\"crash_ppm\":1,\"store_error_ppm\":1000000", "faults"), ("\"crash_ppm\":0", "\"crash_ppm\":1000001", "faults"), ("\"llm_error_ppm\":0", "\"llm_error_ppm\":1000001", "llm_error_ppm"), ("\"llm_error_ppm\"", "\"log_error_ppm\"", "log_error_ppm"), ("\"faults\"", "\"fault\"", "fault"),
+    ]
+    for (from, to, field) in cases {
+        assert FIX_TYPO.contains(from)
+        assert (try scenario(FIX_TYPO.replace(from, to))) is .Err(e) && e.field == field
+    }
+    // The least that is enough, and the largest values.
+    let least = scenario("{\"schema\":\"hemoterm.scenario/1\",\"id\":\"a-1\",\"title\":\"\",\"size\":{\"rows\":1,\"cols\":1000},\"start_ms\":0}")?
+    assert played(least, 0)?.ended_ms == 0
+    for (from, to) in [("\"rows\":24,\"cols\":80", "\"rows\":1000,\"cols\":1"), ("\"at_ms\":2000", "\"at_ms\":3600000"), ("\"ms\":300", "\"ms\":3600000"), ("\"at_ms\":900", "\"at_ms\":2000"), ("\"crash_ppm\":0", "\"crash_ppm\":1000000"), ("1767052800000", "9007199254740991")] { let _ = scenario(FIX_TYPO.replace(from, to))? }
+}

@@ -6,14 +6,17 @@ pub struct ScriptedReply { pub parts: Vec<Part>, pub stop: StopReason, pub expec
 /// Replies for `LlmReplay`. It outlives the layer, so a test can count the streams that are open.
 pub linear struct ModelScript { priv state: std.sync.Shared<std.sync.Mutex<ScriptedModel>> }
 
-priv struct ScriptedModel { priv replies: Vec<ScriptedReply>, priv seed: u64, priv chunks: u64, priv streams: Vec<ScriptedStream> }
+priv struct ScriptedModel { priv replies: Vec<ScriptedReply>, priv seed: u64, priv error_ppm: u32, priv asked: u64, priv chunks: u64, priv streams: Vec<ScriptedStream> }
 priv struct ScriptedStream { priv events: Vec<StreamEvent>, priv next: u64, priv open: bool }
 
 priv const MAX_CHUNK_BYTES: u64 = 24
 priv const MAX_PENDING: u64 = 3
 
-pub fn ModelScript.new(move replies: Vec<ScriptedReply>, seed: u64) -> ModelScript {
-    ModelScript { state: std.sync.Shared.new_mutex<ScriptedModel>(ScriptedModel { replies, seed, chunks: 0, streams: [] }) }
+pub fn ModelScript.new(move replies: Vec<ScriptedReply>, seed: u64) -> ModelScript { ModelScript.faulty(move replies, seed, 0) }
+
+/// Of a million requests, about `error_ppm` fail with `Overloaded`. They use up no reply.
+pub fn ModelScript.faulty(move replies: Vec<ScriptedReply>, seed: u64, error_ppm: u32) -> ModelScript {
+    ModelScript { state: std.sync.Shared.new_mutex<ScriptedModel>(ScriptedModel { replies, seed, error_ppm, asked: 0, chunks: 0, streams: [] }) }
 }
 
 pub fn ModelScript.close(move m: ModelScript) {
@@ -45,6 +48,9 @@ pub layer LlmReplay(script: view ModelScript): LlmStream {
 }
 
 priv fn replay_open(mut s: ScriptedModel, request: ModelRequest) -> u64 fails { LlmError } {
+    let id = hemoterm.tx.DrawKind.ModelFault.id(s.asked)
+    s.asked += 1
+    if hemoterm.tx.draw_below(hemoterm.tx.draw(s.seed, id, 0), 1000000) < s.error_ppm.to_u64() { fail .Overloaded }
     let n = s.streams.len()
     if n >= s.replies.len() { fail .Protocol }
     if s.replies[n].expect_last_tool is .Some(tool) {

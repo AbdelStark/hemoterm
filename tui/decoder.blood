@@ -13,7 +13,8 @@ namespace hemoterm.tui
 pub struct Decoder { priv pending: Vec<u8>, priv since_ms: u64, priv paste: Option<Vec<u8>> }
 
 priv const ESC: u8 = 27
-priv const ESC_WAIT_MS: u64 = 25
+/// How long an escape byte can be the start of a key. After that, `tick` gives the Escape key.
+pub const ESC_WAIT_MS: u64 = 25
 priv const MAX_PASTE: u64 = 1048576
 
 pub fn Decoder.new() -> Decoder {

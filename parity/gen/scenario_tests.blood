@@ -1,0 +1,29 @@
+namespace hemoterm.parity
+
+/// Runs a file of `site/scenarios`, and gives the last screen and the workspace.
+fn shown(id: str, seed: u64) -> (str, str) needs { std.sys.Fs } fails { std.sys.IoError, hemoterm.agent.FieldError } {
+    let s = hemoterm.agent.Scenario.parse(std.sys.Fs.read("site/scenarios/$id.json")?.view_of())?
+    assert s.id == id && s.size.rows == 24 && s.size.cols == 80
+    let last = s.start_ms + s.input[s.input.len() - 1].at_ms.to_u64()
+    let p = hemoterm.agent.Playback.open(move s, seed)?
+    let ended_ms = hemoterm.agent.Playback.run(mut p)
+    let t = vt.Terminal.new(24, 80)
+    vt_feed(mut t, p.take_frames())
+    let files = p.files()
+    hemoterm.agent.Playback.close(move p)
+    assert ended_ms >= last
+    (std.text.join([t.row_text(row) for row in 0u64..24], "\n"), files)
+}
+
+test "scenarios of the site show what their titles say" {
+    provide { std.sys.Host } {
+        for seed in 0u64..10 {
+            let (screen, files) = shown("fix-typo", seed)?
+            assert screen.contains("Done.") && files == "README.md 420 ${std.enc.hex_str(b"Helo\n")}\n"
+            let (tree, names) = shown("branches", seed)?
+            assert tree.contains("suggest a color") && tree.contains("add a color") && names == "names.txt 420 ${std.enc.hex_str(b"red\n")}\n"
+            let (output, none) = shown("long-output", seed)?
+            assert output.contains("399 of 400 tests pass") && none.is_empty()
+        }
+    }
+}

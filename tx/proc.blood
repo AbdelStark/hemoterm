@@ -1,0 +1,141 @@
+namespace hemoterm.tx
+
+/// A running command. Exactly one `reap` ends it.
+pub linear struct ChildHandle { priv id: u64 }
+@derive(Copy, Eq, Show) pub enum ChildPoll { Pending, Output { bytes: u64 }, Exited }
+@derive(Copy, Eq, Show) pub enum Reap { Collect, Kill }
+@derive(Copy, Eq, Show) pub enum ChildExit { Code { n: u8 }, Signal { n: u8 }, Killed }
+@derive(Copy, Eq, Show) pub enum ProcError { NoShell, Denied, Io { code: i32 } }
+
+/// The most bytes that one `poll` appends.
+pub const MAX_POLL_BYTES: u64 = 65536
+
+pub service Proc {
+    pub fn spawn(command: str) -> ChildHandle fails { ProcError }
+    /// Returns at once. `Output` appended bytes to `out`. `Exited` comes after the last output.
+    pub fn poll(h: ChildHandle, mut out: Vec<u8>) -> ChildPoll
+    /// Asks the command to end, and returns at once.
+    pub fn stop(h: ChildHandle)
+    /// `Killed` if the command was still running.
+    pub fn reap(move h: ChildHandle, how: Reap) -> ChildExit
+}
+
+/// For `Proc` layers only.
+pub fn ChildHandle.adopt(id: u64) -> ChildHandle {
+    ChildHandle { id }
+}
+
+/// For `Proc` layers only.
+pub fn ChildHandle.id(h: ChildHandle) -> u64 {
+    h.id
+}
+
+/// For `Proc` layers only.
+pub fn ChildHandle.retire(move h: ChildHandle) -> u64 {
+    let ChildHandle { id } = move h
+    id
+}
+
+/// A command that prints `output` at once and exits after `ms`.
+pub struct ScriptedCommand {
+    pub command: str
+    pub output: Vec<u8>
+    pub exit: u8
+    pub ms: u64
+    /// Keeps running after `stop`.
+    pub ignores_stop: bool = false
+}
+
+/// Commands and virtual time for `Proc.Script`.
+pub linear struct ProcScript { priv state: std.sync.Shared<std.sync.Mutex<ScriptState>> }
+
+priv struct ScriptState { priv commands: Vec<ScriptedCommand>, priv runs: Vec<ScriptedRun>, priv now_ms: u64 }
+@derive(Copy, Eq) priv enum RunState { Running, Stopped, Reaped }
+priv struct ScriptedRun { priv output: Vec<u8>, priv sent: u64, priv exit: u8, priv end_ms: u64, priv ignores_stop: bool, priv state: RunState }
+
+priv const NOT_LISTED: str = "commands are simulated here, and this one is not in the script\n"
+priv const SIGTERM: u8 = 15
+
+pub fn ProcScript.new(move commands: Vec<ScriptedCommand>) -> ProcScript {
+    ProcScript { state: std.sync.Shared.new_mutex<ScriptState>(ScriptState { commands, runs: [], now_ms: 0 }) }
+}
+
+pub fn ProcScript.close(move p: ProcScript) {
+    let ProcScript { state } = move p
+    std.sync.Shared.release_mutex(move state)
+}
+
+/// Time does not pass by itself.
+pub fn ProcScript.set_time(p: ProcScript, now_ms: u64) {
+    std.sync.Shared.with_mutex(p.state) { mut s => s.now_ms = now_ms }
+}
+
+/// Handles that are not reaped yet.
+pub fn ProcScript.live(p: ProcScript) -> u64 {
+    std.sync.Shared.with_mutex(p.state) { mut s => s.runs.count { r => r.state != RunState.Reaped } }
+}
+
+/// Runs nothing. A command that is not listed says so and exits with 127.
+pub layer Proc.Script(script: view ProcScript): Proc {
+    pub fn spawn(command: str) -> ChildHandle {
+        ChildHandle.adopt(std.sync.Shared.with_mutex(script.state) { mut s => script_spawn(mut s, command) })
+    }
+    pub fn poll(h: ChildHandle, mut out: Vec<u8>) -> ChildPoll {
+        std.sync.Shared.with_mutex(script.state) { mut s => run_poll(mut s, h.id, mut out) }
+    }
+    pub fn stop(h: ChildHandle) {
+        std.sync.Shared.with_mutex(script.state) { mut s =>
+            let i = h.id
+            if !run_ended(s, i) && !s.runs[i].ignores_stop { s.runs[i].state = RunState.Stopped }
+        }
+    }
+    pub fn reap(move h: ChildHandle, how: Reap) -> ChildExit {
+        let id = ChildHandle.retire(move h)
+        std.sync.Shared.with_mutex(script.state) { mut s =>
+            let exit = if s.runs[id].state is .Stopped { ChildExit.Signal { n: SIGTERM } } else if run_ended(s, id) { ChildExit.Code { n: s.runs[id].exit } } else { ChildExit.Killed }
+            s.runs[id].state = RunState.Reaped
+            exit
+        }
+    }
+}
+
+/// For places without processes.
+pub layer Proc.None: Proc {
+    pub fn spawn(command: str) -> ChildHandle fails { ProcError } { fail .Denied }
+    pub fn poll(h: ChildHandle, mut out: Vec<u8>) -> ChildPoll { ChildPoll.Exited }
+    pub fn stop(h: ChildHandle) {}
+    pub fn reap(move h: ChildHandle, how: Reap) -> ChildExit {
+        let _ = ChildHandle.retire(move h)
+        ChildExit.Killed
+    }
+}
+
+priv fn script_spawn(mut s: ScriptState, command: str) -> u64 {
+    let run = ScriptedRun { output: std.bytes.of_str(NOT_LISTED), sent: 0, exit: 127, end_ms: s.now_ms, ignores_stop: false, state: RunState.Running }
+    for c in s.commands {
+        if c.command == command {
+            run.output = c.output.clone()
+            run.exit = c.exit
+            run.end_ms = s.now_ms + c.ms
+            run.ignores_stop = c.ignores_stop
+            break
+        }
+    }
+    s.runs.push(move run)
+    s.runs.len() - 1
+}
+
+priv fn run_ended(s: ScriptState, i: u64) -> bool {
+    !(s.runs[i].state is .Running) || s.now_ms >= s.runs[i].end_ms
+}
+
+priv fn run_poll(mut s: ScriptState, i: u64, mut out: Vec<u8>) -> ChildPoll {
+    let from = s.runs[i].sent
+    let to = std.num.min(s.runs[i].output.len(), from + MAX_POLL_BYTES)
+    if to > from {
+        out.push_bytes(s.runs[i].output.view_of()[from..to])
+        s.runs[i].sent = to
+        return ChildPoll.Output { bytes: to - from }
+    }
+    if run_ended(s, i) { ChildPoll.Exited } else { ChildPoll.Pending }
+}

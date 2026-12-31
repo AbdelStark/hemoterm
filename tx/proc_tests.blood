@@ -1,0 +1,104 @@
+namespace hemoterm.tx
+
+fn demo_script() -> ProcScript {
+    ProcScript.new([
+        ScriptedCommand { command: "make test", output: std.bytes.of_str("ok\n"), exit: 0, ms: 300 },
+        ScriptedCommand { command: "false", output: Vec.new<u8>(), exit: 1, ms: 0 },
+        ScriptedCommand { command: "flood", output: Vec.filled<u8>(150000, 121), exit: 0, ms: 0 },
+        ScriptedCommand { command: "sleep", output: Vec.new<u8>(), exit: 0, ms: 60000 },
+        ScriptedCommand { command: "deaf", output: Vec.new<u8>(), exit: 0, ms: 60000, ignores_stop: true },
+    ])
+}
+
+/// Runs a command to its end, and returns its output and exit.
+fn run_all(command: str) -> (Vec<u8>, ChildExit) needs { Proc } fails { ProcError } {
+    let h = Proc.spawn(command)?
+    let out = Vec.new<u8>()
+    while !(Proc.poll(h, mut out) is .Exited) {}
+    let exit = Proc.reap(move h, Reap.Collect)
+    (out, exit)
+}
+
+test "proc gives output, waits, and exits with the code" {
+    let script = demo_script()
+    defer ProcScript.close(move script)
+    provide { Proc.Script(script) } {
+        script.set_time(1000)
+        let h = Proc.spawn("make test")?
+        let out = Vec.new<u8>()
+        let first = Proc.poll(h, mut out)
+        let second = Proc.poll(h, mut out)
+        script.set_time(1299)
+        let third = Proc.poll(h, mut out)
+        script.set_time(1300)
+        let last = Proc.poll(h, mut out)
+        let live = script.live()
+        let exit = Proc.reap(move h, Reap.Collect)
+        assert first == ChildPoll.Output { bytes: 3 } && out == b"ok\n"
+        assert second == ChildPoll.Pending && third == ChildPoll.Pending && last == ChildPoll.Exited
+        assert exit == ChildExit.Code { n: 0 }
+        assert live == 1 && script.live() == 0
+        let (none, failed) = run_all("false")?
+        assert none.is_empty() && failed == ChildExit.Code { n: 1 }
+    }
+}
+
+test "proc bounds the output of one poll" {
+    let script = demo_script()
+    defer ProcScript.close(move script)
+    provide { Proc.Script(script) } {
+        let h = Proc.spawn("flood")?
+        let out = Vec.new<u8>()
+        let first = Proc.poll(h, mut out)
+        while !(Proc.poll(h, mut out) is .Exited) {}
+        let exit = Proc.reap(move h, Reap.Collect)
+        assert first == ChildPoll.Output { bytes: MAX_POLL_BYTES }
+        assert out.len() == 150000 && exit == ChildExit.Code { n: 0 }
+    }
+}
+
+test "proc stop and kill" {
+    let script = demo_script()
+    defer ProcScript.close(move script)
+    provide { Proc.Script(script) } {
+        let out = Vec.new<u8>()
+        let h = Proc.spawn("sleep")?
+        Proc.stop(h)
+        let stopped = Proc.poll(h, mut out)
+        let signal = Proc.reap(move h, Reap.Collect)
+        assert stopped == ChildPoll.Exited && signal == ChildExit.Signal { n: 15 }
+        let deaf = Proc.spawn("deaf")?
+        Proc.stop(deaf)
+        let running = Proc.poll(deaf, mut out)
+        let killed = Proc.reap(move deaf, Reap.Kill)
+        assert running == ChildPoll.Pending && killed == ChildExit.Killed
+        assert script.live() == 0
+    }
+}
+
+test "proc stop after the exit keeps the code" {
+    let script = demo_script()
+    defer ProcScript.close(move script)
+    provide { Proc.Script(script) } {
+        let h = Proc.spawn("false")?
+        Proc.stop(h)
+        assert Proc.reap(move h, Reap.Kill) == ChildExit.Code { n: 1 }
+    }
+}
+
+test "proc command that is not listed exits with 127" {
+    let script = demo_script()
+    defer ProcScript.close(move script)
+    provide { Proc.Script(script) } {
+        let (out, exit) = run_all("rm -rf /")?
+        assert exit == ChildExit.Code { n: 127 }
+        assert std.text.from_utf8_slice(out.view_of())?.contains("simulated")
+    }
+}
+
+test "proc none refuses every command" {
+    provide { Proc.None } {
+        let result = try run_all("true")
+        assert result is .Err(e) && e == ProcError.Denied
+    }
+}

@@ -1,0 +1,111 @@
+namespace hemoterm.agent
+
+/// One reply of a script. With `expect_last_tool`, the last tool result of the request must come from that tool.
+pub struct ScriptedReply { pub parts: Vec<Part>, pub stop: StopReason, pub expect_last_tool: Option<str> = .None }
+
+/// Replies for `LlmReplay`. It outlives the layer, so a test can count the streams that are open.
+pub linear struct ModelScript { priv state: std.sync.Shared<std.sync.Mutex<ScriptedModel>> }
+
+priv struct ScriptedModel { priv replies: Vec<ScriptedReply>, priv seed: u64, priv chunks: u64, priv streams: Vec<ScriptedStream> }
+priv struct ScriptedStream { priv events: Vec<StreamEvent>, priv next: u64, priv open: bool }
+
+priv const MAX_CHUNK_BYTES: u64 = 24
+priv const MAX_PENDING: u64 = 3
+
+pub fn ModelScript.new(move replies: Vec<ScriptedReply>, seed: u64) -> ModelScript {
+    ModelScript { state: std.sync.Shared.new_mutex<ScriptedModel>(ScriptedModel { replies, seed, chunks: 0, streams: [] }) }
+}
+
+pub fn ModelScript.close(move m: ModelScript) {
+    let ModelScript { state } = move m
+    std.sync.Shared.release_mutex(move state)
+}
+
+/// Streams that are neither at their end nor cancelled.
+pub fn ModelScript.live(m: ModelScript) -> u64 {
+    std.sync.Shared.with_mutex(m.state) { mut s => s.streams.count { x => x.open } }
+}
+
+/// Answers the n-th `open` with the n-th reply. The seed decides where texts are cut, and how often `poll` has nothing yet.
+pub layer LlmReplay(script: view ModelScript): LlmStream {
+    pub fn open(request: ModelRequest) -> u64 fails { LlmError } {
+        std.sync.Shared.with_mutex(script.state) { mut s => replay_open(mut s, request)? }
+    }
+    pub fn poll(stream: u64) -> StreamEvent {
+        std.sync.Shared.with_mutex(script.state) { mut s => replay_poll(mut s, stream) }
+    }
+    pub fn cancel(stream: u64) {
+        std.sync.Shared.with_mutex(script.state) { mut s => if stream < s.streams.len() { s.streams[stream].open = false } }
+    }
+}
+
+priv fn replay_open(mut s: ScriptedModel, request: ModelRequest) -> u64 fails { LlmError } {
+    let n = s.streams.len()
+    if n >= s.replies.len() { fail .Protocol }
+    if s.replies[n].expect_last_tool is .Some(tool) {
+        if last_tool(request) != Option.Some(tool.clone()) { fail .Protocol }
+    }
+    let events: Vec<StreamEvent> = []
+    for p in s.replies[n].parts.clone() {
+        match p {
+            .Text { text } => for (delta, pending) in cut(mut s, text) {
+                for _ in 0u64..pending { events.push(StreamEvent.Pending) }
+                events.push(StreamEvent.Text { delta: delta.clone() })
+            },
+            .ToolCall { id, name, args_json } => {
+                events.push(StreamEvent.ToolStart { id: id.clone(), name: name.clone() })
+                for (delta, pending) in cut(mut s, args_json) {
+                    for _ in 0u64..pending { events.push(StreamEvent.Pending) }
+                    events.push(StreamEvent.ToolArgs { delta: delta.clone() })
+                }
+                events.push(StreamEvent.PartEnd)
+            }
+            .Opaque { wire, json } => events.push(StreamEvent.Opaque { wire: wire.clone(), json: json.clone() }),
+            .ToolResult { .. } => fail .Protocol,
+        }
+    }
+    events.push(StreamEvent.Done { stop: s.replies[n].stop })
+    s.streams.push(ScriptedStream { events, next: 0, open: true })
+    n
+}
+
+priv fn replay_poll(mut s: ScriptedModel, stream: u64) -> StreamEvent {
+    if stream >= s.streams.len() || !s.streams[stream].open { return StreamEvent.Failed { error: .Cancelled, retry_after_ms: .None } }
+    let at = s.streams[stream].next
+    s.streams[stream].next = at + 1
+    s.streams[stream].open = at + 1 < s.streams[stream].events.len()
+    s.streams[stream].events[at].clone()
+}
+
+/// The name of the tool whose result comes last in the request.
+priv fn last_tool(request: ModelRequest) -> Option<str> {
+    let wanted: Option<str> = .None
+    for i in 0u64..request.messages.len() {
+        let m = request.messages[request.messages.len() - 1 - i]
+        for j in 0u64..m.parts.len() {
+            match m.parts[m.parts.len() - 1 - j] {
+                .ToolResult { id, .. } => if wanted is .None { wanted = Option.Some(id.clone()) },
+                .ToolCall { id, name, .. } => if wanted == Option.Some(id.clone()) { return Option.Some(name.clone()) },
+                _ => {}
+            }
+        }
+    }
+    .None
+}
+
+/// Pieces of 1 to 24 bytes that end between characters, and how many times `Pending` comes before each.
+priv fn cut(mut s: ScriptedModel, text: str) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let id = hemoterm.tx.DrawKind.Chunk.id(s.chunks)
+        s.chunks += 1
+        let want = 1 + hemoterm.tx.draw_below(hemoterm.tx.draw(s.seed, id, 0), MAX_CHUNK_BYTES)
+        let end = std.text.floor_char_boundary(text, std.num.min(at + want, text.len()))
+        // The first character is longer than the piece.
+        while end <= at || !std.text.is_char_boundary(text, end) { end += 1 }
+        out.push((text[at..end].clone(), hemoterm.tx.draw_below(hemoterm.tx.draw(s.seed, id, 1), MAX_PENDING + 1)))
+        at = end
+    }
+    out
+}

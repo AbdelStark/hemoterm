@@ -40,6 +40,21 @@ Digests are 64 lowercase hex digits. File content and signatures are base64 with
 
 `message` and `args` hold JSON from a model. It is stored without spaces between tokens and otherwise unchanged, so its numbers keep their text. If `args` is not valid JSON, it is stored as a string.
 
+## Message
+
+```json
+{"parts":[{"text":"On it."},{"call":"c1","tool":"edit","args":"{\"path\":\"a\"}"},{"wire":"messages","opaque":"{\"signature\":\"..\"}"}],"model":"main/model-a","usage":{"input":812,"output":40},"stop":"tool_use"}
+```
+
+| Key | Value |
+|---|---|
+| `parts` | In the order of the reply: `text`; a tool call with `call`, `tool` and `args`; or data that the provider wants back, with its format `wire` and `opaque` |
+| `model` | Provider name and model id |
+| `usage` | Tokens, as the provider counts them |
+| `stop` | `end_turn`, `tool_use`, `max_tokens`, `context_full`, `refused`, `other`, or `null` if the reply was interrupted |
+
+Here `args` and `opaque` are strings, so that they go back to the provider byte for byte.
+
 ## Patch
 
 ```json

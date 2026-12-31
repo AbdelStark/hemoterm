@@ -1,0 +1,132 @@
+namespace hemoterm.agent
+
+/// A model reply while it arrives.
+pub struct Reply {
+    pub parts: Vec<Part>
+    /// Totals so far.
+    pub input: u64
+    pub output: u64
+    pub stop: Option<StopReason>
+    /// The last part is a tool call whose arguments are not complete.
+    priv in_call: bool
+}
+
+pub fn Reply.new() -> Reply {
+    Reply { parts: [], input: 0, output: 0, stop: .None, in_call: false }
+}
+
+/// Fails with `Protocol` if the event breaks the order of RFC-0011, or if two calls have the same id.
+/// `Pending` and `Failed` change nothing.
+pub fn Reply.add(mut r: Reply, e: StreamEvent) fails { LlmError } {
+    if r.stop is .Some(_) { fail .Protocol }
+    if r.in_call && (e is .Text { .. } | .ToolStart { .. } | .Opaque { .. } | .Done { .. }) { fail .Protocol }
+    match e {
+        .Pending | .Failed { .. } => {}
+        .Text { delta } => if !delta.is_empty() {
+            if r.parts.is_empty() || !(r.parts[r.parts.len() - 1] is .Text { .. }) { r.parts.push(Part.Text { text: "" }) }
+            extend_last(mut r.parts, delta)
+        },
+        .ToolStart { id, name } => {
+            for p in r.parts { if p is .ToolCall { id: other, .. } { if other == id { fail .Protocol } } }
+            r.parts.push(Part.ToolCall { id: id.clone(), name: name.clone(), args_json: "" })
+            r.in_call = true
+        }
+        .ToolArgs { delta } => {
+            if !r.in_call { fail .Protocol }
+            extend_last(mut r.parts, delta)
+        }
+        .PartEnd => {
+            if !r.in_call { fail .Protocol }
+            r.in_call = false
+        }
+        .Opaque { wire, json } => r.parts.push(Part.Opaque { wire: wire.clone(), json: json.clone() }),
+        .Usage { input, output } => {
+            r.input = input
+            r.output = output
+        }
+        .Done { stop } => r.stop = Option.Some(stop),
+    }
+}
+
+/// Adds to the text or the arguments of the last part.
+priv fn extend_last(mut parts: Vec<Part>, delta: str) {
+    let last = parts.pop() catch { NotFound => return }
+    let longer: Part = match move last {
+        .Text { text } => {
+            text.push(delta)
+            Part.Text { text }
+        }
+        .ToolCall { id, name, args_json } => {
+            args_json.push(delta)
+            Part.ToolCall { id, name, args_json }
+        }
+        .ToolResult { id, text, is_error } => Part.ToolResult { id, text, is_error },
+        .Opaque { wire, json } => Part.Opaque { wire, json },
+    }
+    parts.push(move longer)
+}
+
+/// The record of the reply. Without a stop reason it is `interrupted`, and a call without its end is left out.
+pub fn Reply.body(r: Reply, model: ModelRef, epoch: [u8; 32]) -> hemoterm.session.Body {
+    let w = std.json.Writer.new()
+    let complete = if r.in_call { r.parts.len() - 1 } else { r.parts.len() }
+    w.object { mut w =>
+        w.field_array("parts") { mut w =>
+            for i in 0u64..complete { write_part(mut w, r.parts[i]) }
+        }
+        w.field_str("model", "${model.provider}/${model.model}")
+        w.field_object("usage") { mut w =>
+            w.field_u64("input", r.input)
+            w.field_u64("output", r.output)
+        }
+        if r.stop is .Some(stop) { w.field_str("stop", stop.text()) } else { w.field_null("stop") }
+    }
+    hemoterm.session.Body.Assistant { json: w.finish(), epoch, interrupted: r.stop is .None }
+}
+
+pub fn StopReason.text(s: StopReason) -> str {
+    match s {
+        .EndTurn => "end_turn",
+        .ToolUse => "tool_use",
+        .MaxTokens => "max_tokens",
+        .ContextFull => "context_full",
+        .Refused => "refused",
+        .Other => "other",
+    }
+}
+
+/// `args` and `opaque` are strings, so that they come back byte for byte.
+priv fn write_part(mut w: std.json.Writer, p: Part) {
+    w.object { mut w =>
+        match p {
+            .Text { text } => w.field_str("text", text),
+            .ToolCall { id, name, args_json } => {
+                w.field_str("call", id)
+                w.field_str("tool", name)
+                w.field_str("args", args_json)
+            }
+            .Opaque { wire, json } => {
+                w.field_str("wire", wire)
+                w.field_str("opaque", json)
+            }
+            // A reply has none.
+            .ToolResult { .. } => {}
+        }
+    }
+}
+
+/// The parts of a stored reply.
+pub fn reply_parts(json: str) -> Vec<Part> fails { std.json.Bad } {
+    let out: Vec<Part> = []
+    let parts = std.json.Cursor.new(std.bytes.of_str(json)).field("parts")?
+    while parts.next_elem()? is .Some(p) {
+        out.push(if p.opt_str("text")? is .Some(text) {
+            Part.Text { text }
+        } else if p.opt_str("call")? is .Some(id) {
+            Part.ToolCall { id, name: p.field("tool")?.as_str()?, args_json: p.field("args")?.as_str()? }
+        } else {
+            Part.Opaque { wire: p.field("wire")?.as_str()?, json: p.field("opaque")?.as_str()? }
+        })
+    }
+    out
+}

@@ -1,0 +1,72 @@
+namespace hemoterm.agent
+
+/// A digest of what comes before the messages. Opaque parts are valid only while it stays the same.
+pub fn ModelRequest.epoch(r: ModelRequest) -> [u8; 32] {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("provider", r.model.provider)
+        w.field_str("model", r.model.model)
+        w.field_str("system", r.system)
+        w.field_array("tools") { mut w =>
+            for t in r.tools {
+                w.object { mut w =>
+                    w.field_str("name", t.name)
+                    w.field_str("description", t.description)
+                    w.field_str("input_schema", t.input_schema)
+                }
+            }
+        }
+    }
+    std.crypto.sha256(w.view_of())
+}
+
+/// Sets the messages to those of the active path. `log` is the content that `t` belongs to.
+/// It keeps INV-PREFIX: a longer path only adds messages, and opaque parts from before the last change of the epoch are left out.
+pub fn ModelRequest.set_messages(mut r: ModelRequest, log: [u8], t: hemoterm.session.Tree) fails { std.json.Bad } {
+    r.messages.clear()
+    let .Some(head) = t.head() else { return }
+    let ids = t.path(head)
+    let bodies: Vec<hemoterm.session.Body> = []
+    for i in 0u64..ids.len() {
+        let .Some(record) = hemoterm.session.record_at(log, t, ids[ids.len() - 1 - i]) else { continue }
+        if record.body is .User { .. } | .Assistant { .. } | .ToolResult { .. } { bodies.push(record.body.clone()) }
+    }
+    let current = r.epoch()
+    // Replies from here on belong to the current epoch.
+    let since = bodies.len()
+    for i in 0u64..bodies.len() {
+        let at = bodies.len() - 1 - i
+        if bodies[at] is .Assistant { epoch, .. } {
+            if epoch != current { break }
+            since = at
+        }
+    }
+    for i in 0u64..bodies.len() {
+        match bodies[i] {
+            .User { text } => r.messages.push(Message { role: Role.User, parts: [Part.Text { text: text.clone() }] }),
+            .Assistant { json, .. } => {
+                let said: Vec<Part> = []
+                let results: Vec<Part> = []
+                for p in reply_parts(json)? {
+                    if p is .ToolCall { id, .. } { results.push(result_of(bodies.view_of()[i + 1..], id)) }
+                    if i >= since || !(p is .Opaque { .. }) { said.push(p.clone()) }
+                }
+                if !said.is_empty() { r.messages.push(Message { role: Role.Assistant, parts: said }) }
+                if !results.is_empty() { r.messages.push(Message { role: Role.User, parts: results }) }
+            }
+            // Sent with its call.
+            _ => {}
+        }
+    }
+}
+
+/// The result of a call, from the records after its reply. There is none if the head moved to a place between them.
+priv fn result_of(after: [hemoterm.session.Body], id: str) -> Part {
+    for b in after {
+        match b {
+            .ToolResult { call, text, is_error, .. } => if call == id { return Part.ToolResult { id: call.clone(), text: text.clone(), is_error } },
+            _ => break,
+        }
+    }
+    Part.ToolResult { id: id.clone(), text: "interrupted", is_error: true }
+}

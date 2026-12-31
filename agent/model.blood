@@ -16,7 +16,7 @@ pub struct ModelRequest { pub model: ModelRef, pub system: str, pub messages: Ve
     ToolStart { id: str, name: str }
     ToolArgs { delta: str }
     PartEnd
-    Opaque { json: str }
+    Opaque { wire: str, json: str }
     Usage { input: u64, output: u64 }
     Done { stop: StopReason }
     Failed { error: LlmError, retry_after_ms: Option<u32> }

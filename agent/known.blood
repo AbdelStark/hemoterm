@@ -1,6 +1,7 @@
 namespace hemoterm.agent
 
 /// What the model knows about files: those that it read completely, and those that it changed.
+/// A file of which it saw only a part after that is unknown, because the log does not say what the rest was.
 /// Only the active path counts. `log` is the content that `t` belongs to.
 /// An undo is left out, so that the next change fails with `Stale` and the model reads the file again.
 pub fn known_files(log: [u8], t: hemoterm.session.Tree) -> Map<str, hemoterm.tx.FileState> {
@@ -26,7 +27,7 @@ pub fn known_files(log: [u8], t: hemoterm.session.Tree) -> Map<str, hemoterm.tx.
                 if tool == "write" || tool == "edit" { writes.insert(call.clone(), true) }
             }
             .ToolResult { call, text, is_error: false, .. } => if reads.get_cloned(call) is .Some(path) {
-                if is_whole_file(text) { known.insert(path, hemoterm.tx.FileState.of(Option.Some(std.bytes.of_str(text)))) }
+                if is_whole_file(text) { known.insert(path, hemoterm.tx.FileState.of(Option.Some(std.bytes.of_str(text)))) } else { let _ = known.remove(path) }
             },
             .Intent { call, patch, reverts: .None } => if writes.contains(call) { intents.insert(id, patch.path.text()) },
             .Commit { intent, post, .. } => if intents.get_cloned(intent) is .Some(path) { known.insert(path, post) },

@@ -138,6 +138,10 @@ test "tools know the files of the active path after a reload" {
     // Only a part was shown, and the log does not say what the rest was.
     assert known_text(w, "c") is .None && known_text(w, "d") is .None
     w.add(say([], base_request("m", 0)))
+    // Something else may have changed the file since. If the old state stayed, a file that is too long to read whole could never be edited again.
+    w.add(read_call("b", "b"))
+    w.add(read_result("b", "tw\n[hemoterm: only the start of line 1 of 1]"))
+    assert known_text(w, "b") is .None
     w.change("edit", "one\n", "three", .None)?
     assert known_text(w, "src/a") == state_of("three")
     let edited = w.tree.len() - 1

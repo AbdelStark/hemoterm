@@ -75,7 +75,7 @@ Keys appear in this order with no spaces. Integers only; strings use the shortes
 
 Appending a node makes it the head. A `head` or `fork` record sets the head to its target. The next node then has that target as parent, which creates a branch. Branches are named `main`, then `b1`, `b2` and so on, or by the user. The status bar shows the branch of the head.
 
-Moving the head changes the conversation, not the files. The workspace has one history, shared by all branches. When the head moves away from applied changes, a notice says how many changes stay on disk. `/undo` considers only the active path, and digests prevent it from damaging another branch's work ([RFC-0007](RFC-0007-linear-patches-and-commit.md#undo)).
+Moving the head changes the conversation, not the files. The workspace has one history, shared by all branches. When the head moves away from applied changes, a notice says how many changes stay on disk. A change that was undone on the way does not count, and an undo of a change that stays on the path does. `/undo` considers only the active path, and digests prevent it from damaging another branch's work ([RFC-0007](RFC-0007-linear-patches-and-commit.md#undo)).
 
 ### Invariants
 

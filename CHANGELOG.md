@@ -25,6 +25,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Host event loop: wait on input, a waker and a deadline; resize; quit on SIGINT, SIGTERM and SIGHUP; one in-flight frame when the terminal is slow; a hidden demo stream.
 - Frame byte budgets: the bench runner measures the RFC-0018 workloads, and CI fails a merge that exceeds `bench/budgets.json`.
 
+### Fixed
+
+- `Grid.put` checks only the cells beside each write. It scanned the whole row after every cell, so a frame took time quadratic in the width.
+
 ## [0.1.0-alpha.1] - 2026-12-30
 
 ### Added

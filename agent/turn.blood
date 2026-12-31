@@ -21,6 +21,8 @@ priv struct Turn {
     priv heard: bool
     /// Of the current request.
     priv retries: u32
+    /// In a row.
+    priv denials: u32
 }
 
 @derive(Copy) priv struct Stopping { priv timed_out: bool, priv kill_ms: u64 }
@@ -33,7 +35,7 @@ priv const MAX_DELAY_MS: u64 = 60000
 priv const MAX_STREAM_EVENTS: u64 = 64
 
 priv fn turn_new() -> Turn {
-    Turn { rounds: 0, reply: Reply.new(), model: ModelRef { provider: "", model: "" }, epoch: [0u8; 32], calls: [], output: output_new(), started_ms: 0, timeout_ms: 0, stopping: .None, heard: false, retries: 0 }
+    Turn { rounds: 0, reply: Reply.new(), model: ModelRef { provider: "", model: "" }, epoch: [0u8; 32], calls: [], output: output_new(), started_ms: 0, timeout_ms: 0, stopping: .None, heard: false, retries: 0, denials: 0 }
 }
 
 /// Starts a turn with a message of the user.
@@ -71,9 +73,14 @@ priv fn turn_interrupt(mut a: App) needs { LlmStream, ToolExec, hemoterm.session
     let replying = a.phase is .Streaming { .. }
     turn_end(mut a)
     if replying { reply_keep(mut a)? }
+    calls_drop(mut a)?
+    app_say(mut a, .Info, "interrupted")
+}
+
+/// Ends the turn. The calls that are left get the result `interrupted`.
+priv fn calls_drop(mut a: App) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
     while !a.turn.calls.is_empty() { call_finish(mut a, .Interrupted, "interrupted", 0)? }
     turn_end(mut a)
-    app_say(mut a, .Info, "interrupted")
 }
 
 priv fn turn_end(mut a: App) needs { LlmStream, ToolExec } {
@@ -234,7 +241,7 @@ priv fn call_start(mut a: App) needs { LlmStream, ToolExec, hemoterm.session.Ses
         .Ok(.Bash { args }) => {
             let verdict = Approval.decide(ApprovalRequest.Command { command: args.command.clone() })
             phase_set(mut a, Phase.DecidingCommand { args: args.clone() })
-            call_decide(mut a, verdict)?
+            call_judge(mut a, verdict)?
         }
     }
 }
@@ -253,7 +260,7 @@ priv fn change_start(mut a: App, change: ChangeArgs) needs { LlmStream, ToolExec
             // From here on the phase owns the patch, so a log that fails cannot lose it.
             phase_set(mut a, Phase.DecidingChange { patch: move patch })
             card_update(mut a, a.turn.calls[0].record, .Waiting, Option.Some(hemoterm.tui.CardBody.Diff { hunks: lines }))
-            call_decide(mut a, verdict)?
+            call_judge(mut a, verdict)?
         }
     }
 }
@@ -267,10 +274,11 @@ priv fn app_saw(mut a: App, path: str, t: ToolText) {
 priv fn call_decide(mut a: App, verdict: Verdict) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
     let call = a.turn.calls[0].id.clone()
     match verdict {
-        .Ask => a.view.overlay = hemoterm.tui.Overlay.Approve { a: approve_panel(a) },
+        .Ask => {}
         .Approve { source } => {
             app_append(mut a, .Approval { call, approved: true, source: source.clone() }, .Buffered)?
             close_panel(mut a)
+            a.turn.denials = 0
             match move std.mem.replace(mut a.phase, Phase.Next) {
                 .DecidingChange { patch } => change_commit(mut a, move patch)?,
                 .DecidingCommand { args } => command_start(mut a, args)?,
@@ -282,6 +290,11 @@ priv fn call_decide(mut a: App, verdict: Verdict) needs { LlmStream, ToolExec, h
             close_panel(mut a)
             phase_set(mut a, Phase.Next)
             call_finish(mut a, .Denied, "denied: $reason", 0)?
+            a.turn.denials += 1
+            if a.turn.denials >= MAX_DENIALS {
+                calls_drop(mut a)?
+                app_say(mut a, .Warn, "the turn ended after $MAX_DENIALS denials in a row. Send a message to continue")
+            }
         }
     }
 }
@@ -289,18 +302,6 @@ priv fn call_decide(mut a: App, verdict: Verdict) needs { LlmStream, ToolExec, h
 /// The user may be looking at the tree, which stays.
 priv fn close_panel(mut a: App) {
     if a.view.overlay is .Approve { .. } { a.view.overlay = hemoterm.tui.Overlay.None }
-}
-
-priv fn approve_panel(a: App) -> hemoterm.tui.ApprovePanel {
-    let lines: Vec<hemoterm.tui.DiffLine> = []
-    let title = "Run this command? y or n"
-    if a.phase is .DecidingCommand { args } {
-        for l in args.command.lines() { lines.push(hemoterm.tui.DiffLine { sign: .Gap, old_no: 0, new_no: 0, text: l.clone() }) }
-    } else {
-        title = "Make this change? y or n"
-        if card_index(a.view.blocks, a.turn.calls[0].record) is .Some(at) { if a.view.blocks[at] is .Tool { card } { if card.body is .Diff { hunks } { for h in hunks { lines.push(h.clone()) } } } }
-    }
-    hemoterm.tui.ApprovePanel { title, lines, scroll: 0, shown_at_ms: a.now_ms }
 }
 
 /// Logs the change, makes it, and logs the outcome.

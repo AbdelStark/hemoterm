@@ -1,0 +1,70 @@
+namespace hemoterm.agent
+
+/// Asks before each change and each command. The default.
+pub layer Approval.Ask: Approval {
+    pub fn decide(request: ApprovalRequest) -> Verdict { if request is .ExtCall { .. } { auto() } else { .Ask } }
+}
+
+/// Makes changes, and asks before each command.
+pub layer Approval.Edits: Approval {
+    pub fn decide(request: ApprovalRequest) -> Verdict { if request is .Change { .. } | .ExtCall { .. } { auto() } else { .Ask } }
+}
+
+/// Asks only before an extension is loaded, because that grants lasting authority.
+pub layer Approval.All: Approval {
+    pub fn decide(request: ApprovalRequest) -> Verdict { if request is .ExtLoad { .. } { .Ask } else { auto() } }
+}
+
+pub layer Approval.Deny: Approval {
+    pub fn decide(request: ApprovalRequest) -> Verdict { .Deny { reason: "this session allows no changes and no commands", source: "auto" } }
+}
+
+/// For use without a terminal, around another layer. Nobody can answer, so a question is a denial.
+pub layer Approval.Headless: Approval needs { Approval } {
+    pub fn decide(request: ApprovalRequest) -> Verdict {
+        let verdict = Approval.decide(request)
+        if verdict is .Ask { .Deny { reason: "no terminal", source: "auto" } } else { verdict }
+    }
+}
+
+priv fn auto() -> Verdict { .Approve { source: "auto" } }
+
+/// What the `a` key allows for the rest of the session: a tool, and for `bash` only this command.
+@derive(Eq) priv struct Allowed { priv tool: str, priv command: str }
+
+/// Denials in a row after which the turn ends.
+priv const MAX_DENIALS: u32 = 5
+
+/// A key that was pressed before the user could see the question is not an answer.
+priv const ANSWER_MS: u64 = 150
+
+/// What the first call asks for. `command` is empty for a change.
+priv fn wanted(a: App) -> Allowed {
+    Allowed { tool: a.turn.calls[0].tool.clone(), command: if a.phase is .DecidingCommand { args } { args.command.clone() } else { "" } }
+}
+
+/// Acts on what the layer says about the change or the command in `phase`. The list of the session answers only questions, so it cannot override a denial.
+priv fn call_judge(mut a: App, verdict: Verdict) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    if !(verdict is .Ask) { return call_decide(mut a, verdict)? }
+    if a.allowed.contains(wanted(a)) { return call_decide(mut a, auto())? }
+    a.view.overlay = hemoterm.tui.Overlay.Approve { a: approve_panel(a) }
+    a.screen.dirty = true
+}
+
+/// Whether the panel was on the screen long enough.
+priv fn can_answer(a: App) -> bool {
+    if a.view.overlay is .Approve { a: p } { p.shown_at_ms > 0 && a.now_ms >= p.shown_at_ms + ANSWER_MS } else { true }
+}
+
+priv fn approve_panel(a: App) -> hemoterm.tui.ApprovePanel {
+    let call = a.turn.calls[0]
+    let lines: Vec<hemoterm.tui.DiffLine> = []
+    if a.phase is .DecidingCommand { args } {
+        // An empty text would be shown as `...`.
+        for l in std.text.split(args.command, "\n") { lines.push(hemoterm.tui.DiffLine { sign: .Gap, old_no: 0, new_no: 0, text: if l.is_empty() { " " } else { l.clone() } }) }
+        return hemoterm.tui.ApprovePanel { title: "Run this command? y: yes, n: no, a: also when it comes again in this session", lines, scroll: 0, shown_at_ms: 0 }
+    }
+    if card_index(a.view.blocks, call.record) is .Some(at) { if a.view.blocks[at] is .Tool { card } { if card.body is .Diff { hunks } { for h in hunks { lines.push(h.clone()) } } } }
+    let path = if a.phase is .DecidingChange { patch } { patch.patch().path.text() } else { "" }
+    hemoterm.tui.ApprovePanel { title: "Change $path? y: yes, n: no, a: also every other ${call.tool} in this session", lines, scroll: 0, shown_at_ms: 0 }
+}

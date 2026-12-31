@@ -50,6 +50,8 @@ pub linear struct App {
     priv ctrl_c_ms: Option<u64>
     /// Requests that were repeated, for the draws of their delays.
     priv retries: u64
+    /// Not saved, so a restart asks again.
+    priv allowed: Vec<Allowed>
     priv now_ms: u64
     priv view: hemoterm.tui.View
     priv screen: Screen
@@ -76,7 +78,7 @@ pub fn App.open(config: AppConfig, move history: hemoterm.session.Tree, move log
     let blocks = transcript_of(log.view_of(), history)
     let status = hemoterm.tui.Status { model: "", tokens_in: 0, tokens_out: 0, branch: "", fuel_left: .None, mode: config.mode.clone() }
     App {
-        config: config.clone(), tree: history, log, root, known, model: 0, phase: Phase.Idle, turn: turn_new(), read_only: false, quit: false, ctrl_c_ms: .None, retries: 0, now_ms: 0,
+        config: config.clone(), tree: history, log, root, known, model: 0, phase: Phase.Idle, turn: turn_new(), read_only: false, quit: false, ctrl_c_ms: .None, retries: 0, allowed: [], now_ms: 0,
         view: hemoterm.tui.View { blocks, scroll: .Tail, editor: hemoterm.tui.Editor.new(), overlay: .None, status },
         screen: Screen { size: config.size, cache: hemoterm.tui.LineCache.new(), renderer: hemoterm.tui.Renderer.blank(config.size), dirty: true, drawn_ms: 0 },
     }
@@ -169,8 +171,20 @@ priv fn app_draw(mut a: App, now: bool) needs { Render } {
     let out: Vec<u8> = []
     hemoterm.tui.Renderer.paint(mut a.screen.renderer, a.view, mut a.screen.cache, move grid, a.config.caps, mut out)
     if !out.is_empty() { Render.present(out.view_of()) }
+    panel_seen(mut a)
     a.screen.dirty = false
     a.screen.drawn_ms = a.now_ms
+}
+
+/// The time counts from the first frame with the panel, which can come late on a slow terminal. A screen that is too small shows no panel.
+priv fn panel_seen(mut a: App) {
+    match move std.mem.replace(mut a.view.overlay, hemoterm.tui.Overlay.None) {
+        .Approve { a: p } => {
+            if a.screen.size.is_too_small() { p.shown_at_ms = 0 } else if p.shown_at_ms == 0 { p.shown_at_ms = std.num.max(a.now_ms, 1) }
+            a.view.overlay = hemoterm.tui.Overlay.Approve { a: p }
+        }
+        other => a.view.overlay = other,
+    }
 }
 
 priv fn app_wake(a: App, busy: bool) -> Wake {

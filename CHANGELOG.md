@@ -49,6 +49,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - The turn loop: `App.step` sends a message to the model, runs the calls of its reply one by one, asks before a change or a command, and draws the frames. If the session log fails, nothing more is done. Only tests run it so far.
 - Esc interrupts a turn in every phase. A command is stopped at its timeout and killed 2 seconds later. A model request that failed before its first event is repeated up to four times.
 - Command runner: `bash` in its own process group, without input and without keys in its environment. Background jobs end with the command.
+- Approval modes `ask`, `edits`, `all` and `deny`, an `a` key that allows a tool or one exact command for the session, and an end of the turn after five denials in a row. The panel names the file and says when rows are hidden. [docs/approval.md](docs/approval.md) explains them.
 
 ### Fixed
 

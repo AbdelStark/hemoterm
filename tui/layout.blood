@@ -16,6 +16,7 @@ pub struct ToolCard { pub id: u64, pub title: str, pub status: CardStatus, pub b
 pub enum CardBody { Text { text: str }, Diff { hunks: Vec<DiffLine> } }
 
 pub struct Picker { pub query: str, pub items: Vec<str>, pub ranked: Vec<u64>, pub selected: u64 }
+/// `shown_at_ms` is 0 until the panel was drawn.
 pub struct ApprovePanel { pub title: str, pub lines: Vec<DiffLine>, pub scroll: u64, pub shown_at_ms: u64 }
 /// Picker, session tree or approval panel drawn above the editor. `None` leaves the transcript the rest of the screen.
 pub enum Overlay { None, Picker { p: Picker }, Tree { t: TreePanel }, Approve { a: ApprovePanel } }
@@ -49,6 +50,32 @@ priv const MIN_COLS: u16 = 20
 priv const MIN_ROWS: u16 = 5
 priv const TOO_SMALL: str = "terminal too small"
 
+/// Whether `draw` shows only a message.
+pub fn Size.is_too_small(s: Size) -> bool {
+    s.cols < MIN_COLS || s.rows < MIN_ROWS
+}
+
+/// Scrolls the approval panel by rows, up to its ends.
+pub fn View.scroll_panel(mut v: View, by: i64, size: Size) {
+    let (total, height) = if v.overlay is .Approve(a) { (card_approve_rows(a, size.cols).len(), view_regions(v, size.rows, size.cols).overlay) } else { return }
+    match move std.mem.replace(mut v.overlay, Overlay.None) {
+        .Approve { a } => {
+            // `approve_window` has the limit at the end.
+            let (first, _) = approve_window(total, a.scroll, height.to_u64())
+            a.scroll = std.num.max(first.to_i64() + by, 0).to_u64()
+            v.overlay = Overlay.Approve { a }
+        }
+        other => v.overlay = other,
+    }
+}
+
+/// The first row to show, and how many. If not all fit, one row is left for the line that says so.
+priv fn approve_window(total: u64, scroll: u64, height: u64) -> (u64, u64) {
+    if total <= height { return (0, total) }
+    let shown = height.saturating_sub(1)
+    (std.num.min(scroll, total - shown), shown)
+}
+
 /// Empty line cache.
 pub fn LineCache.new() -> LineCache {
     LineCache {
@@ -69,12 +96,12 @@ pub fn draw(v: View, mut cache: LineCache, mut g: Grid, mut t: Tables) -> (Curso
     layout_clear(mut g, mut t)
     let rows = g.rows()
     let cols = g.cols()
-    if cols < MIN_COLS || rows < MIN_ROWS {
+    if (Size { rows, cols }).is_too_small() {
         cache.last_ready = false
         let _ = Grid.put(mut g, mut t, 0, 0, cols, TOO_SMALL, default_style())
         return (Cursor { row: 0, col: 0, visible: false }, Option.None)
     }
-    let regions = layout_regions(rows, Editor.rows(v.editor, cols), layout_overlay_want(v.overlay, cols))
+    let regions = view_regions(v, rows, cols)
     let (hint, below) = transcript_draw(v, mut cache, mut g, mut t, regions.transcript, cols)
     layout_overlay(v.overlay, mut g, mut t, regions.transcript, regions.overlay, cols)
     let editor_top = regions.transcript + regions.overlay
@@ -113,6 +140,10 @@ priv fn layout_cap_u16(n: u64) -> u16 {
     if n > 512 { 512 } else { n.to_u16() }
 }
 
+priv fn view_regions(v: View, rows: u16, cols: u16) -> LayoutRegions {
+    layout_regions(rows, Editor.rows(v.editor, cols), layout_overlay_want(v.overlay, cols))
+}
+
 priv fn layout_regions(rows: u16, editor_want: u16, overlay_want: u16) -> LayoutRegions {
     let half = rows / 2
     let overlay = if overlay_want > half { half } else { overlay_want }
@@ -149,13 +180,9 @@ priv fn layout_overlay(overlay: Overlay, mut g: Grid, mut t: Tables, top: u16, h
     }
     if overlay is .Approve(a) {
         let rows = card_approve_rows(a, cols)
-        let start = if a.scroll < rows.len() { a.scroll } else { 0 }
-        let i: u64 = 0
-        while start + i < rows.len() && i < height.to_u64() {
-            let .Some(text) = rows.get_view(start + i) else { break }
-            layout_overlay_line(mut g, mut t, top + i.to_u16(), cols, text.to_owned())
-            i = i + 1
-        }
+        let (first, shown) = approve_window(rows.len(), a.scroll, height.to_u64())
+        for i in 0u64..shown { layout_overlay_line(mut g, mut t, top + i.to_u16(), cols, rows[first + i]) }
+        if shown < rows.len() { layout_overlay_line(mut g, mut t, top + shown.to_u16(), cols, "[${first + 1} to ${first + shown} of ${rows.len()} rows. Up, Down, PageUp, PageDown]") }
     }
 }
 

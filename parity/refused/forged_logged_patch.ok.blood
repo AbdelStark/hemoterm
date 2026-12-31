@@ -1,0 +1,5 @@
+namespace refused
+
+pub fn forges_logged(patch: hemoterm.tx.Patch) -> hemoterm.session.LoggedPatch needs { hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    hemoterm.session.log_intent(hemoterm.tx.stage_patch(patch), "c", .None, 0)?
+}

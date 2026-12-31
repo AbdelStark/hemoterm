@@ -1,0 +1,5 @@
+namespace refused
+
+pub fn forges_pending(patch: hemoterm.tx.Patch) -> hemoterm.tx.PendingPatch {
+    hemoterm.tx.stage_patch(patch)
+}

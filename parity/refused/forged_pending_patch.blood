@@ -1,0 +1,7 @@
+// expect: privacy_violation
+// at: forges_pending
+namespace refused
+
+pub fn forges_pending(patch: hemoterm.tx.Patch) -> hemoterm.tx.PendingPatch {
+    hemoterm.tx.PendingPatch { patch: patch.clone() }
+}

@@ -1,0 +1,5 @@
+namespace refused
+
+pub fn commits_unlogged(move p: hemoterm.session.LoggedPatch) -> hemoterm.tx.Receipt needs { hemoterm.agent.ToolExec } fails { hemoterm.tx.CommitError } {
+    hemoterm.agent.ToolExec.commit(move p)?
+}

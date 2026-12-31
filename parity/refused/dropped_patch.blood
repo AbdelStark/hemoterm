@@ -1,0 +1,5 @@
+// expect: linear_not_consumed
+// at: drops_patch
+namespace refused
+
+pub fn drops_patch(move p: hemoterm.tx.PendingPatch) -> u64 { 1 }

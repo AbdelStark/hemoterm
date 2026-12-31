@@ -1,0 +1,7 @@
+// expect: privacy_violation
+// at: forges_logged
+namespace refused
+
+pub fn forges_logged(patch: hemoterm.tx.Patch) -> hemoterm.session.LoggedPatch {
+    hemoterm.session.LoggedPatch { patch: patch.clone(), intent: 0 }
+}

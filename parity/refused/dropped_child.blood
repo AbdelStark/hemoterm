@@ -1,0 +1,5 @@
+// expect: linear_not_consumed
+// at: drops_child
+namespace refused
+
+pub fn drops_child(move h: hemoterm.tx.ChildHandle) -> u64 { 1 }

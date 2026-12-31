@@ -112,6 +112,10 @@ test "command INV-KEY over the table" {
     }
 }
 
+test "command key table names every key" {
+    assert !keys_markdown().contains("| ? |")
+}
+
 test "command keymap idle picker and approval" {
     assert keymap(Mode.Idle, Key.Enter) is .Some(Action.Submit)
     assert keymap(Mode.Streaming, Key.Enter) is .Some(Action.Submit)

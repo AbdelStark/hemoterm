@@ -32,7 +32,7 @@ pub fn new_session_id() -> str needs { std.sys.Clock, std.sys.Random } fails { s
 
 /// Creates the log of a new session, and the directories above it for this user only.
 pub fn SessionFile.create(dir: str, id: str) -> SessionFile needs { std.sys.Fs } fails { LogOpenError, std.sys.IoError } {
-    let path = log_path(dir, id)?
+    let path = session_path(dir, id)?
     make_private_dir(dir)?
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNew, 0o600)?
     errdefer std.sys.Fs.close_quiet(move fd)
@@ -43,7 +43,7 @@ pub fn SessionFile.create(dir: str, id: str) -> SessionFile needs { std.sys.Fs }
 
 /// Opens the log of an earlier session. Only the bytes after the last good line are moved. Other damage makes the log read-only.
 pub fn SessionFile.open(dir: str, id: str) -> (SessionFile, LogContent) needs { std.sys.Fs } fails { LogOpenError, std.sys.IoError } {
-    let path = log_path(dir, id)?
+    let path = session_path(dir, id)?
     let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
     errdefer std.sys.Fs.close_quiet(move fd)
     lock(fd)?
@@ -116,8 +116,8 @@ priv fn session_file(move fd: std.os.Fd, move tree: hemoterm.session.Tree, len: 
     SessionFile { state: std.sync.Shared.new_mutex<FileState>(FileState { fd, tree, len, read_only }) }
 }
 
-/// The id may come from the command line, so it must not lead to another directory.
-priv fn log_path(dir: str, id: str) -> str fails { LogOpenError } {
+/// The file of session `id` in `dir`. The id may come from the command line, so it must not lead to another directory.
+pub fn session_path(dir: str, id: str) -> str fails { LogOpenError } {
     let plain = !id.is_empty() && id.len() <= 64
     for b in std.bytes.of_str(id) {
         if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45) { plain = false }

@@ -42,6 +42,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Session files: a log on disk that only its user can read, one process can open at a time, and a power failure cannot damage before the last synced record. A torn tail moves to a side file.
 - File store: changes go to the disk through a synced temporary file and a rename. A link is never followed out of the workspace or into `.git`, and never replaced. A test kills a process 200 times while it changes files, and the next start repairs every one.
 - Session tree view: a panel with messages, changes, undos and branches that needs no color. Enter continues from a line, and `f` starts a branch there. A notice counts the changes that stay on disk. No command opens it yet.
+- `hemoterm session list`, `show` and `verify` read session files. Text from a log cannot control the terminal, and `verify` exits with 5 if the chain is broken.
 
 ### Fixed
 

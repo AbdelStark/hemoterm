@@ -124,7 +124,7 @@ test "log with other damage is left as it is" {
 
 test "log id cannot name another directory" {
     for id in ["", "..", "../s", "a/b", "/s", "s.jsonl", "a b", "é", "x".repeat(65)] {
-        let got = try log_path("/d", id)
+        let got = try session_path("/d", id)
         assert got == .Err(.Id)
     }
 }
@@ -183,5 +183,5 @@ test "sessions of a workspace have their own directory" {
 test "session id is the time and random digits" {
     let id = provide { std.sys.Clock.Live, std.sys.Random.Live } { new_session_id()? }
     assert id.len() == 25 && id[8..9] == "T" && id[15..17] == "Z-"
-    assert log_path("/s", id)? == "/s/${id}.jsonl"
+    assert session_path("/s", id)? == "/s/${id}.jsonl"
 }

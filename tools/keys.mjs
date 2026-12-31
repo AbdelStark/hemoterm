@@ -8,12 +8,12 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const target = join(root, "docs/keys.md");
 
 export function generateKeys(base = root) {
-  const run = spawnSync("blood", ["run", "hemoterm.cli"], {
+  const run = spawnSync("blood", ["run", "hemoterm.cli.main"], {
     cwd: base,
     encoding: "utf8",
   });
   if (run.status !== 0) {
-    throw new Error(run.stderr || run.stdout || "blood run hemoterm.cli failed");
+    throw new Error(run.stderr || run.stdout || "blood run hemoterm.cli.main failed");
   }
   return run.stdout;
 }

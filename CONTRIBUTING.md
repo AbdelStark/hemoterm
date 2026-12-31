@@ -53,6 +53,7 @@ diff -r /tmp/golden parity/golden
 blood check
 blood lint
 blood test
+(umask 000 && blood test hemoterm.host -k log)   # modes of session files
 tools/check-core.sh
 python3 host/tests/terminal.py
 python3 host/tests/loop.py

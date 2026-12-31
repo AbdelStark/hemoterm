@@ -1,0 +1,174 @@
+namespace hemoterm.agent
+
+/// Keeps frames in memory until they are taken.
+pub linear struct FrameBytes { priv state: std.sync.Shared<std.sync.Mutex<Vec<u8>>> }
+
+pub fn FrameBytes.new() -> FrameBytes { FrameBytes { state: std.sync.Shared.new_mutex<Vec<u8>>([]) } }
+
+pub fn FrameBytes.close(move f: FrameBytes) {
+    let FrameBytes { state } = move f
+    std.sync.Shared.release_mutex(move state)
+}
+
+/// The bytes since the last call.
+pub fn FrameBytes.take(f: FrameBytes) -> Vec<u8> { std.sync.Shared.with_mutex(f.state) { mut b => std.mem.replace(mut b, []) } }
+
+/// Always ready, so every frame is drawn.
+pub layer Render.Capture(frames: view FrameBytes): Render {
+    pub fn present(bytes: [u8]) { std.sync.Shared.with_mutex(frames.state) { mut b => b.push_bytes(bytes) } }
+    pub fn ready() -> bool { true }
+}
+
+/// What the services of a run keep. It outlives the App, so a crash can lose the App only.
+priv linear struct Stage {
+    priv files: hemoterm.tx.MemoryFiles
+    priv log: hemoterm.session.MemoryLog
+    priv commands: hemoterm.tx.ProcScript
+    priv model: ModelScript
+    priv plan: hemoterm.tx.FaultPlan
+    priv frames: FrameBytes
+}
+
+/// A run of a scenario. The caller owns the clock. The same scenario, seed and times give the same frames and the same log.
+pub linear struct Playback {
+    priv scenario: Scenario
+    priv seed: u64
+    priv app: App
+    priv stage: Stage
+    priv decoder: hemoterm.tui.Decoder
+    /// The next input.
+    priv next: u64
+    /// When an escape byte is no longer the start of a key.
+    priv key_ends_ms: u64
+}
+
+pub fn Playback.open(move s: Scenario, seed: u64) -> Playback fails { FieldError } {
+    let replies = scripted_replies(s)?
+    let files = hemoterm.tx.MemoryFiles.new()
+    try {
+        for f in s.workspace { files.put_file(hemoterm.tx.RelPath.parse(f.path)?, std.bytes.of_str(f.text), 0o644)? }
+    } catch { _ => {
+        hemoterm.tx.MemoryFiles.close(move files)
+        fail FieldError.must_be("path", "a path inside the workspace")
+    } }
+    let commands = [hemoterm.tx.ScriptedCommand { command: c.command.clone(), output: std.bytes.of_str(c.output), exit: c.exit, ms: c.ms.to_u64() } for c in s.commands]
+    let rates = hemoterm.tx.FaultRates { crash_ppm: s.faults.crash_ppm, store_error_ppm: s.faults.store_error_ppm, log_error_ppm: s.faults.store_error_ppm }
+    let stage = Stage {
+        files, log: hemoterm.session.MemoryLog.new(), commands: hemoterm.tx.ProcScript.new(commands), model: ModelScript.faulty(replies, seed, s.faults.llm_error_ppm),
+        plan: hemoterm.tx.FaultPlan.seeded(seed, rates), frames: FrameBytes.new(),
+    }
+    let app = stage_start(stage, s, seed, s.start_ms)
+    Playback { scenario: s, seed, app, stage, decoder: hemoterm.tui.Decoder.new(), next: 0, key_ends_ms: 0 }
+}
+
+pub fn Playback.close(move p: Playback) {
+    let Playback { app, stage, .. } = move p
+    stage_stop(stage, move app)
+    let Stage { files, log, commands, model, plan, frames } = move stage
+    hemoterm.tx.MemoryFiles.close(move files)
+    hemoterm.session.MemoryLog.close(move log)
+    hemoterm.tx.ProcScript.close(move commands)
+    ModelScript.close(move model)
+    hemoterm.tx.FaultPlan.close(move plan)
+    FrameBytes.close(move frames)
+}
+
+/// Gives the App the input that is due, and one tick. The result is never later than the next input.
+pub fn Playback.tick(mut p: Playback, now_ms: u64) -> Wake {
+    let inputs: Vec<hemoterm.tui.Input> = []
+    while p.next < p.scenario.input.len() && now_ms >= input_ms(p) {
+        hemoterm.tui.Decoder.feed(mut p.decoder, std.bytes.of_str(p.scenario.input[p.next].text), now_ms, mut inputs)
+        p.next += 1
+        p.key_ends_ms = now_ms + hemoterm.tui.ESC_WAIT_MS
+    }
+    hemoterm.tui.Decoder.tick(mut p.decoder, now_ms, mut inputs)
+    let events = [Event.Input { input: i.clone() } for i in inputs]
+    events.push(Event.Tick)
+    let wake = stage_step(p.stage, mut p.app, now_ms, events)
+    if p.stage.plan.crashed() {
+        let next = stage_start(p.stage, p.scenario, p.seed, now_ms)
+        stage_stop(p.stage, std.mem.replace(mut p.app, move next))
+        p.stage.plan.restart()
+        wake = Wake.Within { ms: 0 }
+    }
+    if p.key_ends_ms > now_ms { wake = wake.at_most(p.key_ends_ms - now_ms) }
+    if p.next < p.scenario.input.len() { wake = wake.at_most(input_ms(p) - now_ms) }
+    wake
+}
+
+/// Runs to the end on a virtual clock, which jumps to the next time that something happens. Returns that time.
+pub fn Playback.run(mut p: Playback) -> u64 {
+    let now = p.scenario.start_ms
+    loop {
+        if Playback.tick(mut p, now) is .Within { ms } { now += ms.to_u64() } else { return now }
+    }
+}
+
+/// The bytes for the terminal since the last call.
+pub fn Playback.take_frames(p: Playback) -> Vec<u8> { p.stage.frames.take() }
+
+/// The session log.
+pub fn Playback.log(p: Playback) -> Vec<u8> { p.stage.log.bytes() }
+
+/// The workspace, as `MemoryFiles.listing` writes it.
+pub fn Playback.files(p: Playback) -> str { p.stage.files.listing() }
+
+priv fn input_ms(p: Playback) -> u64 { p.scenario.start_ms + p.scenario.input[p.next].at_ms.to_u64() }
+
+priv fn Wake.at_most(w: Wake, limit: u64) -> Wake {
+    match w {
+        .OnInput => Wake.Within { ms: limit.to_u32() },
+        .Within { ms } => Wake.Within { ms: std.num.min(ms.to_u64(), limit).to_u32() },
+        .Exit { code } => Wake.Exit { code },
+    }
+}
+
+/// Opens the log and repairs what a crash left, without faults.
+priv fn stage_start(s: Stage, scenario: Scenario, seed: u64, now_ms: u64) -> App {
+    let _ = s.log.reopen(s.plan.cut(s.log.unsynced()))
+    let size = hemoterm.tui.Size { rows: scenario.size.rows, cols: scenario.size.cols }
+    let config = AppConfig {
+        models: [ModelInfo { model: ModelRef { provider: "scenario", model: "scripted" }, max_output: 8192 }],
+        mode: "ask", max_rounds: 50, system_append: "", seed, size, caps: hemoterm.tui.TermCaps { sync: true },
+    }
+    provide { hemoterm.session.SessionLog.Memory(s.log), hemoterm.tx.Store.Memory(s.files) } {
+        let tree = try {
+            if s.log.bytes().is_empty() {
+                let body = hemoterm.session.Body.Session { schema: hemoterm.session.SCHEMA, workspace: "/workspace", prompt: "prompt/1", build: "scenario" }
+                let _ = hemoterm.session.SessionLog.append(hemoterm.session.Record { parent: .None, t_ms: now_ms, body }, .Sync)?
+            }
+            let bytes = s.log.bytes()
+            let loaded = hemoterm.session.load(bytes.view_of())?
+            let _ = hemoterm.session.recover(bytes.view_of(), mut loaded, now_ms)?
+            loaded.tree.clone()
+        } catch { _ => {
+            // Memory fails only on purpose, and nothing here does.
+            assert false
+            hemoterm.session.Tree.new()
+        } }
+        App.open(config, tree, s.log.bytes())
+    }
+}
+
+/// One event after the other, until the App quits or the process stops.
+priv fn stage_step(s: Stage, mut app: App, now_ms: u64, events: Vec<Event>) -> Wake {
+    s.commands.set_time(now_ms)
+    provide {
+        hemoterm.session.SessionLog.Memory(s.log), hemoterm.session.SessionLog.Faulty(s.plan), hemoterm.tx.Store.Memory(s.files), hemoterm.tx.Store.Faulty(s.plan), hemoterm.tx.Proc.Script(s.commands),
+        ExtHost.None, Tools(default_ignore_dirs()), LlmReplay(s.model), Approval.Ask, Render.Capture(s.frames),
+    } {
+        let wake = Wake.OnInput
+        for e in events {
+            wake = App.step(mut app, now_ms, e)
+            if wake is .Exit { .. } || s.plan.crashed() { break }
+        }
+        wake
+    }
+}
+
+priv fn stage_stop(s: Stage, move app: App) {
+    provide {
+        hemoterm.session.SessionLog.Memory(s.log), hemoterm.session.SessionLog.Faulty(s.plan), hemoterm.tx.Store.Memory(s.files), hemoterm.tx.Store.Faulty(s.plan), hemoterm.tx.Proc.Script(s.commands),
+        ExtHost.None, Tools(default_ignore_dirs()), LlmReplay(s.model),
+    } { App.close(move app) }
+}

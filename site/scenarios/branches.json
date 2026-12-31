@@ -1,0 +1,76 @@
+{
+  "schema": "hemoterm.scenario/1",
+  "id": "branches",
+  "title": "Try two answers and keep both",
+  "size": {
+    "rows": 24,
+    "cols": 80
+  },
+  "start_ms": 1767052800000,
+  "workspace": [
+    {
+      "path": "names.txt",
+      "text": "red\n"
+    }
+  ],
+  "replies": [
+    {
+      "parts": [
+        {
+          "text": "I add blue."
+        },
+        {
+          "tool": "edit",
+          "args": {
+            "path": "names.txt",
+            "old": "red",
+            "new": "red\nblue"
+          }
+        }
+      ],
+      "stop": "tool_use"
+    },
+    {
+      "parts": [
+        {
+          "text": "The list has blue now."
+        }
+      ],
+      "stop": "end_turn"
+    },
+    {
+      "parts": [
+        {
+          "text": "Then green. Say so and I add it."
+        }
+      ],
+      "stop": "end_turn"
+    }
+  ],
+  "input": [
+    {
+      "at_ms": 0,
+      "text": "add a color\r"
+    },
+    {
+      "at_ms": 1500,
+      "text": "y"
+    },
+    {
+      "at_ms": 4000,
+      "text": "/undo\r"
+    },
+    {
+      "at_ms": 5000,
+      "text": "/fork 0\r"
+    },
+    {
+      "at_ms": 6000,
+      "text": "suggest a color, do not change the file\r"
+    },
+    {
+      "at_ms": 9000,
+      "text": "/tree\r"
+    }
+  ]
+}

@@ -1,0 +1,89 @@
+namespace hemoterm.agent
+
+pub const SCENARIO_SCHEMA: str = "hemoterm.scenario/1"
+
+/// The longest time in a scenario, so that a run ends.
+priv const MAX_MS: u32 = 3600000
+
+/// Everything that decides a run, except the seed. RFC-0013 has the meaning of the fields.
+@derive(Eq, std.Json) @std.Json(deny_unknown_fields)
+pub struct Scenario {
+    pub schema: str
+    pub id: str
+    pub title: str
+    pub size: ScenarioSize
+    pub start_ms: u64
+    pub workspace: Vec<ScenarioFile> = []
+    pub replies: Vec<ScenarioReply> = []
+    pub commands: Vec<ScenarioCommand> = []
+    pub input: Vec<ScenarioInput> = []
+    pub extensions: Vec<std.json.Value> = []
+    pub faults: ScenarioFaults = ScenarioFaults {}
+}
+
+@derive(Copy, Eq, std.Json) @std.Json(deny_unknown_fields) pub struct ScenarioSize { pub rows: u16, pub cols: u16 }
+@derive(Eq, std.Json) @std.Json(deny_unknown_fields) pub struct ScenarioFile { pub path: str, pub text: str }
+@derive(Eq, std.Json) @std.Json(deny_unknown_fields) pub struct ScenarioReply { pub parts: Vec<ScenarioPart>, pub stop: str, pub expect_last_tool: Option<str> = Option.None }
+/// Either `text`, or `tool` with `args`.
+@derive(Eq, std.Json) @std.Json(deny_unknown_fields) pub struct ScenarioPart { pub text: Option<str> = Option.None, pub tool: Option<str> = Option.None, pub args: Option<std.json.Value> = Option.None }
+@derive(Eq, std.Json) @std.Json(deny_unknown_fields) pub struct ScenarioCommand { pub command: str, pub output: str, pub exit: u8, pub ms: u32 }
+/// `text` is what the terminal sends.
+@derive(Eq, std.Json) @std.Json(deny_unknown_fields) pub struct ScenarioInput { pub at_ms: u32, pub text: str }
+@derive(Copy, Eq, std.Json) @std.Json(deny_unknown_fields) pub struct ScenarioFaults { pub crash_ppm: u32 = 0, pub store_error_ppm: u32 = 0, pub llm_error_ppm: u32 = 0 }
+
+/// Reads and checks a scenario file.
+pub fn Scenario.parse(bytes: [u8]) -> Scenario fails { FieldError } {
+    let s = std.json.decode_bytes<Scenario>(bytes) catch { bad => fail FieldError.of(bad, bytes) }
+    if s.schema != SCENARIO_SCHEMA { fail FieldError.must_be("schema", "\"$SCENARIO_SCHEMA\"") }
+    if s.id.is_empty() || s.id.len() > 32 || std.bytes.of_str(s.id).any({ b => !(b >= 'a' && b <= 'z' || std.text.is_ascii_digit(b) || b == '-') }) { fail FieldError.must_be("id", "1 to 32 characters of a-z, 0-9 and -") }
+    if s.size.rows == 0 || s.size.rows > 1000 { fail FieldError.must_be("rows", "1 to 1000") }
+    if s.size.cols == 0 || s.size.cols > 1000 { fail FieldError.must_be("cols", "1 to 1000") }
+    // Above this, JSON readers disagree about numbers.
+    if s.start_ms >= 1 << 53 { fail FieldError.must_be("start_ms", "below 2^53") }
+    for i in 0u64..s.workspace.len() {
+        let path = s.workspace[i].path
+        let _ = hemoterm.tx.RelPath.parse(path) catch { _ => fail FieldError.must_be("path", "a path inside the workspace") }
+        for j in 0u64..s.workspace.len() {
+            if i != j && (path == s.workspace[j].path || path.starts_with("${s.workspace[j].path}/")) { fail FieldError.must_be("path", "different for each file, and not inside another file") }
+        }
+    }
+    let _ = scripted_replies(s)?
+    if s.commands.any({ c => c.ms > MAX_MS }) { fail FieldError.must_be("ms", "at most 3600000") }
+    let last: u32 = 0
+    for i in s.input {
+        if i.at_ms < last || i.at_ms > MAX_MS { fail FieldError.must_be("at_ms", "at most 3600000, and not less than the one before") }
+        last = i.at_ms
+    }
+    if !s.extensions.is_empty() { fail FieldError.must_be("extensions", "empty, because extensions do not exist yet") }
+    if s.faults.crash_ppm > 1000000 || s.faults.store_error_ppm > 1000000 - s.faults.crash_ppm { fail FieldError.must_be("faults", "at most 1000000 for crash_ppm and store_error_ppm together") }
+    if s.faults.llm_error_ppm > 1000000 { fail FieldError.must_be("llm_error_ppm", "at most 1000000") }
+    s
+}
+
+priv fn scripted_replies(s: Scenario) -> Vec<ScriptedReply> fails { FieldError } {
+    let calls: u64 = 0
+    let out: Vec<ScriptedReply> = []
+    for r in s.replies {
+        let parts: Vec<Part> = []
+        for p in r.parts {
+            match (p.text, p.tool, p.args) {
+                (.Some(text), .None, .None) => parts.push(Part.Text { text: text.clone() }),
+                (.None, .Some(tool), .Some(args)) => {
+                    if !(args is .Object { .. }) { fail FieldError.must_be("args", "an object") }
+                    calls += 1
+                    parts.push(Part.ToolCall { id: "c$calls", name: tool.clone(), args_json: std.json.encode(args) })
+                }
+                _ => fail FieldError.must_be("parts", "a list where each entry has either `text`, or `tool` and `args`"),
+            }
+        }
+        let stop = match r.stop {
+            "end_turn" => StopReason.EndTurn,
+            "tool_use" => StopReason.ToolUse,
+            "max_tokens" => StopReason.MaxTokens,
+            "refused" => StopReason.Refused,
+            _ => fail FieldError.must_be("stop", "end_turn, tool_use, max_tokens or refused"),
+        }
+        out.push(ScriptedReply { parts, stop, expect_last_tool: r.expect_last_tool.clone() })
+    }
+    out
+}

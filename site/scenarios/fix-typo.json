@@ -1,0 +1,56 @@
+{
+  "schema": "hemoterm.scenario/1",
+  "id": "fix-typo",
+  "title": "Fix a typo and undo it",
+  "size": {
+    "rows": 24,
+    "cols": 80
+  },
+  "start_ms": 1767052800000,
+  "workspace": [
+    {
+      "path": "README.md",
+      "text": "Helo\n"
+    }
+  ],
+  "replies": [
+    {
+      "parts": [
+        {
+          "text": "Fixing it."
+        },
+        {
+          "tool": "edit",
+          "args": {
+            "path": "README.md",
+            "old": "Helo",
+            "new": "Hello"
+          }
+        }
+      ],
+      "stop": "tool_use"
+    },
+    {
+      "parts": [
+        {
+          "text": "Done."
+        }
+      ],
+      "stop": "end_turn"
+    }
+  ],
+  "input": [
+    {
+      "at_ms": 0,
+      "text": "fix the typo\r"
+    },
+    {
+      "at_ms": 900,
+      "text": "y"
+    },
+    {
+      "at_ms": 2000,
+      "text": "/undo\r"
+    }
+  ]
+}

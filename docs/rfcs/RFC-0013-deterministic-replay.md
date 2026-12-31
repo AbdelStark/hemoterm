@@ -56,7 +56,7 @@ Decisions use a keyed function, not a stream, so that one decision does not shif
 
 | Kind | Decision | n |
 |---|---|---|
-| 1 | Chunk length, delay | chunk ordinal in the run |
+| 1 | Chunk length, 1 to 24 bytes (lane 0); `Pending` events before it, 0 to 3 (lane 1) | chunk ordinal in the run |
 | 2 | Store fault | store operation ordinal |
 | 3 | Log fault | append ordinal |
 | 4 | Model fault | stream ordinal |

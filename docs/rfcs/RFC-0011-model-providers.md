@@ -47,7 +47,7 @@ pub enum StreamEvent {
     ToolStart { id: str, name: str }
     ToolArgs { delta: str }
     PartEnd
-    Opaque { json: str }
+    Opaque { wire: str, json: str }
     Usage { input: u64, output: u64 }
     Done { stop: StopReason }
     Failed { error: LlmError, retry_after_ms: Option<u32> }
@@ -56,7 +56,7 @@ pub enum StreamEvent {
 @derive(Copy, Eq, Show) pub enum LlmError { Config, Auth, Quota, RateLimited, Overloaded, BadRequest, ContextTooLong, Transport, Protocol, Timeout, Cancelled }
 ```
 
-Event order: any number of parts, each `Text*`, or `ToolStart ToolArgs* PartEnd`, or `Opaque`; `Usage` at any point, with totals for the reply so far that replace earlier ones; then exactly one `Done` or `Failed`. If the provider leaves a tool call open at the end, the parser closes it. Tool arguments are parsed only after `PartEnd`. Reasoning text is not shown. When a provider requires it back, it travels as `Opaque`, is stored in the session, and is returned byte for byte, including parts whose text is empty.
+Event order: any number of parts, each `Text*`, or `ToolStart ToolArgs* PartEnd`, or `Opaque`; `Usage` at any point, with totals for the reply so far that replace earlier ones; then exactly one `Done` or `Failed`. If the provider leaves a tool call open at the end, the parser closes it. Two calls of a reply with the same id are a `Protocol` error. Tool arguments are parsed only after `PartEnd`. Reasoning text is not shown. When a provider requires it back, it travels as `Opaque`, is stored in the session, and is returned byte for byte, including parts whose text is empty. `wire` names the format that it belongs to, and a request in another format leaves it out.
 
 ### Append-only requests
 
@@ -64,7 +64,9 @@ Some providers sign reasoning together with everything before it: the system tex
 
 - INV-PREFIX: a request that contains an opaque part repeats, unchanged and in order, the system text, the tool list and the messages that preceded the part when it was produced.
 
-The session tree gives this for messages, because a path never changes. The system text and tool list can change: through `/ext`, a new configuration, or `/model`. Each `assistant` record therefore stores `epoch`, the SHA-256 of provider name, model id, system text and serialized tool list. A request includes opaque parts only from the replies after the last change of `epoch` on the path, up to the present, and only if that epoch is the current one. Text, tool calls and results are always included. An opaque part of an interrupted reply is stored only if it was complete.
+The session tree gives this for messages, because a path never changes. The system text and tool list can change: through `/ext`, a new configuration, or `/model`. Each `assistant` record therefore stores `epoch`, the SHA-256 of provider name, model id, system text and serialized tool list. A request includes opaque parts only from the replies after the last change of `epoch` on the path, up to the present, and only if that epoch is the current one. Text, tool calls and results are always included. An opaque part of an interrupted reply is stored only if it was complete, and so is a tool call.
+
+Each call in a request is followed by exactly one result. A path can lack one, because the head can move to a place between a reply and its results. The request then says `interrupted` for that call. A reply that has nothing left to send is left out.
 
 Reasoning from before a change is thus lost to the model. This is the price of loading an extension in the middle of a session, and the `/ext` confirmation says so.
 
@@ -119,7 +121,7 @@ Status 429 gives `RateLimited`; 408, 409 and 500 or above give `Overloaded`. If 
 
 ### LlmReplay
 
-`LlmReplay(script, seed)` answers the n-th `open` with the n-th scripted reply. It splits texts at pseudo-random UTF-8 boundaries of 1 to 24 bytes and returns `Pending` between them according to the schedule of [RFC-0013](RFC-0013-deterministic-replay.md#seeded-decisions). It fails with `Protocol` when the script is exhausted, or if a reply declares `expect_last_tool` and the request's last tool result is from another tool.
+`LlmReplay(script, seed)` answers the n-th `open` with the n-th scripted reply. It splits texts and tool arguments at pseudo-random UTF-8 boundaries of 1 to 24 bytes and returns `Pending` between them, both from the draws of kind 1 of [RFC-0013](RFC-0013-deterministic-replay.md#seeded-decisions). A character that is longer than the piece is not cut. The layer has no clock, so a delay is a number of `Pending` events. It fails with `Protocol` when the script is exhausted, or if a reply declares `expect_last_tool` and the request's last tool result is from another tool.
 
 ### Local
 

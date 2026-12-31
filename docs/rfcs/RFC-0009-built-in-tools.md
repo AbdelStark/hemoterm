@@ -29,18 +29,18 @@ PRD section 2 fixes the four tools and asks for "workspace-scoped policies" and 
 
 ### The layer
 
-`agent.Tools` is the only `ToolExec` layer. It needs the services `tx.Store`, `tx.Proc` and `agent.ExtHost` ([RFC-0012](RFC-0012-sandboxed-extensions.md#host-interface)) and holds the known digests described below. Native, browser and test runs differ only in the layers beneath it, so tool behaviour is written and tested once.
+`agent.Tools` is the only `ToolExec` layer. It needs the services `tx.Store`, `tx.Proc` and `agent.ExtHost` ([RFC-0012](RFC-0012-sandboxed-extensions.md#host-interface)) and holds no state. Native, browser and test runs differ only in the layers beneath it, so tool behaviour is written and tested once.
 
 ### Schemas
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `read` | `path`; `offset` (first line, from 1); `limit` (lines, default 2,000) | File text, then a line stating what was omitted |
+| `read` | `path`; `offset` (first line, from 1); `limit` (lines, default 2,000) | The file text; if something was omitted, then a line that says what |
 | `write` | `path`; `content` | Path, bytes, lines added and removed |
 | `edit` | `path`; `old`; `new`; `all` (default false) | Same |
 | `bash` | `command`; `timeout_ms` (default 120,000, at most 600,000) | Combined output, exit status, duration |
 
-Unknown or missing arguments are errors. Results are at most 256 KiB for `read` and 64 KiB for `bash`; for `bash`, the first and last 32 KiB are kept with a line giving the number of bytes dropped.
+Unknown or missing arguments are errors. Results are at most 256 KiB for `read`, plus the last line, and 64 KiB for `bash`. `read` stops between lines, or between characters if the first line alone is longer; for `bash`, the first and last 32 KiB are kept with a line giving the number of bytes dropped.
 
 ### Paths
 
@@ -59,14 +59,16 @@ This is a guard against mistakes, not a security boundary: another process could
 
 ### Knowing the file
 
-`agent.Tools` keeps, per path, the digest last shown to or written by the agent.
+The App keeps, per path, the digest last shown to or written by the agent, and passes it to `stage`. `agent.Tools` compares it with the file.
 
 | Request | File exists, digest known and equal | Known, differs | Never seen |
 |---|---|---|---|
 | `edit` | Proceed | `Stale` | Proceed; the exact match is evidence enough |
 | `write` | Proceed | `Stale` | `Unread` |
 
-A `write` to a path that does not exist always proceeds. The table is rebuilt from the active path of the session log on load.
+A `write` to a path that does not exist always proceeds. The table is rebuilt from the active path of the session log on load and whenever the head moves, so it has nothing from another branch. The result of a `read` that omits nothing is exactly the file, and gives its digest. A file of which only a part was shown is unknown after that, because the log does not have the digest of the whole.
+
+An undo or a change by an extension is not shown to the agent. It leaves the table as it is, so the next change of that file is `Stale`.
 
 ### Edit matching
 

@@ -41,8 +41,8 @@ pub service LlmStream {
 pub service ToolExec {
     fn read(args: ReadArgs) -> ToolText fails { ToolError }
     fn list_files() -> FileList fails { ToolError }
-    /// Computes a change. Writes nothing.
-    fn stage(change: ChangeArgs) -> hemoterm.tx.PendingPatch fails { ToolError }
+    /// Computes a change. Writes nothing. `known` is the state of the file that the model saw last.
+    fn stage(change: ChangeArgs, known: Option<hemoterm.tx.FileState>) -> hemoterm.tx.PendingPatch fails { ToolError }
     /// Applies a logged patch. Consumes it on success and on failure.
     fn commit(move p: hemoterm.session.LoggedPatch) -> hemoterm.tx.Receipt fails { hemoterm.tx.CommitError }
     fn spawn(args: BashArgs) -> hemoterm.tx.ChildHandle fails { ToolError }

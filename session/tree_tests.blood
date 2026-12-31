@@ -1,0 +1,165 @@
+namespace hemoterm.session
+
+fn user(text: str) -> Record { Record { parent: .None, t_ms: 1, body: .User { text: text.clone() } } }
+fn head_to(to: u64) -> Record { Record { parent: .None, t_ms: 1, body: .Head { to } } }
+fn fork_at(at: u64, name: str) -> Record { Record { parent: .None, t_ms: 1, body: .Fork { at, name: name.clone() } } }
+fn opening() -> Record { Record { parent: .None, t_ms: 1, body: .Session { schema: SCHEMA.clone(), workspace: "/w", prompt: "1", build: "dev" } } }
+fn commit_of(intent: u64) -> Record { Record { parent: .None, t_ms: 1, body: .Commit { intent, post: .Absent, recovered: false } } }
+
+fn intent_for(reverts: Option<u64>) -> Record fails { hemoterm.tx.PathError, hemoterm.tx.PatchError } {
+    Record { parent: .None, t_ms: 1, body: .Intent { call: "c", patch: patch("a")?, reverts } }
+}
+
+/// A log and its bytes, from records in order.
+fn built(records: Vec<Record>) -> (Tree, Vec<u8>) {
+    let t = Tree.new()
+    let bytes = Vec.new<u8>()
+    for r in records { bytes.push_bytes(t.append(r).view_of()) }
+    (t, bytes)
+}
+
+fn same_tree(a: Tree, b: Tree) -> bool {
+    if a.len() != b.len() || a.head() != b.head() || a.chain() != b.chain() || a.branch() != b.branch() || a.undo_target() != b.undo_target() { return false }
+    for i in 0u64..a.len() { if a.path(i) != b.path(i) || a.offset(i) != b.offset(i) { return false } }
+    true
+}
+
+test "tree follows the model" {
+    let (t, _b) = built([opening(), user("a"), user("b")])
+    assert t.head() == Option.Some(2) && t.path(2) == [2, 1, 0]
+    let (f, _c) = built([opening(), user("a"), user("b"), fork_at(0, "b1")])
+    assert f.head() == Option.Some(0) && f.path(2) == [2, 1, 0] && f.path(0) == [0]
+    let (h, _d) = built([opening(), user("a"), user("b"), head_to(0), head_to(1)])
+    assert h.head() == Option.Some(1)
+    // Neither a missing target nor a control record can be the head.
+    let (bad, _e) = built([opening(), user("a"), user("b"), fork_at(9, "x"), head_to(3)])
+    assert bad.head() == Option.Some(2) && bad.path(99).is_empty()
+}
+
+test "tree children and branch names" {
+    let (t, _b) = built([opening(), user("a"), user("b")])
+    assert t.branch() == "main" && t.next_branch_name() == "b1"
+    let _ = t.append(fork_at(1, "b1"))
+    assert t.branch() == "b1" && t.next_branch_name() == "b2"
+    let _ = t.append(user("c"))
+    assert t.branch() == "b1" && t.children(1) == [2, 4] && t.children(4).is_empty()
+    // Moving the head and adding a node also starts a branch.
+    let _ = t.append(head_to(0))
+    assert t.branch() == "main"
+    let _ = t.append(user("d"))
+    assert t.branch() == "b2" && t.children(0) == [1, 6]
+    let _ = t.append(head_to(2))
+    let _ = t.append(user("e"))
+    assert t.branch() == "main" && t.path(8) == [8, 2, 1, 0]
+}
+
+test "tree undo target skips reverts and other branches" {
+    let (t, _b) = built([opening(), intent_for(.None)?, commit_of(1), intent_for(.None)?, commit_of(3)])
+    assert t.undo_target() == Option.Some(4)
+    let _ = t.append(intent_for(.Some(3))?)
+    // An intent that is still open does not count.
+    assert t.undo_target() == Option.Some(4)
+    let _ = t.append(commit_of(5))
+    assert t.undo_target() == Option.Some(2)
+    let _ = t.append(intent_for(.Some(1))?)
+    let _ = t.append(commit_of(7))
+    assert t.undo_target() is .None
+    let _ = t.append(fork_at(4, "b1"))
+    assert t.undo_target() == Option.Some(4)
+    let _ = t.append(head_to(0))
+    assert t.undo_target() is .None
+    // A commit without an intent has nothing to undo.
+    let _ = t.append(commit_of(0))
+    let _ = t.append(commit_of(77))
+    assert t.undo_target() is .None
+}
+
+test "tree keeps INV-PARENT, INV-PATH and INV-APPEND over random sequences" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let t = Tree.new()
+    let bytes = Vec.new<u8>()
+    let paths = Vec.new<Vec<u64>>()
+    bytes.push_bytes(t.append(opening()).view_of())
+    paths.push([0])
+    for n in 1u64..200 {
+        let r = match rng.below(5) {
+            0 => fork_at(rng.below(n + 2), "f$n"),
+            1 => head_to(rng.below(n + 2)),
+            _ => user("u$n"),
+        }
+        bytes.push_bytes(t.append(r).view_of())
+        for i in 0u64..n { assert t.path(i) == paths[i] }
+        let path = t.path(n)
+        assert path[0] == n && path[path.len() - 1] == 0
+        for k in 1u64..path.len() { assert path[k] < path[k - 1] && t.nodes[path[k]].is_node }
+        paths.push(path)
+    }
+    let loaded = load(bytes.view_of())?
+    assert loaded.state == LoadState.Clean && same_tree(loaded.tree, t)
+}
+
+test "tree of a log cut at any byte is a prefix" {
+    let records: Vec<Record> = [opening(), user("one"), user("two é"), intent_for(.None)?, commit_of(3), fork_at(1, "b1"), user("three")]
+    let (_t, bytes) = built(records)
+    for cut in 1u64..=bytes.len() {
+        let whole = std.bytes.count_byte(bytes.view_of()[0..cut], '\n')
+        let (want, good) = built([records[i].clone() for i in 0..whole])
+        let loaded = load(bytes.view_of()[0..cut])?
+        assert same_tree(loaded.tree, want)
+        assert loaded.state == (if good.len() == cut { LoadState.Clean } else { LoadState.TornTail { at: good.len() } })
+    }
+    assert (try load(b"")) is .Err(.Empty)
+}
+
+test "tree names the line that was changed" {
+    let (t, bytes) = built([opening(), user("one"), user("two"), user("three")])
+    for id in 0u64..4 {
+        let at = t.offset(id) + 9
+        bytes[at] = bytes[at] ^ 1
+        let loaded = load(bytes.view_of())?
+        assert loaded.tree.len() == id
+        assert loaded.state == (if id == 3 { LoadState.TornTail { at: t.offset(3) } } else { LoadState.ReadOnly { line: id + 1 } })
+        bytes[at] = bytes[at] ^ 1
+    }
+}
+
+/// Adds a line with a correct chain that `append` would not write.
+fn with_line(records: Vec<Record>, head: str) -> Vec<u8> {
+    let (t, bytes) = built(records)
+    let chain = next_chain(t.chain(), std.bytes.of_str(head).view_of())
+    bytes.push_bytes(std.bytes.of_str("$head\"chain\":\"${std.enc.hex_32(chain)}\"}\n").view_of())
+    bytes
+}
+
+test "tree does not cut what a newer version wrote" {
+    let later = with_line([opening()], r#"{"id":1,"parent":0,"t":0,"kind":"later","body":{},"#)
+    assert load(later.view_of())?.state == LoadState.ReadOnly { line: 2 }
+    let schema = with_line([], r#"{"id":0,"parent":null,"t":0,"kind":"session","body":{"schema":"hemoterm.session/2","workspace":"","prompt":"","build":""},"#)
+    assert load(schema.view_of())?.state == LoadState.ReadOnly { line: 1 }
+    let (_t, other) = built([user("no session")])
+    assert (try load(other.view_of())) is .Err(.Schema)
+}
+
+test "tree refuses a record that is not below the head" {
+    let bytes = with_line([opening(), user("a"), user("b")], r#"{"id":3,"parent":1,"t":0,"kind":"user","body":{"text":"c"},"#)
+    bytes.push_bytes(b"{}\n")
+    assert load(bytes.view_of())?.state == LoadState.ReadOnly { line: 4 }
+}
+
+@timeout(ms: 120000)
+test "tree of 100000 records stays within its memory" {
+    let t = Tree.new()
+    let bytes = Vec.new<u8>()
+    bytes.push_bytes(t.append(opening()).view_of())
+    for n in 1u64..100000 {
+        let r = if n % 1000 == 0 { fork_at(n / 2, "f$n") } else { user("u$n") }
+        bytes.push_bytes(t.append(r).view_of())
+    }
+    let loaded = load(bytes.view_of())?
+    assert loaded.state == LoadState.Clean && loaded.tree.len() == 100000
+    assert loaded.tree.path(99999).len() > 1000
+    let names: u64 = 0
+    for b in loaded.tree.branches { names += b.name.len() }
+    let used = loaded.tree.nodes.cap() * std.mem.size_of<NodeMeta>() + loaded.tree.branches.cap() * std.mem.size_of<BranchName>() + names
+    assert used <= 16 * 1024 * 1024
+}

@@ -53,10 +53,11 @@ diff -r /tmp/golden parity/golden
 blood check
 blood lint
 blood test
-(umask 000 && blood test hemoterm.host -k log)   # modes of session files
+(umask 000 && blood test hemoterm.host)   # modes of new files, also with 077
 tools/check-core.sh
 python3 host/tests/terminal.py
 python3 host/tests/loop.py
+python3 host/tests/kill.py                  # SIGKILL during changes, and a full disk on macOS
 node --test tools/fetch.test.mjs
 node --test parity/gates.test.mjs parity/isolation.test.mjs parity/refused.test.mjs tools/release.test.mjs
 node --test parity/run.test.mjs parity/mutants.test.mjs parity/nightly.test.mjs

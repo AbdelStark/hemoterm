@@ -55,6 +55,8 @@ The approval panel shows the exact command and the full diff, with control chara
 
 - Between the last digest check and the rename, another process can change the file, and that change is lost ([RFC-0007](../rfcs/RFC-0007-linear-patches-and-commit.md#failure-modes)).
 - Between path resolution and use, another local process can replace a directory with a link.
+- A change replaces the file. The new one belongs to the user who runs hemoterm, and access control lists, extended attributes and hard links of the old one are lost.
+- Undoing a removal restores the content, but with the default mode, because a patch has no mode.
 - A child that starts its own session survives `reap`.
 - The TLS implementation is unaudited.
 - An extension granted `Net` and workspace read can send the workspace to its allowed hosts. The approval text says this when both are present.

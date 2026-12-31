@@ -40,6 +40,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Keyed pseudo-random decisions: each value depends only on the seed and on what is decided. Faults of the store and the log can follow rates per million.
 - The five services of the agent, and the linear `App`. Closing it discards a pending patch, kills a running command, cancels the stream and records `interrupted` for the open calls. It has no loop yet.
 - Session files: a log on disk that only its user can read, one process can open at a time, and a power failure cannot damage before the last synced record. A torn tail moves to a side file.
+- File store: changes go to the disk through a synced temporary file and a rename. A link is never followed out of the workspace or into `.git`, and never replaced. A test kills a process 200 times while it changes files, and the next start repairs every one.
 
 ### Fixed
 

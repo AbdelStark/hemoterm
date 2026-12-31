@@ -2,6 +2,8 @@ Package {
     name: "hemoterm.termprobe"
     deps: [
         Dep { name: "hemoterm.tui" }
+        Dep { name: "hemoterm.tx" }
+        Dep { name: "hemoterm.session" }
         Dep { name: "hemoterm.host", caps: [.Fs, .Process, .Tty, .Stdio, .Env, .Clock, .Net, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "vt", source: .Blood }
     ]

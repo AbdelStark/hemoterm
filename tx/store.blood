@@ -4,6 +4,15 @@ namespace hemoterm.tx
 @derive(Eq) pub struct FileImage { pub bytes: Vec<u8>, pub mode: u32 }
 @derive(Eq) pub struct TempName { priv text: str }
 
+/// For `Store` layers only. `text` is the path from the root.
+pub fn TempName.of(text: str) -> TempName {
+    TempName { text: text.clone() }
+}
+
+pub fn TempName.path(t: TempName) -> str {
+    t.text.clone()
+}
+
 /// The files of one workspace. A failed operation has no effect.
 pub service Store {
     /// `None` if there is no file. A file longer than `max` gives its first `max + 1` bytes, so that the caller sees it.

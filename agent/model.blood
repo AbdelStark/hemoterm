@@ -29,5 +29,6 @@ pub service LlmStream {
     pub fn open(request: ModelRequest) -> u64 fails { LlmError }
     /// Returns the next event, or `Pending`. Never waits.
     pub fn poll(stream: u64) -> StreamEvent
+    /// Ends a stream. Does nothing if it has ended.
     pub fn cancel(stream: u64)
 }

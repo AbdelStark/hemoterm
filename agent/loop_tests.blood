@@ -1,0 +1,443 @@
+namespace hemoterm.agent
+
+/// Gives every request the same verdict.
+layer Approval.Fixed(verdict: view Verdict): Approval { pub fn decide(request: ApprovalRequest) -> Verdict { verdict.to_owned() } }
+
+struct Shown { frames: Vec<Vec<u8>>, ready: bool }
+layer Render.Keep(shown: view std.sync.Shared<std.sync.Mutex<Shown>>): Render {
+    pub fn present(bytes: [u8]) { std.sync.Shared.with_mutex(shown) { mut s => s.frames.push(bytes.to_vec()) } }
+    pub fn ready() -> bool { std.sync.Shared.with_mutex(shown) { mut s => s.ready } }
+}
+
+/// What the App meets. `inputs` are given at the step with that number.
+struct Scene {
+    replies: Vec<ScriptedReply>
+    commands: Vec<hemoterm.tx.ScriptedCommand> = []
+    verdict: Verdict = Verdict.Approve { source: "test" }
+    inputs: Vec<(u64, Event)>
+    fault: Option<(u64, hemoterm.tx.Fault)> = .None
+    /// Comes instead of the event of the model with that number.
+    model_fault: Option<(u64, StreamEvent)> = .None
+    /// Someone writes this to `a` before the step with that number.
+    outside: Option<(u64, str)> = .None
+    max_rounds: u32 = 50
+    seed: u64 = 1
+}
+
+layer LlmStream.Faulty(seen: view std.sync.Shared<std.sync.Mutex<u64>>, fault: view Option<(u64, StreamEvent)>): LlmStream needs { LlmStream } {
+    pub fn open(request: ModelRequest) -> u64 fails { LlmError } { LlmStream.open(request)? }
+    pub fn poll(stream: u64) -> StreamEvent {
+        let e = LlmStream.poll(stream)
+        if e is .Pending { return e }
+        let n = std.sync.Shared.with_mutex(seen) { mut n =>
+            n += 1
+            n
+        }
+        if fault is .Some((at, bad)) { if n == at { return bad.clone() } }
+        e
+    }
+    pub fn cancel(stream: u64) { LlmStream.cancel(stream) }
+}
+
+struct Ended {
+    log: Vec<u8>
+    tree: hemoterm.session.Tree
+    files: str
+    notices: Vec<str>
+    titles: Vec<str>
+    /// Cards that show a diff.
+    diffs: u64
+    read_only: bool
+    /// Also if that was only when the App was closed.
+    log_failed: bool
+    idle: bool
+    exit: bool
+    steps: u64
+    frames: u64
+    editor: str
+}
+
+fn key(k: hemoterm.tui.Key) -> Event { Event.Input { input: hemoterm.tui.Input.Key { key: k } } }
+
+/// The events that type a line and send it, from step `at`.
+fn typed(at: u64, line: str) -> Vec<(u64, Event)> {
+    [(at, Event.Input { input: hemoterm.tui.Input.Paste { text: line.clone() } }), (at + 1, key(.Enter))]
+}
+
+fn call(id: str, tool: str, args_json: str) -> Part { Part.ToolCall { id: id.clone(), name: tool.clone(), args_json: args_json.clone() } }
+fn asks(parts: Vec<Part>) -> ScriptedReply { ScriptedReply { parts: parts.clone(), stop: StopReason.ToolUse } }
+fn says(text: str) -> ScriptedReply { ScriptedReply { parts: [Part.Text { text: text.clone() }], stop: StopReason.EndTurn } }
+
+/// Steps an App until it waits for input and none is left. Checks after the close that no stream, command or call is open, and that the log is what the App has.
+fn play_scene(scene: Scene) -> Ended fails { hemoterm.session.LogError, hemoterm.session.LoadError, hemoterm.tx.PathError, hemoterm.tx.StoreError } {
+    let log = hemoterm.session.MemoryLog.new()
+    defer hemoterm.session.MemoryLog.close(move log)
+    let files = hemoterm.tx.MemoryFiles.new()
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    let path = hemoterm.tx.RelPath.parse("a")?
+    files.put_file(path, b"one\ntwo\n", 0o644)?
+    let commands = hemoterm.tx.ProcScript.new(scene.commands.clone())
+    defer hemoterm.tx.ProcScript.close(move commands)
+    let model = ModelScript.new(scene.replies.clone(), scene.seed)
+    defer ModelScript.close(move model)
+    let (at, fault) = scene.fault ?? (0, hemoterm.tx.Fault.None)
+    let plan = hemoterm.tx.FaultPlan.new(at, fault)
+    defer hemoterm.tx.FaultPlan.close(move plan)
+    let shown = std.sync.Shared.new_mutex<Shown>(Shown { frames: [], ready: true })
+    defer std.sync.Shared.release_mutex(move shown)
+    let seen = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move seen)
+    provide { hemoterm.session.SessionLog.Memory(log) } {
+        let _ = hemoterm.session.SessionLog.append(session_record(.Session { schema: hemoterm.session.SCHEMA, workspace: "/w", prompt: "prompt/1", build: "test" }), .Sync)?
+        let bytes = log.bytes()
+        provide { hemoterm.session.SessionLog.Faulty(plan), hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(commands), ExtHost.None, Tools, LlmReplay(model), LlmStream.Faulty(seen, scene.model_fault), Approval.Fixed(scene.verdict), Render.Keep(shown) } {
+            let cfg = config()
+            cfg.max_rounds = scene.max_rounds
+            let a = App.open(cfg, hemoterm.session.load(bytes.view_of())?.tree.clone(), bytes.clone())
+            let now: u64 = 1000
+            let step: u64 = 0
+            let exit = false
+            let next: u64 = 0
+            while step < 20000 {
+                let event = Event.Tick
+                if next < scene.inputs.len() {
+                    let (when, e) = scene.inputs[next].clone()
+                    if when <= step {
+                        event = e
+                        next += 1
+                    }
+                }
+                if scene.outside is .Some((when, text)) { if when == step { let _ = try files.put_file(path, std.bytes.of_str(text), 0o644) } }
+                commands.set_time(now)
+                let calls = a.turn.calls.len()
+                let wake = App.step(mut a, now, event)
+                // One tool action in a step, or none of a reply that was cut off.
+                assert calls <= a.turn.calls.len() + 1 || a.phase is .Idle
+                step += 1
+                if a.phase is .Idle && !a.read_only { check_like_reopened(a) }
+                match wake {
+                    .Exit { .. } => {
+                        exit = true
+                        break
+                    }
+                    .Within { ms } => now += ms.to_u64(),
+                    .OnInput => {
+                        if next >= scene.inputs.len() { break }
+                        now += 50
+                    }
+                }
+            }
+            let out = Ended {
+                log: [], tree: hemoterm.session.Tree.new(), files: files.listing(), notices: [text.clone() for b in a.view.blocks if b is .Notice { text, .. }],
+                titles: [card_title(b) for b in a.view.blocks if b is .Tool { .. }], diffs: a.view.blocks.count { b => if b is .Tool { card } { card.body is .Diff { .. } } else { false } }, read_only: a.read_only, log_failed: false, idle: a.phase is .Idle, exit, steps: step,
+                frames: std.sync.Shared.with_mutex(shown) { mut s => s.frames.len() }, editor: a.view.editor.text.clone(),
+            }
+            assert a.log == log.bytes()
+            App.close(move a)
+            assert commands.live() == 0 && model.live() == 0
+            out.log_failed = scene.fault is .Some(_) && plan.seen() > at
+            out.log = log.bytes()
+            out.tree = hemoterm.session.load(out.log.view_of())?.tree.clone()
+            out
+        }
+    }
+}
+
+/// A restart would show the same cards and know the same files.
+fn check_like_reopened(a: App) {
+    assert [card_title(b) for b in a.view.blocks if b is .Tool { .. }] == [card_title(b) for b in transcript_of(a.log.view_of(), a.tree) if b is .Tool { .. }]
+    assert a.known == known_files(a.log.view_of(), a.tree)
+}
+
+fn card_title(b: hemoterm.tui.Block) -> str {
+    let .Tool { card } = b else { return "" }
+    "${match card.status { .Ok => "ok", .Failed => "failed", .Denied => "denied", .Waiting => "waiting", .Running => "running", .Interrupted => "interrupted" }} ${card.title}"
+}
+
+fn has_file(e: Ended, path: str) -> bool { e.files.lines().any { l => l.starts_with("$path ") } }
+
+/// One line for each record on the path of the head.
+fn story(e: Ended) -> Vec<str> {
+    let out: Vec<str> = []
+    let ids = e.tree.path(e.tree.head() ?? 0)
+    for i in 0u64..ids.len() {
+        let .Some(r) = hemoterm.session.record_at(e.log.view_of(), e.tree, ids[ids.len() - 1 - i]) else { continue }
+        out.push(match r.body {
+            .Session { .. } => "session",
+            .User { text } => "user $text",
+            .Assistant { interrupted, .. } => if interrupted { "assistant, interrupted" } else { "assistant" },
+            .ToolCall { call, .. } => "call $call",
+            .Approval { call, approved, source } => "approval $call $approved $source",
+            .Intent { call, .. } => "intent $call",
+            .Commit { .. } => "commit",
+            .ToolResult { call, text, is_error, .. } => "result $call $is_error $text",
+            _ => "other",
+        })
+    }
+    out
+}
+
+/// INV-PAIR: before each request, and at the end, every call has exactly one result.
+fn check_pairs(e: Ended) {
+    let open: Vec<str> = []
+    for line in story(e) {
+        if line.starts_with("call ") { open.push(line[5..].clone()) }
+        if line.starts_with("result ") {
+            let id = std.text.split(line, " ")[1].clone()
+            assert open.contains(id)
+            open.retain { x => x != id }
+        }
+        if line.starts_with("assistant") || line.starts_with("user") { assert open.is_empty() }
+    }
+    assert open.is_empty()
+}
+
+test "loop runs the calls of a reply in order and gives each a result" {
+    let e = play_scene(Scene {
+        replies: [
+            asks([call("c1", "read", "{\"path\":\"a\"}"), call("c2", "edit", "{\"path\":\"a\",\"old\":\"two\",\"new\":\"2\\nzwei\"}"), call("c3", "bash", "{\"command\":\"make\"}"), call("c4", "read", "{\"path\":\"b\"}"), call("c5", "sing", "{}"), call("c6", "read", "{\"path\":\"a\",\"offset\":3}")]),
+            says("done"),
+        ],
+        commands: [hemoterm.tx.ScriptedCommand { command: "make", output: b"built\n".to_vec(), exit: 2, ms: 1500 }],
+        inputs: typed(0, "go"),
+    })?
+    assert story(e) == [
+        "session", "user go", "assistant", "call c1", "call c2", "call c3", "call c4", "call c5", "call c6",
+        "result c1 false one\ntwo\n",
+        "approval c2 true test", "intent c2", "commit", "result c2 false a is written: 11 bytes, lines added: 2, removed: 1",
+        "approval c3 true test", "result c3 true built\n[hemoterm: exit status 2 after 1.5 s]",
+        "result c4 true there is no file b", "result c5 true there is no tool `sing`", "result c6 false zwei\n[hemoterm: lines 3 to 3 of 3]", "assistant",
+    ]
+    assert e.titles == ["ok read a", "ok edit a", "failed bash make", "failed read b", "failed sing", "ok read a"] && e.diffs == 1
+    assert e.files == "a 420 ${std.enc.hex_str(b"one\n2\nzwei\n")}\n"
+    assert e.idle && e.notices.is_empty() && e.frames > 1
+}
+
+fn random_scene(seed: u64) -> Scene {
+    let rng = std.rand.seeded(seed)
+    let calls = [
+        ("read", "{\"path\":\"a\"}"), ("write", "{\"path\":\"a\",\"content\":\"x\"}"), ("write", "{\"path\":\"n/b\",\"content\":\"x\"}"), ("edit", "{\"path\":\"a\",\"old\":\"o\",\"new\":\"0\"}"),
+        ("bash", "{\"command\":\"make\"}"), ("bash", "{\"command\":\"sleep\"}"), ("bash", "not json"), ("none", "{}"),
+    ]
+    let stops = [StopReason.ToolUse, .ToolUse, .ToolUse, .EndTurn, .MaxTokens, .Refused]
+    let keys = [hemoterm.tui.Key.Char { c: 'y' }, .Char { c: 'n' }, .Escape, .Ctrl { c: 3 }, .Enter, .Ctrl { c: 12 }, .Up]
+    let lines = ["go", "/undo", "/tree", "/fork", "/fork 1", "/model p/m", "/help", "/nope", "/quit"]
+    let replies: Vec<ScriptedReply> = []
+    for r in 0u64..12 {
+        let parts: Vec<Part> = [Part.Text { text: "text $r" }]
+        for c in 0u64..rng.below(4) {
+            let (tool, args) = calls[rng.below(calls.len())].clone()
+            parts.push(call("c$c", tool, args))
+        }
+        replies.push(ScriptedReply { parts, stop: stops[rng.below(stops.len())] })
+    }
+    let inputs = typed(0, "go")
+    let at: u64 = 2
+    for _ in 0u64..30 {
+        at += rng.below(25)
+        if rng.below(3) == 0 {
+            for x in typed(at, lines[rng.below(lines.len())]) { inputs.push(x.clone()) }
+        } else if rng.below(6) == 0 {
+            inputs.push((at, Event.Resize { size: hemoterm.tui.Size { rows: rng.below(30).to_u16() + 1, cols: rng.below(90).to_u16() + 1 } }))
+        } else {
+            inputs.push((at, key(keys[rng.below(keys.len())])))
+        }
+    }
+    let verdict = [Verdict.Ask, .Approve { source: "test" }, .Deny { reason: "no", source: "test" }][rng.below(3)].clone()
+    let commands: Vec<hemoterm.tx.ScriptedCommand> = [hemoterm.tx.ScriptedCommand { command: "make", output: b"ok".to_vec(), exit: 0, ms: 0 }, hemoterm.tx.ScriptedCommand { command: "sleep", output: [], exit: 0, ms: 3000 }]
+    let fault: Option<(u64, hemoterm.tx.Fault)> = if rng.below(4) == 0 { Option.Some((1 + rng.below(40), hemoterm.tx.Fault.Error)) } else { .None }
+    Scene { replies, commands, verdict, inputs, fault, seed }
+}
+
+test "loop keeps INV-PAIR for random scripts and inputs"(seed: u64) {
+    for i in 0u64..20 {
+        let e = play_scene(random_scene(hemoterm.tx.draw(seed, i, 0)))?
+        if e.log_failed {
+            // The next start does what the App could not do.
+            for body in hemoterm.session.unanswered(e.log.view_of(), e.tree) { e.log.push_bytes(e.tree.append(session_record(body)).view_of()) }
+        }
+        check_pairs(e)
+        assert e.steps < 20000
+    }
+}
+
+test "loop stops after the configured number of replies" {
+    let e = play_scene(Scene { replies: [asks([call("c$i", "read", "{\"path\":\"a\"}")]) for i in 0u64..51], inputs: typed(0, "go") })?
+    assert story(e).count { l => l == "assistant" } == 50 && e.idle
+    assert e.notices == ["the turn ended after 50 replies. Send a message to continue"]
+    check_pairs(e)
+}
+
+/// Always has an event ready.
+layer LlmStream.Endless: LlmStream {
+    pub fn open(request: ModelRequest) -> u64 { 0 }
+    pub fn poll(stream: u64) -> StreamEvent { StreamEvent.Text { delta: "x" } }
+    pub fn cancel(stream: u64) {}
+}
+
+test "loop handles a key in one step while a stream is always ready" {
+    let log = hemoterm.session.MemoryLog.new()
+    defer hemoterm.session.MemoryLog.close(move log)
+    let files = hemoterm.tx.MemoryFiles.new()
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    let shown = std.sync.Shared.new_mutex<Shown>(Shown { frames: [], ready: true })
+    defer std.sync.Shared.release_mutex(move shown)
+    let verdict = Verdict.Ask
+    provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.None, ExtHost.None, Tools, LlmStream.Endless, Approval.Fixed(verdict), Render.Keep(shown) } {
+        let _ = hemoterm.session.SessionLog.append(session_record(.Session { schema: hemoterm.session.SCHEMA, workspace: "/w", prompt: "prompt/1", build: "test" }), .Sync)?
+        let bytes = log.bytes()
+        let a = App.open(config(), hemoterm.session.load(bytes.view_of())?.tree.clone(), bytes.clone())
+        for (_, e) in typed(0, "go") { let _ = App.step(mut a, 1, e) }
+        for _ in 0u64..3 { assert App.step(mut a, 2, .Tick) == Wake.Within { ms: 0 } }
+        assert a.turn.reply.parts == [Part.Text { text: "x".repeat(3 * 64) }]
+        let frames = std.sync.Shared.with_mutex(shown) { mut s => s.frames.len() }
+        // Not even 16 ms have passed, and the key is on the screen.
+        let _ = App.step(mut a, 3, key(.Char { c: 'k' }))
+        assert a.view.editor.text == "k" && std.sync.Shared.with_mutex(shown) { mut s => s.frames.len() } == frames + 1
+        // The next frame waits for its time, and for the terminal.
+        let _ = App.step(mut a, 4, .Tick)
+        std.sync.Shared.with_mutex(shown) { mut s => s.ready = false }
+        let _ = App.step(mut a, 40, key(.Char { c: 'l' }))
+        assert std.sync.Shared.with_mutex(shown) { mut s => s.frames.len() } == frames + 1
+        std.sync.Shared.with_mutex(shown) { mut s => s.ready = true }
+        let _ = App.step(mut a, 41, .Tick)
+        assert std.sync.Shared.with_mutex(shown) { mut s => s.frames.len() } == frames + 2
+        App.close(move a)
+    }
+}
+
+test "loop does nothing more after the log fails" {
+    let scene = Scene {
+        replies: [asks([call("c1", "write", "{\"path\":\"b\",\"content\":\"x\"}"), call("c2", "write", "{\"path\":\"c\",\"content\":\"x\"}")]), says("done")],
+        inputs: typed(0, "go"),
+    }
+    let whole = play_scene(scene)?
+    assert has_file(whole, "b") && !whole.read_only
+    // user, assistant, 2 calls, then for each write approval, intent, commit and result, then the last reply.
+    for at in 0u64..13 {
+        scene.fault = Option.Some((at, hemoterm.tx.Fault.Error))
+        scene.inputs = typed(0, "go")
+        for x in typed(400, "again") { scene.inputs.push(x.clone()) }
+        let e = play_scene(scene)?
+        assert e.read_only && e.idle && e.tree.len() == at + 1 && e.editor == "again"
+        assert e.notices[0].starts_with("the session log cannot be written: system error 5.") && e.notices.len() == 2
+        // A file is there only if its intent is in the log.
+        let intents = story(e).count { l => l.starts_with("intent") }
+        assert has_file(e, "b") == (intents >= 1) && has_file(e, "c") == (intents >= 2)
+    }
+}
+
+test "loop runs no call of a reply that was cut off" {
+    for (stop, why) in [(StopReason.MaxTokens, "the reply reached the output limit"), (StopReason.EndTurn, "the model ended its turn")] {
+        let e = play_scene(Scene { replies: [ScriptedReply { parts: [call("c1", "write", "{\"path\":\"b\",\"content\":\"x\"}"), call("c2", "write", "{\"path\":\"c\",\"con")], stop }], inputs: typed(0, "go") })?
+        assert story(e) == ["session", "user go", "assistant", "call c1", "call c2", "result c1 true not run: $why", "result c2 true not run: $why"]
+        assert !has_file(e, "b") && e.idle && e.notices.len() == if stop is .MaxTokens { 1 } else { 0 }
+    }
+}
+
+test "loop asks, and a denial leaves the file alone" {
+    let replies: Vec<ScriptedReply> = [asks([call("c1", "write", "{\"path\":\"b\",\"content\":\"x\"}"), call("c2", "bash", "{\"command\":\"make\"}")]), says("done")]
+    let scene = Scene { replies, verdict: Verdict.Ask, inputs: typed(0, "go") }
+    // Anything but y and n is ignored.
+    scene.inputs.push((199, Event.Input { input: hemoterm.tui.Input.Paste { text: "y" } }))
+    scene.inputs.push((200, key(.Char { c: 'x' })))
+    scene.inputs.push((201, key(.Char { c: 'n' })))
+    scene.inputs.push((400, key(.Char { c: 'y' })))
+    let e = play_scene(scene)?
+    assert story(e)[5..] == ["approval c1 false user", "result c1 true denied: the user said no", "approval c2 true user", "result c2 true commands are simulated here, and this one is not in the script\n[hemoterm: exit status 127 after 0.0 s]", "assistant"]
+    assert e.titles == ["denied write b", "failed bash make"] && !has_file(e, "b") && e.editor == ""
+}
+
+test "loop undoes the last change, and the model has to read the file again" {
+    let inputs = typed(0, "go")
+    for x in typed(300, "/undo") { inputs.push(x.clone()) }
+    for x in typed(400, "/undo") { inputs.push(x.clone()) }
+    for x in typed(500, "more") { inputs.push(x.clone()) }
+    let e = play_scene(Scene {
+        replies: [asks([call("c1", "edit", "{\"path\":\"a\",\"old\":\"one\",\"new\":\"1\"}")]), says("done"), asks([call("c1", "edit", "{\"path\":\"a\",\"old\":\"one\",\"new\":\"1\"}"), call("c2", "read", "{\"path\":\"a\"}"), call("c3", "write", "{\"path\":\"a\",\"content\":\"1\"}")]), says("done")],
+        inputs,
+    })?
+    assert e.notices == ["the change of a is undone", "there is nothing to undo on this branch"]
+    let results = [l.clone() for l in story(e) if l.starts_with("result")]
+    assert results[1..] == ["result c1 true a changed since it was read; read it again", "result c2 false one\ntwo\n", "result c3 false a is written: 1 bytes, lines added: 1, removed: 2"]
+}
+
+test "loop refuses to change the session during a turn, but quits" {
+    let inputs = typed(0, "go")
+    for x in typed(5, "/undo") { inputs.push(x.clone()) }
+    inputs.push((8, key(.Ctrl { c: 21 })))
+    // The tree can be looked at, but Enter does not move the head.
+    for x in typed(9, "/tree") { inputs.push(x.clone()) }
+    for k in [hemoterm.tui.Key.Up, .Enter, .Escape] { inputs.push((11, key(k))) }
+    for x in typed(15, "/quit") { inputs.push(x.clone()) }
+    let e = play_scene(Scene { replies: [asks([call("c1", "bash", "{\"command\":\"sleep\"}")])], commands: [hemoterm.tx.ScriptedCommand { command: "sleep", output: [], exit: 0, ms: 100000 }], inputs })?
+    assert e.exit && e.notices == ["a turn is running", "a turn is running"]
+    check_pairs(e)
+    // Twice within a second, with nothing between.
+    for (gap, quits) in [(1u64, true), (40u64, false)] {
+        let two: Vec<(u64, Event)> = [(0u64, key(.Ctrl { c: 3 })), (gap, key(.Ctrl { c: 3 }))]
+        assert play_scene(Scene { replies: [], inputs: two })?.exit == quits
+    }
+}
+
+test "loop keeps what arrived of a reply that failed, and runs none of its calls" {
+    let replies: Vec<ScriptedReply> = [ScriptedReply { parts: [Part.Text { text: "abc" }, call("c1", "write", "{\"path\":\"b\",\"content\":\"x\"}")], stop: StopReason.ToolUse }]
+    let lost = StreamEvent.Failed { error: .Transport, retry_after_ms: .None }
+    let wrong = StreamEvent.ToolArgs { delta: "{}" }
+    for (at, bad, notice) in [(4u64, lost, "the connection to the model provider failed"), (1u64, wrong, "the model provider sent something that is not a valid reply")] {
+        let e = play_scene(Scene { replies: replies.clone(), model_fault: Option.Some((at, bad.clone())), inputs: typed(0, "go") })?
+        assert story(e) == if at == 1 { ["session", "user go"] } else { ["session", "user go", "assistant, interrupted"] }
+        assert e.idle && e.notices == [notice.clone()] && !has_file(e, "b") && e.titles.is_empty()
+    }
+}
+
+test "loop does not overwrite a file that changed while the user decided" {
+    let inputs = typed(0, "go")
+    inputs.push((300, key(.Char { c: 'y' })))
+    let e = play_scene(Scene { replies: [asks([call("c1", "edit", "{\"path\":\"a\",\"old\":\"one\",\"new\":\"1\"}")]), says("done")], verdict: Verdict.Ask, outside: Option.Some((200, "mine")), inputs })?
+    assert e.files == "a 420 ${std.enc.hex_str(b"mine")}\n" && e.titles == ["failed edit a"] && e.diffs == 0
+    assert story(e)[4..] == ["approval c1 true user", "intent c1", "other", "result c1 true a changed since the edit was prepared; nothing was written", "assistant"]
+}
+
+test "loop answers the calls before a message that continues from between them" {
+    let inputs = typed(0, "go")
+    // 0 session, 1 user, 2 assistant, 3 and 4 calls, 5 approval, 6 intent, 7 commit.
+    for x in typed(300, "/fork 7") { inputs.push(x.clone()) }
+    for x in typed(400, "more") { inputs.push(x.clone()) }
+    let e = play_scene(Scene { replies: [asks([call("c1", "write", "{\"path\":\"b\",\"content\":\"x\"}"), call("c2", "read", "{\"path\":\"a\"}")]), says("done"), says("ok")], inputs })?
+    let lines = story(e)
+    assert lines[lines.len() - 4..] == ["result c1 true interrupted, but the change to b was made", "result c2 true interrupted", "user more", "assistant"]
+    assert e.titles == ["interrupted write b", "interrupted read a"]
+}
+
+test "loop output of a command keeps both ends in bounded memory" {
+    let o = output_new()
+    let sent: u64 = 0
+    while sent < 300000 {
+        let piece = Vec.filled<u8>(1000, if sent < 32000 { 'a' } else if sent < 270000 { 'b' } else { 'c' })
+        output_push(mut o, piece.view_of())
+        assert o.head.len() + o.tail.len() <= 3 * 32768 + 1000
+        sent += 1000
+    }
+    let text = output_text(mut o)
+    assert o.dropped == 300000 - 65536
+    assert text == "${"a".repeat(32000)}${"b".repeat(768)}\n[hemoterm: 234464 bytes are left out here]\n${"b".repeat(2768)}${"c".repeat(30000)}"
+    let small = output_new()
+    output_push(mut small, b"\xffok")
+    assert output_text(mut small) == "\u{fffd}ok" && small.dropped == 0
+}
+
+test "loop sends the next request to the model that was chosen" {
+    let inputs = typed(0, "/model")
+    for line in ["/model p/n", "/model p/x", "go"] { for x in typed(inputs.len() * 10, line) { inputs.push(x.clone()) } }
+    let e = play_scene(Scene { replies: [says("done")], inputs })?
+    assert e.notices == ["models: p/m, p/n", "the next request goes to p/n", "there is no model p/x; /model lists them"]
+    let .Some(r) = hemoterm.session.record_at(e.log.view_of(), e.tree, 2) else { return assert false }
+    assert if r.body is .Assistant { json, .. } { json.contains("\"model\":\"p/n\"") } else { false }
+}
+
+test "loop records how much of an output is left out" {
+    let e = play_scene(Scene { replies: [asks([call("c1", "bash", "{\"command\":\"yes\"}")]), says("done")], commands: [hemoterm.tx.ScriptedCommand { command: "yes", output: Vec.filled<u8>(100000, 'y'), exit: 0, ms: 10 }], inputs: typed(0, "go") })?
+    let .Some(r) = hemoterm.session.record_at(e.log.view_of(), e.tree, 5) else { return assert false }
+    assert if r.body is .ToolResult { dropped, .. } { dropped == 100000 - 65536 } else { false }
+}

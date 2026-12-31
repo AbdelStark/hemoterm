@@ -46,6 +46,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Model replies: `Reply` collects the events of a stream and becomes a record of the session. A request is built from the active path, and signed reasoning goes back only behind an unchanged prefix. `LlmReplay` plays scripted replies, cut by a seed.
 - The `read`, `write` and `edit` tools. A change is refused if the file is not what the model saw last, also after a restart and after a move to another branch.
 - Schemas, argument checks and error texts for the four tools, and the system prompt `prompt/1`. `docs/tools.md` shows what a model gets.
+- The turn loop: `App.step` sends a message to the model, runs the calls of its reply one by one, asks before a change or a command, and draws the frames. If the session log fails, nothing more is done. Only tests run it so far.
 
 ### Fixed
 

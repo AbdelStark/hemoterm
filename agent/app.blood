@@ -1,6 +1,17 @@
 namespace hemoterm.agent
 
-@derive(Eq, Show) pub struct AppConfig { pub model: ModelRef, pub mode: str, pub max_rounds: u32, pub system_append: str, pub seed: u64, pub size: hemoterm.tui.Size }
+@derive(Eq, Show) pub struct ModelInfo { pub model: ModelRef, pub max_output: u32 }
+
+/// The first model is used until `/model` chooses another. `mode` is the approval mode, for the status bar.
+@derive(Eq, Show) pub struct AppConfig {
+    pub models: Vec<ModelInfo>
+    pub mode: str
+    pub max_rounds: u32
+    pub system_append: str
+    pub seed: u64
+    pub size: hemoterm.tui.Size
+    pub caps: hemoterm.tui.TermCaps
+}
 
 @derive(Eq, Show) pub enum Event { Input { input: hemoterm.tui.Input }, Resize { size: hemoterm.tui.Size }, Tick, Quit }
 
@@ -10,6 +21,8 @@ namespace hemoterm.agent
 /// The only place that holds a pending patch or a running command (INV-HOLD).
 priv linear enum Phase {
     Idle
+    /// Between two actions of a turn. The next one is a tool call, or a request if no call is left.
+    Next
     Streaming { stream: u64 }
     DecidingChange { patch: hemoterm.tx.PendingPatch }
     DecidingCommand { args: BashArgs }
@@ -23,37 +36,156 @@ pub linear struct App {
     priv tree: hemoterm.session.Tree
     /// The bytes that `tree` was loaded from, and all lines since.
     priv log: Vec<u8>
+    /// The workspace, from the first record.
+    priv root: str
+    /// What the model saw last of each file on the active path.
+    priv known: Map<str, hemoterm.tx.FileState>
+    /// An index into the models of the configuration.
+    priv model: u64
     priv phase: Phase
+    priv turn: Turn
+    /// The log failed. Nothing more is recorded, so nothing more is done.
+    priv read_only: bool
+    priv quit: bool
+    priv ctrl_c_ms: Option<u64>
     priv now_ms: u64
+    priv view: hemoterm.tui.View
+    priv screen: Screen
 }
+
+/// What is needed to draw the next frame.
+priv struct Screen {
+    priv size: hemoterm.tui.Size
+    priv cache: hemoterm.tui.LineCache
+    priv renderer: hemoterm.tui.Renderer
+    /// The view may differ from what is shown.
+    priv dirty: bool
+    priv drawn_ms: u64
+}
+
+/// The shortest time between two frames, except after a key.
+priv const FRAME_MS: u64 = 16
 
 /// Continues a session. `log` is the content that `history` belongs to, without a torn tail.
 pub fn App.open(config: AppConfig, move history: hemoterm.session.Tree, move log: Vec<u8>) -> App {
-    App { config: config.clone(), tree: history, log, phase: Phase.Idle, now_ms: 0 }
+    let root = "/"
+    if hemoterm.session.record_at(log.view_of(), history, 0) is .Some(first) { if first.body is .Session { workspace, .. } { root = workspace.clone() } }
+    let known = known_files(log.view_of(), history)
+    let blocks = transcript_of(log.view_of(), history)
+    let status = hemoterm.tui.Status { model: "", tokens_in: 0, tokens_out: 0, branch: "", fuel_left: .None, mode: config.mode.clone() }
+    App {
+        config: config.clone(), tree: history, log, root, known, model: 0, phase: Phase.Idle, turn: turn_new(), read_only: false, quit: false, ctrl_c_ms: .None, now_ms: 0,
+        view: hemoterm.tui.View { blocks, scroll: .Tail, editor: hemoterm.tui.Editor.new(), overlay: .None, status },
+        screen: Screen { size: config.size, cache: hemoterm.tui.LineCache.new(), renderer: hemoterm.tui.Renderer.blank(config.size), dirty: true, drawn_ms: 0 },
+    }
+}
+
+/// Handles one event and does a bounded amount of work: at most 64 stream events or 64 KiB of output, one tool action, and one frame.
+/// `now_ms` never decreases.
+pub fn App.step(mut a: App, now_ms: u64, event: Event) -> Wake needs { LlmStream, ToolExec, hemoterm.session.SessionLog, Approval, Render } {
+    a.now_ms = std.num.max(a.now_ms, now_ms)
+    let key = event is .Input { .. }
+    if !(event is .Tick) { a.screen.dirty = true }
+    let busy = false
+    // A verdict of the user is the one tool action of this step.
+    let deciding = a.phase is .DecidingChange { .. } | .DecidingCommand { .. }
+    let done = try {
+        match event {
+            .Input { input } => app_input(mut a, input)?,
+            .Resize { size } => {
+                a.screen.size = size
+                a.screen.renderer = hemoterm.tui.Renderer.blank(size)
+            }
+            .Tick => {}
+            .Quit => a.quit = true,
+        }
+        if !a.quit && !deciding { busy = turn_advance(mut a)? }
+    }
+    if done is .Err(e) { app_log_failed(mut a, e) }
+    if a.quit { return Wake.Exit { code: 0 } }
+    app_draw(mut a, key)
+    app_wake(a, busy)
 }
 
 /// Discards a pending patch, kills a running command, cancels the stream, and records `interrupted` for each open call.
 /// If the log fails, the next start records it.
 pub fn App.close(move a: App) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } {
-    let App { config: _config, tree, log, phase, now_ms } = move a
+    phase_set(mut a, Phase.Idle)
+    // If this fails, the next start does it.
+    if !a.read_only { app_answer_open(mut a) catch { e => app_log_failed(mut a, e) } }
+    let App { phase, .. } = move a
     phase_end(move phase)
-    for body in hemoterm.session.unanswered(log.view_of(), tree) {
-        let record = hemoterm.session.Record { parent: .None, t_ms: now_ms, body: body.clone() }
-        let done = try hemoterm.session.SessionLog.append(record, .Buffered)
-        if done is .Err(_) { return }
-    }
 }
 
 /// Adds a record below the head. If the log fails, the App stays as it was.
 priv fn app_append(mut a: App, body: hemoterm.session.Body, durability: hemoterm.session.Durability) needs { hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
     let record = hemoterm.session.Record { parent: .None, t_ms: a.now_ms, body: body.clone() }
     let _ = hemoterm.session.SessionLog.append(record, durability)?
+    app_keep(mut a, record)
+}
+
+/// Records `interrupted` for each call without a result.
+priv fn app_answer_open(mut a: App) needs { hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    for body in hemoterm.session.unanswered(a.log.view_of(), a.tree) { app_append(mut a, body, .Buffered)? }
+}
+
+/// Adds a record that the log already has.
+priv fn app_keep(mut a: App, record: hemoterm.session.Record) {
     a.log.push_bytes(a.tree.append(record).view_of())
+}
+
+/// Nothing is done that the log does not record. So the turn ends here, and no other starts.
+priv fn app_log_failed(mut a: App, e: hemoterm.session.LogError) needs { LlmStream, ToolExec } {
+    phase_set(mut a, Phase.Idle)
+    a.turn.calls.clear()
+    a.read_only = true
+    a.view.overlay = hemoterm.tui.Overlay.None
+    let why = match e { .ReadOnly => "it is damaged", .Full => "the disk is full", .Crashed => "the file system stopped", .Io { code } => "system error $code" }
+    app_say(mut a, .Error, "the session log cannot be written: $why. The session is now read-only")
+}
+
+priv fn app_say(mut a: App, level: hemoterm.tui.Level, text: str) {
+    a.view.blocks.push(hemoterm.tui.Block.Notice { level, text: text.clone() })
+    a.screen.dirty = true
+}
+
+/// The head moved, so the transcript and what the model knows are those of another path.
+priv fn app_reload(mut a: App) {
+    a.known = known_files(a.log.view_of(), a.tree)
+    a.view.blocks = transcript_of(a.log.view_of(), a.tree)
+    a.view.scroll = hemoterm.tui.ScrollPos.Tail
+    a.screen.cache = hemoterm.tui.LineCache.new()
+}
+
+priv fn app_draw(mut a: App, now: bool) needs { Render } {
+    if !a.screen.dirty || !Render.ready() { return }
+    if !now && a.screen.drawn_ms > 0 && a.now_ms < a.screen.drawn_ms + FRAME_MS { return }
+    a.view.status.branch = a.tree.branch()
+    a.view.status.model = if a.model < a.config.models.len() { a.config.models[a.model].model.model.clone() } else { "no model" }
+    a.view.status.mode = if a.read_only { "read-only" } else if a.phase is .Idle { a.config.mode.clone() } else { "working  ${a.config.mode}" }
+    let grid = hemoterm.tui.Grid.blank(a.screen.size)
+    let out: Vec<u8> = []
+    hemoterm.tui.Renderer.paint(mut a.screen.renderer, a.view, mut a.screen.cache, move grid, a.config.caps, mut out)
+    if !out.is_empty() { Render.present(out.view_of()) }
+    a.screen.dirty = false
+    a.screen.drawn_ms = a.now_ms
+}
+
+priv fn app_wake(a: App, busy: bool) -> Wake {
+    if busy || a.phase is .Next { return Wake.Within { ms: 0 } }
+    if a.phase is .Backoff { until_ms } { return Wake.Within { ms: until_ms.saturating_sub(a.now_ms).to_u32() } }
+    if a.screen.dirty || a.phase is .Streaming { .. } | .Running { .. } { return Wake.Within { ms: FRAME_MS.to_u32() } }
+    Wake.OnInput
+}
+
+/// Ends the phase before, so nothing that it holds is lost.
+priv fn phase_set(mut a: App, move next: Phase) needs { LlmStream, ToolExec } {
+    phase_end(std.mem.replace(mut a.phase, move next))
 }
 
 priv fn phase_end(move p: Phase) needs { LlmStream, ToolExec } {
     match move p {
-        .Idle | .DecidingCommand { .. } | .Backoff { .. } => {}
+        .Idle | .Next | .DecidingCommand { .. } | .Backoff { .. } => {}
         .Streaming { stream } => LlmStream.cancel(stream),
         .DecidingChange { patch } => hemoterm.tx.PendingPatch.discard(move patch),
         .Running { child } => { let _ = ToolExec.reap(move child, .Kill) }

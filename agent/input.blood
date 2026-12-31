@@ -1,0 +1,135 @@
+namespace hemoterm.agent
+
+/// Ctrl+C twice within this time quits.
+priv const QUIT_MS: u64 = 1000
+
+priv fn app_input(mut a: App, input: hemoterm.tui.Input) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    match input {
+        .Key { key } => app_key(mut a, key)?,
+        .Paste { text } => if a.view.overlay is .None { hemoterm.tui.Editor.insert(mut a.view.editor, text) },
+        // The host asked the terminal, not the App.
+        .Reply { .. } => {}
+        .Notice { text } => app_say(mut a, .Warn, text),
+    }
+}
+
+priv fn app_mode(a: App) -> hemoterm.tui.Mode {
+    match a.view.overlay {
+        .Tree { .. } => .Tree,
+        .Approve { .. } => .Approval,
+        .Picker { .. } => .Picker,
+        .None => if a.phase is .Idle { .Idle } else { .Streaming },
+    }
+}
+
+priv fn app_key(mut a: App, key: hemoterm.tui.Key) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    let last = a.ctrl_c_ms
+    a.ctrl_c_ms = Option.None
+    let action = hemoterm.tui.keymap(app_mode(a), key)
+    match action {
+        .Some(.Submit) => app_submit(mut a)?,
+        .Some(.Interrupt) => if key is .Ctrl { c: 3 } {
+            if last is .Some(t) { if a.now_ms - t <= QUIT_MS { a.quit = true } }
+            a.ctrl_c_ms = Option.Some(a.now_ms)
+        },
+        .Some(.Repaint) => a.screen.renderer.invalidate(),
+        .Some(.Expand) => expand_last(mut a.view.blocks),
+        .Some(.Approve) => call_decide(mut a, .Approve { source: "user" })?,
+        .Some(.Deny) => call_decide(mut a, .Deny { reason: "the user said no", source: "user" })?,
+        .Some(.Close) => a.view.overlay = hemoterm.tui.Overlay.None,
+        .Some(.Move) => tree_step(mut a, if key is .Up { -1 } else { 1 }),
+        .Some(.MovePage) => tree_step(mut a, if key is .PageUp { -hemoterm.tui.TREE_PAGE } else { hemoterm.tui.TREE_PAGE }),
+        .Some(.MoveHead) | .Some(.Fork) => tree_choose(mut a, action == Option.Some(hemoterm.tui.Action.Fork))?,
+        _ => if a.view.overlay is .None { hemoterm.tui.Editor.key(mut a.view.editor, key, a.screen.size.cols) },
+    }
+}
+
+priv fn tree_step(mut a: App, by: i64) {
+    if move std.mem.replace(mut a.view.overlay, hemoterm.tui.Overlay.None) is .Tree { t } {
+        t.step(by)
+        a.view.overlay = hemoterm.tui.Overlay.Tree { t }
+    }
+}
+
+priv fn tree_choose(mut a: App, fork: bool) needs { hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    let node: Option<u64> = if a.view.overlay is .Tree { t } { t.choice() } else { .None }
+    let .Some(to) = node else { return }
+    if app_refuses(mut a) { return }
+    a.view.overlay = hemoterm.tui.Overlay.None
+    let notice = if fork { a.fork(node)? } else { a.move_head(to)? }
+    app_reload(mut a)
+    if move notice is .Some(b) { a.view.blocks.push(b) }
+}
+
+/// Whether the session cannot change now. Says why.
+priv fn app_refuses(mut a: App) -> bool {
+    if a.read_only { app_say(mut a, .Error, "the session is read-only") } else if !(a.phase is .Idle) { app_say(mut a, .Warn, "a turn is running") } else { return false }
+    true
+}
+
+/// Sends the text of the editor, or runs it if it is a command. The text stays if it cannot be sent now.
+priv fn app_submit(mut a: App) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    let line = a.view.editor.text.clone()
+    if line.trim().is_empty() { return }
+    let parsed = try hemoterm.tui.Command.from_line(line)
+    match parsed {
+        .Err(e) => app_say(mut a, .Error, match e {
+            .Unknown { name } => "there is no command /$name. To send the text to the model, start it with a space",
+            .MissingArgument => "the arguments do not fit this command; /help lists them",
+            .BadNumber => "the argument must be a number",
+        }),
+        .Ok(.None) => if !app_refuses(mut a) {
+            let _ = hemoterm.tui.Editor.submit(mut a.view.editor)
+            turn_start(mut a, line)?
+        },
+        .Ok(.Some(command)) => {
+            let changes = command is .Fork { .. } | .Undo | .Model { name: .Some(_) }
+            if changes && app_refuses(mut a) { return }
+            let _ = hemoterm.tui.Editor.submit(mut a.view.editor)
+            app_command(mut a, command)?
+        }
+    }
+}
+
+priv fn app_command(mut a: App, command: hemoterm.tui.Command) needs { ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    match command {
+        .Tree => a.view.overlay = hemoterm.tui.Overlay.Tree { t: a.tree_panel() },
+        .Fork { node } => {
+            let notice = a.fork(node)?
+            app_reload(mut a)
+            if move notice is .Some(b) { a.view.blocks.push(b) }
+        }
+        .Undo => app_undo(mut a)?,
+        .Model { name } => app_model(mut a, name),
+        .Help => a.view.blocks.push(hemoterm.tui.Block.Assistant { text: hemoterm.tui.help_text(), done: true }),
+        .Quit => a.quit = true,
+        .Ext { .. } | .Replay { .. } => app_say(mut a, .Warn, "this command is not available yet"),
+    }
+}
+
+/// Reverts the latest change on the active branch. The model is not told, so its next change of the file fails with `Stale`.
+priv fn app_undo(mut a: App) needs { ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    let staged = try hemoterm.session.stage_undo(a.log.view_of(), a.tree)
+    match move staged {
+        .Err(_) => app_say(mut a, .Info, "there is nothing to undo on this branch"),
+        .Ok((patch, info)) => {
+            let done = app_commit(mut a, move patch, "undo", Option.Some(info.reverts))?
+            match done {
+                .Ok(_) => app_say(mut a, .Info, "the change of ${info.path} is undone${if info.commands > 0 { "; what commands did since then stays" } else { "" }}"),
+                .Err(e) => app_say(mut a, .Error, commit_error_text(e, info.path)),
+            }
+        }
+    }
+}
+
+priv fn app_model(mut a: App, name: Option<str>) {
+    let names = ["${m.model.provider}/${m.model.model}" for m in a.config.models]
+    let .Some(wanted) = name else { return app_say(mut a, .Info, "models: ${std.text.join(names, ", ")}") }
+    for i in 0u64..names.len() {
+        if names[i] == wanted {
+            a.model = i
+            return app_say(mut a, .Info, "the next request goes to $wanted")
+        }
+    }
+    app_say(mut a, .Error, "there is no model $wanted; /model lists them")
+}

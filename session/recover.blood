@@ -73,6 +73,12 @@ priv fn close_intent(mut t: Tree, intent: u64, patch: hemoterm.tx.Patch, t_ms: u
     found
 }
 
+priv const INTERRUPTED: str = "interrupted"
+priv const BUT_CHANGED: str = ", but the change to "
+
+/// Whether a result that is an error is one of `unanswered`.
+pub fn is_interruption(text: str) -> bool { text == INTERRUPTED || text.starts_with("$INTERRUPTED$BUT_CHANGED") }
+
 /// `interrupted` results for the tool calls of the last reply that have none, oldest first. `bytes` is the log that `t` belongs to.
 pub fn unanswered(bytes: [u8], t: Tree) -> Vec<Body> {
     let .Some(head) = t.head() else { return [] }
@@ -90,8 +96,8 @@ pub fn unanswered(bytes: [u8], t: Tree) -> Vec<Body> {
             .ToolResult { call, .. } => answered.push(call.clone()),
             .Intent { call, patch, .. } => if committed.contains(i) { applied.push((call.clone(), patch.path.text())) },
             .ToolCall { call, .. } => if !answered.contains(call) {
-                let text = "interrupted"
-                for (done, path) in applied { if done == call { text = "interrupted, but the change to $path was made" } }
+                let text = INTERRUPTED
+                for (done, path) in applied { if done == call { text = "$INTERRUPTED$BUT_CHANGED$path was made" } }
                 out.push(Body.ToolResult { call: call.clone(), text, is_error: true, dropped: 0 })
             },
             _ => {}

@@ -31,7 +31,7 @@
 A coding agent edits your files and runs commands on your machine. The parts that must not go wrong are few: which bytes reach the terminal, whether an edit lands whole or not at all, whether history survives, what an extension may touch. hemoterm puts those parts into types and proofs, and keeps everything else ordinary.
 
 > [!IMPORTANT]
-> **There is no agent to run yet.** What exists is the specification, a Lean 4 model of the renderer with its first proofs, and prototypes. The Blood packages are empty. If you want to use a coding agent today, this is not it. If you want to help build one, or argue with the design, you are early.
+> **There is no agent to run yet.** What exists is the specification, a Lean 4 model of the renderer with its first proofs, and prototypes. The Blood packages hold the parts, but no command puts them together. If you want to use a coding agent today, this is not it. If you want to help build one, or argue with the design, you are early.
 
 The first piece that moves is the renderer. It compares two grids of cells and sends only the difference. [It runs on the website](https://abdelstark.github.io/hemoterm/#chamber), where the cells that changed light up and the bytes are printed beside them.
 
@@ -85,10 +85,11 @@ What it will not do: `bash` runs with your rights once you approve it. hemoterm 
 
 | Exists | Not built yet |
 |---|---|
-| Specification: architecture, security and 19 RFCs | The agent loop, the four tools and approval |
+| Specification: architecture, security and 19 RFCs | Approval rules, interrupts and command processes |
 | Lean model of widths, grids, terminal output, the renderer, patches and the session tree | Model providers and extensions |
 | Proof that the rows that are painted equal the next grid, in the model | The interactive command |
 | Packages for the interface, for edits with undo, and for sessions, compared with the model on random cases | A release |
+| The agent loop with the four tools. It runs in tests only, with a scripted model and simulated commands | |
 | Crash tests: a process is killed while it changes files, and the next start repairs them | |
 | Checks for programs that must not compile | |
 

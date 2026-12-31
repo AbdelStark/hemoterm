@@ -54,3 +54,27 @@ priv fn store_error_text(e: hemoterm.tx.StoreError, path: str) -> str {
         .Io { code } => "system error $code at $path",
     }
 }
+
+pub fn commit_error_text(e: hemoterm.tx.CommitError, path: str) -> str {
+    match e {
+        .Conflict => "$path changed since the edit was prepared; nothing was written",
+        .Store { error } => store_error_text(error, path),
+        .Unknown => "it is not clear whether $path was changed; the session log has the undo record",
+    }
+}
+
+pub fn llm_error_text(e: LlmError) -> str {
+    match e {
+        .Config => "the model provider is not configured completely",
+        .Auth => "the model provider refused the key",
+        .Quota => "the limit of the account at the model provider is reached",
+        .RateLimited => "the model provider gets too many requests",
+        .Overloaded => "the model provider is overloaded",
+        .BadRequest => "the model provider refused the request",
+        .ContextTooLong => "the conversation is too long for the model; use /fork to continue from an earlier message",
+        .Transport => "the connection to the model provider failed",
+        .Protocol => "the model provider sent something that is not a valid reply",
+        .Timeout => "the model provider did not answer in time",
+        .Cancelled => "the request was cancelled",
+    }
+}

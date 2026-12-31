@@ -38,7 +38,11 @@ pub struct ToolCard { pub id: u64, pub title: str, pub status: CardStatus, pub b
 pub enum CardBody { Text { text: str }, Diff { hunks: Vec<hemoterm.tui.DiffLine> } }
 
 pub struct View { pub blocks: Vec<Block>, pub scroll: ScrollPos, pub editor: Editor, pub overlay: Overlay, pub status: Status }
-pub enum Overlay { None, Picker { p: Picker }, Approve { a: ApprovePanel } }
+pub enum Overlay { None, Picker { p: Picker }, Tree { t: TreePanel }, Approve { a: ApprovePanel } }
+/// `depth` counts the branches between the line and `main`. `branch` is set on the first line of a branch.
+pub struct TreePanel { pub lines: Vec<TreeLine>, pub selected: u64 }
+pub struct TreeLine { pub node: u64, pub depth: u32, pub branch: Option<str>, pub place: TreePlace, pub text: str }
+@derive(Copy, Eq, Show) pub enum TreePlace { Head, OnPath, Elsewhere }
 pub struct Status { pub model: str, pub tokens_in: u64, pub tokens_out: u64, pub branch: str, pub fuel_left: Option<u64>, pub mode: str }
 
 /// Draws the whole view and says where the cursor goes and how far the transcript scrolled.
@@ -77,6 +81,20 @@ A card has a title line, for example `[ok] edit src/main.blood +3 -1`, and a bod
 ### Pickers
 
 `@` at a word start opens the file picker and `/` in an empty editor opens the command picker. Both use `fuzzy.Matcher.rank_lines` with a limit of 50. Ranking runs on the file list held in the view state, so typing causes no file access. The list is loaded through `ToolExec.list_files` when the picker opens ([RFC-0009](RFC-0009-built-in-tools.md#file-listing)).
+
+### Session tree
+
+`/tree` opens a panel with one line for each user message, each applied change and undo, and the start of each branch. A branch is indented below the line where it leaves its parent branch, and its first line carries its name. Marks, not color, say where the head is and what is on its path:
+
+```text
+  * 0 [main] start
+  * 1 user: add a parser
+      9 [b1] user: use the library instead
+      14 change: src/lib.blood
+> @ 5 change: src/parser.blood
+```
+
+`>` is the selection, `@` the last line at or above the head on its path, and `*` a line on that path. Only the lines that fit are laid out. The view follows the selection.
 
 ### Frame pacing
 

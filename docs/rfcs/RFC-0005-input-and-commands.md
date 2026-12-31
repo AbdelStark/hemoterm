@@ -48,19 +48,20 @@ Terminal replies to queries are recognized and passed to the host as `Input.Repl
 
 ### Keymap
 
-| Key | Idle or streaming | Picker | Approval |
-|---|---|---|---|
-| Enter | Submit | Choose | |
-| Alt+Enter, Ctrl+J | New line | | |
-| Esc | Interrupt the running turn | Close | Deny |
-| Ctrl+C | Interrupt; twice within 1 s quits | Close | Deny |
-| y, n | Insert | Filter | Approve, deny |
-| a | Insert | Filter | Approve, and approve this tool for the session |
-| Up, Down | History when the editor has one line, else move | Move | Scroll the diff |
-| PageUp, PageDown | Scroll the transcript | | Scroll the diff |
-| Ctrl+E | Expand or collapse the last card | | Expand |
-| Ctrl+G | Repaint the screen | Repaint | Repaint |
-| Ctrl+A, Ctrl+U, Ctrl+K | Line start, delete to start, delete to end | | |
+| Key | Idle or streaming | Picker | Tree | Approval |
+|---|---|---|---|---|
+| Enter | Submit | Choose | Move the head to the line | |
+| Alt+Enter, Ctrl+J | New line | | | |
+| Esc | Interrupt the running turn | Close | Close | Deny |
+| Ctrl+C | Interrupt; twice within 1 s quits | Close | Close | Deny |
+| y, n | Insert | Filter | | Approve, deny |
+| a | Insert | Filter | | Approve, and approve this tool for the session |
+| f | Insert | Filter | Start a branch at the line | |
+| Up, Down | History when the editor has one line, else move | Move | Move | Scroll the diff |
+| PageUp, PageDown | Scroll the transcript | | Move by 10 lines | Scroll the diff |
+| Ctrl+E | Expand or collapse the last card | | | Expand |
+| Ctrl+G | Repaint the screen | Repaint | Repaint | Repaint |
+| Ctrl+A, Ctrl+U, Ctrl+K | Line start, delete to start, delete to end | | | |
 
 - INV-KEY: no action depends on Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab, Ctrl+L, Ctrl+R, Ctrl+D or Ctrl+P.
 

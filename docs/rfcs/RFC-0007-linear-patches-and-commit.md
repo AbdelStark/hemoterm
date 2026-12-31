@@ -155,6 +155,7 @@ This is proved already in reduced form, without hashes: `apply` checks old bytes
 - Each edit costs about four syncs, around tens of milliseconds on some disks.
 - Editors that hold the old file open keep seeing the old inode.
 - Hard links to the file are broken by replacement.
+- A patch has no mode. Undoing a removal restores the content with the mode of a new file.
 
 ## Migration / Rollout
 

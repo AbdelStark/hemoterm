@@ -9,10 +9,12 @@ pub struct Reply {
     pub stop: Option<StopReason>
     /// The last part is a tool call whose arguments are not complete.
     priv in_call: bool
+    /// The last part is a text that has ended. The next text is a part of its own.
+    priv text_ended: bool
 }
 
 pub fn Reply.new() -> Reply {
-    Reply { parts: [], input: 0, output: 0, stop: .None, in_call: false }
+    Reply { parts: [], input: 0, output: 0, stop: .None, in_call: false, text_ended: false }
 }
 
 /// Fails with `Protocol` if the event breaks the order of RFC-0011, or if two calls have the same id.
@@ -23,7 +25,8 @@ pub fn Reply.add(mut r: Reply, e: StreamEvent) fails { LlmError } {
     match e {
         .Pending | .Failed { .. } => {}
         .Text { delta } => if !delta.is_empty() {
-            if r.parts.is_empty() || !(r.parts[r.parts.len() - 1] is .Text { .. }) { r.parts.push(Part.Text { text: "" }) }
+            if r.text_ended || !r.at_text() { r.parts.push(Part.Text { text: "" }) }
+            r.text_ended = false
             extend_last(mut r.parts, delta)
         },
         .ToolStart { id, name } => {
@@ -36,7 +39,8 @@ pub fn Reply.add(mut r: Reply, e: StreamEvent) fails { LlmError } {
             extend_last(mut r.parts, delta)
         }
         .PartEnd => {
-            if !r.in_call { fail .Protocol }
+            if !r.in_call && (r.text_ended || !r.at_text()) { fail .Protocol }
+            r.text_ended = !r.in_call
             r.in_call = false
         }
         .Opaque { wire, json } => r.parts.push(Part.Opaque { wire: wire.clone(), json: json.clone() }),
@@ -47,6 +51,8 @@ pub fn Reply.add(mut r: Reply, e: StreamEvent) fails { LlmError } {
         .Done { stop } => r.stop = Option.Some(stop),
     }
 }
+
+priv fn Reply.at_text(r: Reply) -> bool { !r.parts.is_empty() && r.parts[r.parts.len() - 1] is .Text { .. } }
 
 /// Adds to the text or the arguments of the last part.
 priv fn extend_last(mut parts: Vec<Part>, delta: str) {

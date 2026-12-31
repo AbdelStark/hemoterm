@@ -1,0 +1,83 @@
+namespace hemoterm.agent
+
+pub const MAX_EVENT_BYTES: u64 = 1048576
+pub const MAX_RESPONSE_BYTES: u64 = 16777216
+
+/// Splits a stream of server-sent events into the data of each event. Names and ids of events are not kept.
+priv struct EventSplitter { priv line: Vec<u8>, priv data: Vec<u8>, priv has_data: bool, priv after_cr: bool, priv total: u64 }
+
+priv fn EventSplitter.new() -> EventSplitter { EventSplitter { line: [], data: [], has_data: false, after_cr: false, total: 0 } }
+
+/// Takes the next byte. Returns the data if an event ends here. Fails if a limit of RFC-0011 is passed.
+priv fn EventSplitter.next(mut s: EventSplitter, b: u8) -> Option<Vec<u8>> fails { LlmError } {
+    s.total += 1
+    if s.total > MAX_RESPONSE_BYTES { fail .Protocol }
+    let second = s.after_cr && b == '\n'
+    s.after_cr = b == '\r'
+    if second { return .None }
+    if b != '\n' && b != '\r' {
+        if s.line.len() + s.data.len() >= MAX_EVENT_BYTES { fail .Protocol }
+        s.line.push(b)
+        return .None
+    }
+    let line = std.mem.replace(mut s.line, Vec.new<u8>())
+    if line.is_empty() {
+        if !s.has_data { return .None }
+        s.has_data = false
+        return Option.Some(std.mem.replace(mut s.data, Vec.new<u8>()))
+    }
+    let field = b"data:"
+    if !line.view_of().starts_with(field) { return .None }
+    let from = if line.len() > field.len() && line[field.len()] == ' ' { field.len() + 1 } else { field.len() }
+    if s.has_data { s.data.push('\n') }
+    s.data.push_bytes(line.view_of()[from..])
+    s.has_data = true
+    .None
+}
+
+/// Reads a reply from the bytes of its stream.
+pub struct WireParser { priv events: EventSplitter, priv block: OpenBlock, priv input: u64, priv output: u64, priv stop: Option<StopReason>, priv ended: bool }
+
+pub fn WireParser.new() -> WireParser {
+    WireParser { events: EventSplitter.new(), block: .None, input: 0, output: 0, stop: .None, ended: false }
+}
+
+/// Adds the events of `bytes` to `out`. After `Done` or `Failed`, nothing more is added.
+pub fn WireParser.feed(mut p: WireParser, bytes: [u8], mut out: Vec<StreamEvent>) {
+    for b in bytes {
+        if p.ended { return }
+        try {
+            if p.events.next(b)? is .Some(data) { messages_event(mut p, data.view_of(), mut out)? }
+        } catch {
+            std.json.Bad { .. } => wire_fail(mut p, .Protocol, mut out),
+            e => wire_fail(mut p, e, mut out),
+        }
+    }
+}
+
+/// The connection is at its end. A reply without its last event is broken.
+pub fn WireParser.end(mut p: WireParser, mut out: Vec<StreamEvent>) { if !p.ended { wire_fail(mut p, .Protocol, mut out) } }
+
+priv fn wire_fail(mut p: WireParser, error: LlmError, mut out: Vec<StreamEvent>) {
+    p.ended = true
+    out.push(StreamEvent.Failed { error, retry_after_ms: .None })
+}
+
+/// The meaning of an `error` object. Its message is for people, so nothing here depends on it.
+priv fn wire_error(c: std.json.Cursor) -> LlmError fails { std.json.Bad } {
+    let kind = c.str_or("type", "")?
+    let code = if c.opt_field("details")? is .Some(d) { d.str_or("error_code", "")? } else { c.str_or("code", "")? }
+    if kind == "insufficient_quota" || code.contains("spend_limit") || code.contains("usage_limit") || code.contains("credit_balance") { return .Quota }
+    match code {
+        "context_length_exceeded" => return .ContextTooLong,
+        "rate_limit_exceeded" => return .RateLimited,
+        _ => {}
+    }
+    match kind {
+        "authentication_error" | "permission_error" => .Auth,
+        "billing_error" => .Quota,
+        "rate_limit_error" => .RateLimited,
+        "overloaded_error" | "api_error" | "timeout_error" | "server_error" | "service_unavailable_error" => .Overloaded,
+        _ => .BadRequest,
+    }
+}

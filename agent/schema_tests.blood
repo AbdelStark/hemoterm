@@ -1,0 +1,73 @@
+namespace hemoterm.agent
+
+fn parsed(tool: str, args_json: str) -> str {
+    let got = try parse_call("/w", tool, args_json)
+    match got {
+        .Err(e) => e.text.clone(),
+        .Ok(.Read { args }) => "read ${args.path.text()} ${args.offset} ${args.limit}",
+        .Ok(.Change { change: .Write { path, content } }) => "write ${path.text()} $content",
+        .Ok(.Change { change: .Edit { path, old, new, all } }) => "edit ${path.text()} $old $new $all",
+        .Ok(.Change { .. }) => "other",
+        .Ok(.Bash { args }) => "bash ${args.command} ${args.timeout_ms}",
+    }
+}
+
+test "schema arguments with their defaults" {
+    assert parsed("read", "{\"path\":\"a\"}") == "read a 1 2000"
+    assert parsed("read", " { \"limit\" : 7, \"path\": \"/w/d/a\", \"offset\":3 } ") == "read d/a 3 7"
+    assert parsed("write", "{\"path\":\"a\",\"content\":\"\"}") == "write a "
+    assert parsed("edit", "{\"path\":\"a\",\"old\":\"x\",\"new\":\"\\u00e9\"}") == "edit a x é false"
+    assert parsed("edit", "{\"path\":\"a\",\"old\":\"x\",\"new\":\"y\",\"all\":true}") == "edit a x y true"
+    assert parsed("bash", "{\"command\":\"ls\"}") == "bash ls 120000"
+    assert parsed("bash", "{\"command\":\"ls\",\"timeout_ms\":600000}") == "bash ls 600000"
+}
+
+test "schema errors name the first argument that is wrong" {
+    let cases = [
+        ("read", "{}", "read: `path` is missing"),
+        ("read", "{\"path\":1,\"x\":1}", "read: `path` must be a string"),
+        ("read", "{\"path\":null}", "read: `path` must be a string"),
+        ("read", "{\"path\":\"a\",\"offset\":0}", "read: `offset` must be a whole number from 1 to 4294967295"),
+        ("read", "{\"path\":\"a\",\"limit\":\"9\"}", "read: `limit` must be a whole number from 1 to 4294967295"),
+        ("read", "{\"path\":\"a\",\"limit\":1.5}", "read: `limit` must be a whole number from 1 to 4294967295"),
+        ("read", "{\"path\":\"a\",\"lines\":2}", "read: `lines` is not one of its arguments"),
+        ("read", "{\"path\":\"a\",\"path\":\"b\"}", "read: `path` is given twice"),
+        ("read", "{\"path\":\"../a\"}", "the path has a `..` part; use a path inside the workspace"),
+        ("write", "{\"path\":\"a\"}", "write: `content` is missing"),
+        ("write", "{\"path\":\"a\",\"content\":[]}", "write: `content` must be a string"),
+        ("write", "{\"path\":\"a\",\"content\":\"\",\"mode\":1}", "write: `mode` is not one of its arguments"),
+        ("edit", "{\"path\":\"a\",\"new\":\"\"}", "edit: `old` is missing"),
+        ("edit", "{\"path\":\"a\",\"old\":\"\",\"new\":\"\",\"all\":\"yes\"}", "edit: `all` must be true or false"),
+        ("edit", "{\"path\":\"a\",\"old\":\"\",\"new\":\"\",\"count\":1}", "edit: `count` is not one of its arguments"),
+        ("bash", "{}", "bash: `command` is missing"),
+        ("bash", "{\"command\":true}", "bash: `command` must be a string"),
+        ("bash", "{\"command\":\"ls\",\"timeout_ms\":600001}", "bash: `timeout_ms` must be a whole number from 1 to 600000"),
+        ("bash", "{\"command\":\"ls\",\"cwd\":\"/\"}", "bash: `cwd` is not one of its arguments"),
+        ("bash", "", "bash: the arguments are not a JSON object"),
+        ("bash", "[]", "bash: the arguments are not a JSON object"),
+        ("bash", "{\"command\":\"ls\"", "bash: the arguments are not a JSON object"),
+        ("bash", "{\"command\":\"ls\"} {}", "bash: the arguments are not a JSON object"),
+        ("grep", "{}", "there is no tool `grep`"),
+    ]
+    for (tool, args, want) in cases { assert parsed(tool, args) == want }
+    let long = parsed("é".repeat(100), "{}")
+    assert long.len() < 100 && long.ends_with("é..`")
+}
+
+test "schema of each tool is an object that allows its arguments only" {
+    let tools = builtin_tools()
+    assert [t.name.clone() for t in tools] == ["read", "write", "edit", "bash"]
+    for t in tools {
+        let c = std.json.Cursor.new(std.bytes.of_str(t.input_schema))
+        assert c.field("type")?.as_str()? == "object" && !c.field("additionalProperties")?.as_bool()?
+        let required = c.field("required")?
+        while required.next_elem()? is .Some(name) { assert c.field("properties")?.get_field(name.as_str()?)? is .Some(_) }
+    }
+    assert tools[3].input_schema == "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\",\"description\":\"The command\"},\"timeout_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":600000,\"description\":\"Milliseconds until it is stopped, by default 120000\"}},\"required\":[\"command\"],\"additionalProperties\":false}"
+}
+
+test "schema prompt has the workspace, and the text of the configuration at the end" {
+    let plain = system_prompt("/w/x", "")
+    assert plain.contains("the files in /w/x.\n") && plain.ends_with("could not check.")
+    assert system_prompt("/w/x", "Be brief.") == "$plain\n\nBe brief."
+}

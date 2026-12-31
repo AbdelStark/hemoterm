@@ -24,6 +24,7 @@ priv fn fail_open(e_not: bool) -> u8 needs { std.sys.Stdio } {
 priv fn drive(cmd: str) -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.os.ExitCleanup, std.os.Libc, std.tasks.Tasks, std.sys.Fs, std.sys.Env } {
     if cmd == "demo" { return drive_demo() }
     if cmd == "vtcheck" { return vtcheck() }
+    if cmd == "page" { return page(arg_at(1)) }
     if cmd == "change" || cmd == "recover" { return drive_files(cmd == "change", arg_at(1), arg_at(2), parse_u64(arg_at(3))) }
     let term = hemoterm.host.Terminal.open() catch {
         hemoterm.host.StartError.NotTerminal => return fail_open(true)
@@ -62,6 +63,24 @@ priv fn drive_demo() -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Poll, std
     let size = hemoterm.host.Terminal.size()
     let demo = hemoterm.host.Demo.new(size, hemoterm.host.Terminal.caps(term))
     hemoterm.host.run_interactive(move demo, move term)
+}
+
+/// Prints a page of `docs/` that `tools/keys.mjs` writes.
+priv fn page(name: str) -> u8 needs { std.sys.Stdio } {
+    let text = if name == "tools" { tools_page() } else { hemoterm.tui.keys_markdown() }
+    std.sys.Stdio.write_out(std.bytes.of_str(text)) catch { std.sys.IoError { .. } => return 1 }
+    0
+}
+
+/// Everything that a model gets before the first message.
+priv fn tools_page() -> str {
+    let out = "# Tools and system prompt\n\nGenerated from `agent/`. A model gets these texts before the first message. The agent does not exist yet.\n\n## Tools\n"
+    for t in hemoterm.agent.builtin_tools() {
+        out.push("\n### `${t.name}`\n\n${t.description}\n\n```json\n${t.input_schema}\n```\n")
+    }
+    out.push("\nA path is relative to the workspace, or absolute and inside it. A missing, unknown or wrong argument is an error, and the result names the first one.\n")
+    out.push("\n## System prompt\n\nVersion `${hemoterm.agent.PROMPT_VERSION}`. `/workspace` stands for the path of the workspace. The `system_append` text of the configuration comes after an empty line.\n\n```text\n${hemoterm.agent.system_prompt("/workspace", "")}\n```\n")
+    out
 }
 
 priv fn vtcheck() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {

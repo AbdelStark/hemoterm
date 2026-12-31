@@ -1,0 +1,56 @@
+namespace hemoterm.agent
+
+pub fn path_error_text(e: hemoterm.tx.PathError) -> str {
+    match e {
+        .Empty => "the path is empty",
+        .TooLong => "the path is longer than 4,096 bytes",
+        .Syntax => "the path has an empty part, a `.` part, a backslash or a control character",
+        .Traversal => "the path has a `..` part; use a path inside the workspace",
+        .Outside => "the path is outside the workspace",
+        .GitDir => "files in `.git` can be read but not changed",
+    }
+}
+
+/// What the model gets for a tool that failed. It says how to continue, if there is a way.
+pub fn ToolError.text(e: ToolError, path: str) -> str {
+    match e {
+        .Path { error } => path_error_text(error),
+        .Patch { error } => patch_error_text(error, path),
+        .Store { error } => store_error_text(error, path),
+        .Proc { error } => match error {
+            .NoShell => "bash is not installed",
+            .Denied => "commands cannot run here",
+            .Io { code } => "the command could not start: system error $code",
+        },
+        .Stale => "$path changed since it was read; read it again",
+        .Unread => "$path exists and was not read; read it before you replace it",
+        .BadArguments => "the arguments are not valid",
+        .UnknownTool => "there is no such tool",
+        .Extension { code } => "the extension failed with code $code",
+    }
+}
+
+priv fn patch_error_text(e: hemoterm.tx.PatchError, path: str) -> str {
+    match e {
+        .BaseMismatch => "$path is not in the state that the change expects",
+        .NoMatch { near: true } => "`old` is not in $path, but it is if trailing white space and line endings are ignored; copy the text exactly",
+        .NoMatch { near: false } => "`old` is not in $path; read the file and copy the text exactly",
+        .Ambiguous { count } => "`old` occurs $count times in $path; add text around it, or set `all`",
+        .NoChange => "the change leaves $path as it is",
+        .Binary => "$path is not a UTF-8 text file, or the new text has a NUL character",
+        .TooLarge => "$path is larger than 8 MiB",
+    }
+}
+
+priv fn store_error_text(e: hemoterm.tx.StoreError, path: str) -> str {
+    match e {
+        .NotFound => "there is no file $path",
+        .Denied => "access to $path is denied",
+        .Symlink => "$path is a symbolic link, and a change would replace it; change the file that it points to",
+        .Outside => "$path leads outside the workspace",
+        .IsDir => "$path is a directory",
+        .Full => "the disk is full; $path is unchanged",
+        .Crashed => "the file system stopped",
+        .Io { code } => "system error $code at $path",
+    }
+}

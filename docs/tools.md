@@ -38,6 +38,15 @@ Runs a command with bash in the workspace and returns its output and its exit st
 
 A path is relative to the workspace, or absolute and inside it. A missing, unknown or wrong argument is an error, and the result names the first one.
 
+## Limits of bash
+
+This is not a sandbox. A command can do what the user can: change files outside the workspace, read keys from files, and use the network.
+
+- A command ends after `timeout_ms`, or when the person interrupts it. Its processes get SIGTERM, and SIGKILL 2 seconds later.
+- When a command ends, its background jobs end too. A process that starts its own session is not found, and stays.
+- The environment is that of hemoterm, without the variables that hold provider keys, and without names that end in `_API_KEY`, `_TOKEN` or `_SECRET`. `bash.env_allow` in the configuration keeps names of the second kind.
+- `TERM=dumb`, `NO_COLOR=1`, `PAGER=cat` and `GIT_TERMINAL_PROMPT=0` are set, so programs do not expect a terminal.
+
 ## System prompt
 
 Version `prompt/1`. `/workspace` stands for the path of the workspace. The `system_append` text of the configuration comes after an empty line.

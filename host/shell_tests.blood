@@ -1,0 +1,130 @@
+namespace hemoterm.host
+
+/// Runs `command` until it ends, or for `ms`, and gives its output, how much there was in total, and how it ended.
+fn run_shell(command: str, ms: u64) -> (str, u64, hemoterm.tx.ChildExit) needs { hemoterm.tx.Proc, std.sys.Clock } fails { hemoterm.tx.ProcError } {
+    let h = hemoterm.tx.Proc.spawn(command)?
+    let kept: Vec<u8> = []
+    let total: u64 = 0
+    let how = hemoterm.tx.Reap.Kill
+    let end = std.sys.Clock.now() + ms * 1000000
+    while std.sys.Clock.now() < end {
+        let out: Vec<u8> = []
+        let p = hemoterm.tx.Proc.poll(h, mut out)
+        assert out.len() <= hemoterm.tx.MAX_POLL_BYTES && out.len() == if p is .Output { bytes } { bytes } else { 0 }
+        total += out.len()
+        if kept.len() < 4096 { kept.push_bytes(out.view_of()) }
+        if p is .Exited {
+            how = hemoterm.tx.Reap.Collect
+            break
+        }
+        if p is .Pending { std.sys.Clock.sleep(std.time.millis(2)) }
+    }
+    (kept.into_str_lossy(), total, hemoterm.tx.Proc.reap(move h, how))
+}
+
+/// Whether the process whose number `text` ends with is gone, waiting up to 2 seconds for that.
+fn is_gone(text: str) -> bool needs { std.sys.Process, std.sys.Clock } {
+    let pid = std.text.parse_u64(text.trim()) ?? 0
+    assert pid > 1
+    for _ in 0u64..200 {
+        let found = try std.sys.Process.kill(pid, 0)
+        if found is .Err(_) { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
+test "shell merges the output in order and gives the exit" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("hemoterm-shell") { base =>
+            let work = Workspace.open(base)?
+            let commands = Commands.open(work, [], [])
+            defer Commands.close(move commands)
+            provide { Shell(commands) } {
+                let (text, _, exit) = run_shell("echo out; echo err >&2; pwd; exit 3", 5000)?
+                assert text == "out\nerr\n${work.root()}\n" && exit == .Code { n: 3 }
+                // No input, and no terminal.
+                assert run_shell("cat; test -t 0 || test -t 1 || echo none", 5000)? == ("none\n", 5, .Code { n: 0 })
+                let (_, _, killed) = run_shell("kill -KILL $$$$", 5000)?
+                assert killed == .Signal { n: 9 }
+                // A reader that ends early ends the writer.
+                assert run_shell("yes | head -2", 5000)?.0 == "y\ny\n"
+                let (_, _, late) = run_shell("sleep 60", 100)?
+                assert late == .Killed
+            }
+        }?
+    }
+}
+
+test "shell ends background jobs with the command" {
+    provide { std.sys.Host } {
+        let commands = Commands.open(Workspace.open("/")?, [], [])
+        defer Commands.close(move commands)
+        provide { Shell(commands) } {
+            let (quiet, _, exit) = run_shell("sleep 60 & echo $$!", 5000)?
+            assert exit == .Code { n: 0 } && is_gone(quiet)
+            // These never stop printing. The command does not wait for them.
+            let start = std.sys.Clock.now()
+            let (loud, _, done) = run_shell("yes & yes & yes & yes & sleep 0.1", 5000)?
+            assert done == .Code { n: 0 } && loud.contains("y\n") && std.sys.Clock.now() - start < 4000000000
+            // `stop` reaches the whole group. A command that ignores it runs until the kill.
+            for (script, want) in [("trap : TERM; sleep 60 & echo $$!; wait; wait; exit 7", hemoterm.tx.ChildExit.Code { n: 7 }), ("sleep 60 & echo $$!; wait", hemoterm.tx.ChildExit.Signal { n: 15 }), ("trap '' TERM; sleep 60 & echo $$!; while true; do wait; done", hemoterm.tx.ChildExit.Killed)] {
+                let h = hemoterm.tx.Proc.spawn(script)?
+                let out: Vec<u8> = []
+                while !out.contains(10) { let _ = hemoterm.tx.Proc.poll(h, mut out) }
+                hemoterm.tx.Proc.stop(h)
+                let end = std.sys.Clock.now() + 300000000
+                let last = hemoterm.tx.ChildPoll.Pending
+                while last != .Exited && std.sys.Clock.now() < end { last = hemoterm.tx.Proc.poll(h, mut out) }
+                assert (last is .Exited) == (want != .Killed)
+                assert hemoterm.tx.Proc.reap(move h, .Kill) == want
+                assert is_gone(out.into_str_lossy())
+            }
+        }
+    }
+}
+
+test "shell reads a flood in bounded steps" {
+    provide { std.sys.Host } {
+        let commands = Commands.open(Workspace.open("/")?, [], [])
+        defer Commands.close(move commands)
+        provide { Shell(commands) } {
+            // The exact count, and nothing lost at the end.
+            assert run_shell("head -c 3000000 /dev/zero", 20000)?.1 == 3000000
+            let (text, total, exit) = run_shell("yes", 1000)?
+            assert text.starts_with("y\ny\n") && total > 1000000 && exit == .Killed
+        }
+    }
+}
+
+test "shell keeps keys out of the environment of a command" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Env.Test } {
+        for name in ["PATH", "HOME", "MAIN_KEY", "MAIN_API_KEY", "GH_TOKEN", "MY_SECRET", "NPM_TOKEN", "TERM", "PAGER", "TOKENS"] { std.sys.Env.Test.set(name, if name == "PATH" { "/usr/bin:/bin:/usr/local/bin" } else { "v" }) }
+        std.sys.Env.Test.set_bytes("RAW", b"\xff")?
+        let commands = Commands.open(Workspace.open("/")?, ["MAIN_KEY", "MAIN_API_KEY"], ["NPM_TOKEN", "MAIN_API_KEY"])
+        defer Commands.close(move commands)
+        provide { Shell(commands) } {
+            let (text, _, _) = run_shell("env", 5000)?
+            let lines = text.lines()
+            for want in ["HOME=v", "NPM_TOKEN=v", "TOKENS=v", "TERM=dumb", "PAGER=cat", "NO_COLOR=1", "GIT_TERMINAL_PROMPT=0"] { assert lines.contains(want) }
+            for name in ["MAIN_KEY=", "MAIN_API_KEY=", "GH_TOKEN=", "MY_SECRET=", "RAW=", "TERM=v", "PAGER=v"] { assert !(lines.any { l => l.starts_with(name) }) }
+        }
+    }
+}
+
+test "shell says why a command cannot start" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("hemoterm-shell") { base =>
+            let gone = "$base/w"
+            std.sys.Fs.make_dir_all(gone)?
+            let work = Workspace.open(gone)?
+            std.sys.Fs.remove(gone)?
+            let commands = Commands.open(work, [], [])
+            defer Commands.close(move commands)
+            provide { Shell(commands) } {
+                let r = try run_shell("true", 100)
+                assert r is .Err(.Io { .. })
+            }
+        }?
+    }
+}

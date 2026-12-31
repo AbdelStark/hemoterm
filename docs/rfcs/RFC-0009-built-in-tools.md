@@ -53,7 +53,7 @@ pub fn RelPath.parse(text: str) -> RelPath fails { PathError }
 
 An absolute path inside the workspace root is accepted and made relative. Any other absolute path is `Outside`.
 
-The native `Store` resolves the parent directory and requires the result to be inside the resolved root. `read` follows symbolic links only if the target is also inside. A change refuses a path whose last component is a symbolic link, because replacement would destroy the link. Paths under `.git/` can be read but not changed.
+The native `Store` resolves the parent directory and requires the result to be inside the resolved root. `read` follows symbolic links only if the target is also inside. A change refuses a path with a symbolic link in any component: replacement would destroy a link at the end, and a link on the way would make the changed file another one than the approved path names. For the same reason it refuses a path that the disk spells differently, which a file system that ignores case would otherwise accept. Paths under `.git/` can be read but not changed.
 
 This is a guard against mistakes, not a security boundary: another process could swap a directory between the check and the use, and `bash` has no such limits.
 

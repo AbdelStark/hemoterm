@@ -50,7 +50,7 @@ PRD section 1 names bugs that are "hard to reproduce deterministically" as a pro
 
 ### Seeded decisions
 
-Decisions use a keyed function, not a stream, so that one decision does not shift the others. It is the `draw(seed, id, lane)` function of `bloodline` RFC-0002, three rounds of the SplitMix64 finalizer. `parity/vectors/draw.tsv` carries that RFC's five test vectors. The function is 10 lines and is implemented in `session` until `bloodline` can be imported.
+Decisions use a keyed function, not a stream, so that one decision does not shift the others. It is the `draw(seed, id, lane)` function of `bloodline` RFC-0002, three rounds of the SplitMix64 finalizer. `parity/vectors/draw.tsv` carries that RFC's five test vectors. The function is 10 lines and is implemented in `tx` until `bloodline` can be imported, because `Store.Faulty` needs it and `tx` depends on no other package.
 
 `id = kind << 56 | n`:
 
@@ -66,7 +66,7 @@ Decisions use a keyed function, not a stream, so that one decision does not shif
 
 The layers `Store.Faulty` and `SessionLog.Faulty` wrap any other layer and act at one operation:
 
-- `crash`: the operation does or does not take effect, chosen by lane 1; everything afterwards fails; unsynced log bytes are cut at a point chosen by lane 2. An append that does not take effect leaves its line unsynced, so part of it may remain. The harness then drops the App's state through `App.close` with failing services, reopens the session, and runs recovery.
+- `crash`: the operation does or does not take effect, chosen by lane 1; everything afterwards fails; unsynced log bytes are cut at a point chosen by lane 2. An append that does not take effect leaves its line unsynced, so part of it may remain. The operation ordinals go on after a restart, so that the same crash does not come again. The harness then drops the App's state through `App.close` with failing services, reopens the session, and runs recovery.
 - `error`: the operation fails and has no effect.
 
 An exhaustive mode ignores probabilities and faults operation `k` for a given `k`. The crash test of [RFC-0007](RFC-0007-linear-patches-and-commit.md#testing-strategy) uses it and needs no sibling project.

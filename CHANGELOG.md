@@ -35,6 +35,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Session lines: every record kind of `hemoterm.session/1` can be written and read, with one valid text for each record and a hash chain. [docs/session-format.md](docs/session-format.md) lists the fields.
 - Session tree: `load` reads a log into its branches and head, reports a torn tail, and opens a damaged or newer log read-only.
 - Session log service with an in-memory layer and a layer that fails or crashes at a chosen append. Only a patch whose intent record is durable becomes a `LoggedPatch`.
+- Recovery: opening a session after a crash decides from the content of each file whether an open edit happened, answers interrupted tool calls, and removes temporary files and empty new directories.
 
 ### Fixed
 

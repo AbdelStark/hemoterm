@@ -20,3 +20,17 @@ test "session line chain matches the golden file" {
         assert lines > 20
     }
 }
+
+test "draw matches the vectors" {
+    provide { std.sys.Host } {
+        let rows: u64 = 0
+        for line in std.sys.Fs.read_text("parity/vectors/draw.tsv")?.lines() {
+            rows += 1
+            if rows == 1 { continue }
+            let v = [std.text.parse_u64(cell)? for cell in line.split("\t")]
+            let got = hemoterm.tx.draw(v[0], v[1], v[2])
+            assert v.len() == 5 && got == v[3] && hemoterm.tx.draw_below(got, 1000000) == v[4]
+        }
+        assert rows == 6
+    }
+}

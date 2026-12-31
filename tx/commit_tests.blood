@@ -12,7 +12,7 @@ namespace hemoterm.tx
 
 layer Store.Meddled(files: view MemoryFiles, target: view RelPath, how: Meddle, loads: view FaultPlan): Store needs { Store } {
     fn load(path: RelPath, max: u64) -> Option<FileImage> fails { StoreError } {
-        if how is .ChangeAt { .. } && loads.next() is .Error { files.put_file(target, b"x", 0o644)? }
+        if how is .ChangeAt { .. } && loads.next(.StoreFault) is .Error { files.put_file(target, b"x", 0o644)? }
         Store.load(path, max)?
     }
     fn write_temp(path: RelPath, bytes: [u8], mode: Option<u32>) -> TempName fails { StoreError } { Store.write_temp(path, bytes, mode)? }

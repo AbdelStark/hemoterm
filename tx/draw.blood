@@ -1,0 +1,23 @@
+namespace hemoterm.tx
+
+/// What a keyed decision is about. The numbers are part of the replay format and are never reused.
+@derive(Copy, Eq, Show) pub enum DrawKind { Chunk, StoreFault, LogFault, ModelFault, RetryJitter }
+
+/// The key of decision `n` of a kind. `n` is below 2^56.
+pub fn DrawKind.id(k: DrawKind, n: u64) -> u64 {
+    let number: u64 = match k { .Chunk => 1, .StoreFault => 2, .LogFault => 3, .ModelFault => 4, .RetryJitter => 5 }
+    number << 56 | n
+}
+
+/// The draw function of `bloodline` RFC-0002. It depends on its arguments only, so one decision never shifts another.
+@overflow(wrap)
+pub fn draw(seed: u64, id: u64, lane: u64) -> u64 {
+    let a = std.rand.splitmix_mix(seed + std.rand.SPLITMIX_GAMMA)
+    let b = std.rand.splitmix_mix((a ^ id) + std.rand.SPLITMIX_GAMMA)
+    std.rand.splitmix_mix((b ^ lane) + std.rand.SPLITMIX_GAMMA)
+}
+
+/// Maps a draw to `0..n`. `n` is from 1 to 2^32 - 1.
+pub fn draw_below(x: u64, n: u64) -> u64 {
+    ((x >> 32) * n) >> 32
+}

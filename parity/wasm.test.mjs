@@ -54,3 +54,13 @@ test("gzip -9 size is read from bench/budgets.json", () => {
   assert.equal(readBudget(), 716800);
   assert.equal(gzip9Size(Buffer.from("hemoterm")) > 0, true);
 });
+
+test("the module computes the draw vectors", async () => {
+  const { instance } = await WebAssembly.instantiate(readFileSync(MODULE), {});
+  const rows = readFileSync("parity/vectors/draw.tsv", "utf8").trim().split("\n").slice(1);
+  assert.equal(rows.length, 5);
+  for (const row of rows) {
+    const [seed, id, lane, want] = row.split("\t").map(BigInt);
+    assert.equal(BigInt.asUintN(64, instance.exports.ht_draw(seed, id, lane)), want);
+  }
+});

@@ -140,3 +140,61 @@ test "transcript tail advance returns a scroll hint" {
     assert scroll.bottom == transcript_height(24, 80)
     assert scroll.n == 1
 }
+
+/// The transcript of a screen with 12 rows shows `all` from line `at`.
+fn check_lines(v: View, mut cache: LineCache, all: Vec<str>, at: u64) {
+    let (g, t, _) = transcript_paint_view(12, 30, v, mut cache)
+    for row in 0u16..transcript_height(12, 30) { assert transcript_row(g, t, row) == all[at + row.to_u64()] }
+}
+
+test "scroll by pages reaches both ends and skips no line" {
+    // Different lengths, so that the last page is also a whole one.
+    for blocks_wanted in 5u64..40 { scroll_both_ways(blocks_wanted) }
+}
+
+fn scroll_both_ways(blocks_wanted: u64) {
+    let size = Size { rows: 12, cols: 30 }
+    let page = transcript_height(12, 30).to_u64() - 1
+    // Blocks of 1 to 25 rows, so that some are longer than a page.
+    let blocks: Vec<Block> = []
+    let all: Vec<str> = []
+    for i in 0u64..blocks_wanted {
+        let lines = ["b$i l$l" for l in 0u64..1 + i * 7 % 25]
+        blocks.push(transcript_user(std.text.join(lines, "\n")))
+        for l in lines { all.push(l.clone()) }
+    }
+    let cache = LineCache.new()
+    let v = transcript_view(blocks, ScrollPos.Tail)
+    let top = all.len() - page - 1
+    check_lines(v, mut cache, all, top)
+    v.scroll_transcript(false, mut cache, size)
+    assert v.scroll == ScrollPos.Tail
+    while top > 0 {
+        v.scroll_transcript(true, mut cache, size)
+        top = top.saturating_sub(page)
+        check_lines(v, mut cache, all, top)
+    }
+    v.scroll_transcript(true, mut cache, size)
+    assert v.scroll == ScrollPos.At { block: 0, line: 0 }
+    while v.scroll != ScrollPos.Tail {
+        v.scroll_transcript(false, mut cache, size)
+        top = std.num.min(top + page, all.len() - page - 1)
+        // The last page follows new text again.
+        assert (v.scroll == ScrollPos.Tail) == (top == all.len() - page - 1)
+        check_lines(v, mut cache, all, top)
+    }
+    assert top == all.len() - page - 1
+}
+
+test "scroll does nothing if the transcript fits" {
+    let cache = LineCache.new()
+    for n in [0u64, 1, transcript_height(24, 80).to_u64()] {
+        let v = transcript_view(transcript_blocks(n), ScrollPos.Tail)
+        for up in [true, false] {
+            v.scroll_transcript(up, mut cache, Size { rows: 24, cols: 80 })
+            assert v.scroll == ScrollPos.Tail
+        }
+        v.scroll_transcript(true, mut cache, Size { rows: 1, cols: 80 })
+        assert v.scroll == ScrollPos.Tail
+    }
+}

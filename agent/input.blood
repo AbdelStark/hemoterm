@@ -50,6 +50,7 @@ priv fn app_key(mut a: App, key: hemoterm.tui.Key) needs { LlmStream, ToolExec, 
         .Some(.Close) => a.view.overlay = hemoterm.tui.Overlay.None,
         .Some(.Move) => panel_step(mut a, if key is .Up { -1 } else { 1 }),
         .Some(.MovePage) => panel_step(mut a, if key is .PageUp { -hemoterm.tui.TREE_PAGE } else { hemoterm.tui.TREE_PAGE }),
+        .Some(.ScrollTranscript) => a.view.scroll_transcript(key is .PageUp, mut a.screen.cache, a.screen.size),
         .Some(.ScrollDiff) => a.view.scroll_panel(match key { .Up => -1, .Down => 1, .PageUp => -hemoterm.tui.TREE_PAGE, _ => hemoterm.tui.TREE_PAGE }, a.screen.size),
         .Some(.MoveHead) | .Some(.Fork) => tree_choose(mut a, action == Option.Some(hemoterm.tui.Action.Fork))?,
         .Some(.Choose) => {

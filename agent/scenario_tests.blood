@@ -164,3 +164,21 @@ test "scenario: each field wrong once is named" {
     assert played(least, 0)?.ended_ms == 0
     for (from, to) in [("\"rows\":24,\"cols\":80", "\"rows\":1000,\"cols\":1"), ("\"at_ms\":2000", "\"at_ms\":3600000"), ("\"ms\":300", "\"ms\":3600000"), ("\"at_ms\":900", "\"at_ms\":2000"), ("\"crash_ppm\":0", "\"crash_ppm\":1000000"), ("1767052800000", "9007199254740991")] { let _ = scenario(FIX_TYPO.replace(from, to))? }
 }
+
+test "scroll keys move the transcript, also during a turn" {
+    let s = scenario(FIX_TYPO)?
+    s.replies = [ScenarioReply { parts: [ScenarioPart { text: Option.Some(std.text.join(["line $n\n" for n in 0u64..100], "\n")) }], stop: "end_turn", expect_last_tool: .None }]
+    for (keys, tail) in [("", true), ("\u{1b}[5~", false), ("\u{1b}[5~\u{1b}[6~", true), ("\u{1b}[5~\u{1b}[5~\u{1b}[6~", false)] {
+        for at_ms in [400u32, 60000] {
+            s.input = [s.input[0].clone(), ScenarioInput { at_ms, text: keys.clone() }]
+            let p = Playback.open(s.clone(), 1)?
+            let now = s.start_ms
+            while Playback.tick(mut p, now) is .Within { ms } {
+                if at_ms == 400 && now == s.start_ms + 400 { assert p.app.phase is .Streaming { .. } }
+                now += ms.to_u64()
+            }
+            assert (p.app.view.scroll == hemoterm.tui.ScrollPos.Tail) == tail
+            Playback.close(move p)
+        }
+    }
+}

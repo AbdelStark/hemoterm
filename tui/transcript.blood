@@ -20,6 +20,37 @@ priv fn transcript_draw(v: View, mut cache: LineCache, mut g: Grid, mut t: Table
     (hint, place.below)
 }
 
+/// Moves the transcript by a page, which keeps one line of the page before. At the end, it follows new text again.
+pub fn View.scroll_transcript(mut v: View, up: bool, mut cache: LineCache, size: Size) {
+    if size.is_too_small() { return }
+    let height = view_regions(v, size.rows, size.cols).transcript
+    let approve = transcript_approve(v.overlay)
+    let place = transcript_place(v.blocks, v.scroll, mut cache, height, size.cols, approve)
+    let left = std.num.max(height, 2).to_u64() - 1
+    let block = place.start_block
+    let line = place.start_line
+    if up {
+        if block == 0 && line == 0 { return }
+        while left > line && block > 0 {
+            left -= line
+            block -= 1
+            line = cache_ensure(v.blocks, mut cache, block, size.cols, approve)
+        }
+        v.scroll = ScrollPos.At { block, line: line.saturating_sub(left) }
+    } else if place.below <= left {
+        v.scroll = ScrollPos.Tail
+    } else {
+        line += left
+        loop {
+            let n = cache_ensure(v.blocks, mut cache, block, size.cols, approve)
+            if line < n { break }
+            line -= n
+            block += 1
+        }
+        v.scroll = ScrollPos.At { block, line }
+    }
+}
+
 priv fn transcript_place(blocks: Vec<Block>, scroll: ScrollPos, mut cache: LineCache, height: u16, cols: u16, approve: bool) -> TranscriptPlace {
     if blocks.is_empty() || height == 0 {
         return TranscriptPlace { start_block: 0, start_line: 0, below: 0 }

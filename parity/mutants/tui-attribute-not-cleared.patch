@@ -1,0 +1,13 @@
+diff --git a/tui/tui.blood b/tui/tui.blood
+index 23bdaea..9d00e46 100644
+--- a/tui/tui.blood
++++ b/tui/tui.blood
+@@ -493,7 +493,7 @@ priv fn move_to(mut out: Vec<u8>, mut pen: Pen, row: u16, col: u16) {
+ }
+ 
+ priv fn lost_attr(src: u8, dst: u8) -> bool {
+-    (src & dst) != src
++    (src & dst) != src && dst == 0
+ }
+ 
+ priv fn put_sep(mut out: Vec<u8>, sep: bool) -> bool {

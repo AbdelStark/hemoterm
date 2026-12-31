@@ -58,7 +58,7 @@ python3 host/tests/terminal.py
 python3 host/tests/loop.py
 node --test tools/fetch.test.mjs
 node --test parity/gates.test.mjs parity/isolation.test.mjs parity/refused.test.mjs tools/release.test.mjs
-node --test parity/run.test.mjs
+node --test parity/run.test.mjs parity/mutants.test.mjs
 node parity/gates.mjs
 node parity/refused.mjs
 node parity/isolation.mjs
@@ -67,6 +67,7 @@ node parity/run.mjs --kind diff --cases 2000
 node parity/run.mjs --kind golden --target wasm
 node parity/run.mjs --kind diff --cases 2000 --target wasm
 node parity/run.mjs --kind terminals --cases 2000
+node parity/mutants.mjs --changed origin/main
 node tools/workflow-lint.mjs
 node --test docs/check.test.mjs tools/check-license.test.mjs
 node docs/check.mjs
@@ -103,6 +104,10 @@ Put the program in `parity/refused/<case>.blood`. The first two lines name the c
 ```
 
 Add a twin `parity/refused/<case>.ok.blood` that fixes the mistake and compiles. The harness builds a temporary workspace that depends on the core, runs `blood --json check --all-errors`, and requires that code and name. Run `node parity/refused.mjs`.
+
+## Add a mutant
+
+A mutant is a patch in `parity/mutants/` that plants one bug. CI fails if no gate finds it. [parity/README.md](parity/README.md#mutants) has the steps.
 
 ## Release
 

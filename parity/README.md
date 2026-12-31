@@ -30,6 +30,29 @@ node parity/run.mjs --kind diff --cases 2000 --seed SEED
 
 A mismatch prints the seed, the case, the first differing byte, the cell when the cursor is known, and the decoded operations around that byte.
 
+## Mutants
+
+Each file in `parity/mutants/` is a small patch that plants one bug. The pull-request volume of some gate must find it:
+
+```sh
+node parity/mutants.mjs --area tui
+node parity/mutants.mjs --changed origin/main
+node parity/mutants.mjs
+```
+
+`--area` runs the mutants of one package. `--changed` runs those of the packages that differ from a revision, or all of them if a gate or the specification changed. The runner copies the tree, applies one patch, and prints the first gate that fails. A patch that nothing detects, that no longer applies, or that does not compile is an error.
+
+To add a mutant, plant the bug in the source, save the patch, and restore the source:
+
+```sh
+git diff tui > parity/mutants/tui-NAME.patch
+git checkout tui
+```
+
+A patch changes one package. If no gate finds it, first check that it can change the output at all. If it can, extend the generator or a test. Do not drop the patch.
+
+## Case formats
+
 JSON objects use the key order shown below, with no extra spaces. Byte strings are lowercase hex. `null` means absent.
 
 ## diff

@@ -151,7 +151,7 @@ function cellAt(ops, byte) {
       known = true;
     } else if (op.text.startsWith("cuf ")) {
       if (known) col += Number(op.text.split(" ")[1]);
-    } else if (op.text === "clear" || op.text.startsWith("setScrollRegion") || op.text.startsWith("scrollUp")) {
+    } else if (op.text.startsWith("setScrollRegion") || op.text.startsWith("scrollUp")) {
       known = false;
     }
     if (byte >= op.start && byte < op.end) {

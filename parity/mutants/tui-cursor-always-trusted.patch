@@ -1,0 +1,13 @@
+diff --git a/tui/tui.blood b/tui/tui.blood
+index 23bdaea..b6ea2a4 100644
+--- a/tui/tui.blood
++++ b/tui/tui.blood
+@@ -566,7 +566,7 @@ priv fn set_style(mut out: Vec<u8>, mut pen: Pen, dst: Style) {
+ 
+ priv fn cursor_trust(mut pen: Pen, cols: u16, row: u16, col: u16, cell: Cell) {
+     let next = col + cell_width(cell)
+-    if next >= cols || !stable_cell(cell) {
++    if next >= cols {
+         pen.known = false
+         pen.row = row
+     } else {

@@ -1,0 +1,12 @@
+diff --git a/tui/tui.blood b/tui/tui.blood
+index 23bdaea..bc5ffa0 100644
+--- a/tui/tui.blood
++++ b/tui/tui.blood
+@@ -696,7 +696,6 @@ priv fn frame_scroll(mut r: Renderer, mut out: Vec<u8>, mut pen: Pen, hint: Opti
+     out.push(0x53)
+     put_csi(mut out)
+     out.push(0x72)
+-    pen.known = false
+     if !cleared { scroll_shown(mut r.shown, h) }
+ }
+ 

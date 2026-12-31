@@ -1,0 +1,12 @@
+diff --git a/tui/tui.blood b/tui/tui.blood
+index 23bdaea..cba3c7c 100644
+--- a/tui/tui.blood
++++ b/tui/tui.blood
+@@ -733,7 +733,6 @@ pub fn Renderer.frame(mut r: Renderer, move next: Grid, cursor: Cursor, hint: Op
+     let cleared = frame_fresh(mut out, mut pen, fresh)
+     frame_scroll(mut r, mut out, mut pen, hint, next.size, cleared)
+     paint_rows(r.tables, mut out, mut pen, r.shown, next, cleared)
+-    set_style(mut out, mut pen, default_style())
+     frame_cursor(mut out, mut pen, cursor)
+     if caps.sync { out.push_bytes(b"\x1b[?2026l") }
+     keep_shown(mut r, move next)

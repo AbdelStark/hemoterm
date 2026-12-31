@@ -1,0 +1,13 @@
+diff --git a/tui/tui.blood b/tui/tui.blood
+index 23bdaea..c4dcfb9 100644
+--- a/tui/tui.blood
++++ b/tui/tui.blood
+@@ -433,7 +433,7 @@ priv fn cell_width(cell: Cell) -> u16 {
+ }
+ 
+ priv fn stable_scalar(cp: u32) -> bool {
+-    (cp >= 0x20 && cp <= 0x7E) || (cp >= 0x3041 && cp <= 0x3096) || (cp >= 0x30A1 && cp <= 0x30FA) || (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0xAC00 && cp <= 0xD7A3)
++    (cp >= 0x20 && cp <= 0x7E) || (cp >= 0x3041 && cp <= 0x3096) || (cp >= 0x30A1 && cp <= 0x30FA) || (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0x1F300 && cp <= 0x1FAFF)
+ }
+ 
+ priv fn stable_cell(cell: Cell) -> bool {

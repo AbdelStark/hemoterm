@@ -205,6 +205,17 @@ test "frame unchanged emits no bytes" {
     assert out.len() == 0
 }
 
+test "frame keeps the cursor of the last frame" {
+    let grid = emit_blank(2, 8)
+    let r = emit_ready(grid.clone(), Tables.empty(), emit_home())
+    let hidden = Cursor { row: 1, col: 3, visible: false }
+    let _ = frame_out(mut r, grid.clone(), hidden, Option.None, emit_no_sync())
+    assert frame_out(mut r, grid.clone(), hidden, Option.None, emit_no_sync()).len() == 0
+    let shown = Cursor { row: 1, col: 3, visible: true }
+    let out = frame_out(mut r, move grid, shown, Option.None, emit_no_sync())
+    assert std.bytes.eq(out.view_of(), b"\x1b[2;4H\x1b[?25h")
+}
+
 test "frame invalidate repaints" {
     let prev = emit_blank(1, 4)
     let t = Tables.empty()

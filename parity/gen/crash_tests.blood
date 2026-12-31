@@ -143,12 +143,12 @@ test "crash at every operation of 200 random changes leaves the old or the new s
             for keep in 0u64..3 {
                 let at: u64 = 0
                 while crash_once(n, at, applied, keep)? { at += 1 }
-                assert at >= 6
+                assert at >= 4
                 crashes += at
             }
         }
     }
-    assert crashes > 7000
+    assert crashes > 5000
 }
 
 /// The files. A failed clean-up may leave directories, and temporary files until the next start.

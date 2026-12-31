@@ -1,0 +1,12 @@
+diff --git a/tx/commit.blood b/tx/commit.blood
+index 94575b7..02a3bbe 100644
+--- a/tx/commit.blood
++++ b/tx/commit.blood
+@@ -51,6 +51,7 @@ priv fn replace_file(p: Patch, base: Option<FileImage>, next: Option<Vec<u8>>) n
+     let temp = try { Store.write_temp(p.path, bytes.view_of(), mode)? } catch { e => fail .Store { error: e } }
+     try {
+         let _ = load_expected(p)?
++        let _gone = try Store.unlink(p.path)
+         try { Store.publish(temp, p.path)? } catch { e => settle(p, e)? }
+     } catch {
+         e => {

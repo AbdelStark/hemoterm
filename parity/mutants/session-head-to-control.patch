@@ -1,0 +1,13 @@
+diff --git a/session/tree.blood b/session/tree.blood
+index 5f813df..18e2c46 100644
+--- a/session/tree.blood
++++ b/session/tree.blood
+@@ -171,7 +171,7 @@ priv fn tree_add(mut t: Tree, r: Record, bytes: u64, chain: [u8; 32]) {
+         t.head = Option.Some(id)
+     }
+     match r.body {
+-        .Head { to } => if to < id && t.nodes[to].is_node {
++        .Head { to } => if to < id {
+             t.head = Option.Some(to)
+             t.forked = Option.None
+         },

@@ -1,0 +1,12 @@
+diff --git a/session/line.blood b/session/line.blood
+index 40215e0..b128144 100644
+--- a/session/line.blood
++++ b/session/line.blood
+@@ -12,7 +12,6 @@ priv const CHAIN_BYTES: u64 = 75
+ /// The chain value of a line, from the one before it and the bytes up to and including the comma before `"chain"`.
+ pub fn next_chain(before: [u8; 32], head: [u8]) -> [u8; 32] {
+     let hash = std.crypto.Sha256.new()
+-    hash.update(before)
+     hash.update(head)
+     hash.finish()
+ }

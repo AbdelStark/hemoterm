@@ -1,0 +1,12 @@
+diff --git a/tx/commit.blood b/tx/commit.blood
+index 94575b7..9886df0 100644
+--- a/tx/commit.blood
++++ b/tx/commit.blood
+@@ -22,7 +22,6 @@ pub fn commit_file(p: Patch, intent: u64) -> Receipt needs { Store } fails { Com
+     try { replace_file(p, base, next)? } catch {
+         e => {
+             // Nothing was published, so new directories hold no file of ours.
+-            if e != CommitError.Unknown { Store.remove_parents(p.path, made) }
+             fail e
+         }
+     }

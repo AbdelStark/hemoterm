@@ -1,0 +1,13 @@
+diff --git a/session/tree.blood b/session/tree.blood
+index 5f813df..e61f8a8 100644
+--- a/session/tree.blood
++++ b/session/tree.blood
+@@ -136,7 +136,7 @@ pub fn Tree.undo_target(t: Tree) -> Option<u64> {
+         if commit_reverts(t, i) is .Some(target) && target < reverted.len() { reverted[target] = true }
+     }
+     for i in path {
+-        if t.nodes[i].edit is .Commit { intent } && commit_reverts(t, i) is .None && !reverted[intent] { return Option.Some(i) }
++        if t.nodes[i].edit is .Commit { intent } && commit_reverts(t, i) is .None { return Option.Some(i) }
+     }
+     Option.None
+ }

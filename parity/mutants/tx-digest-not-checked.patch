@@ -1,0 +1,27 @@
+diff --git a/tx/commit.blood b/tx/commit.blood
+index 94575b7..1670e68 100644
+--- a/tx/commit.blood
++++ b/tx/commit.blood
+@@ -33,7 +33,6 @@ pub fn commit_file(p: Patch, intent: u64) -> Receipt needs { Store } fails { Com
+ /// Fails with `Conflict` if the file is not in the state that the patch expects.
+ priv fn load_expected(p: Patch) -> Option<FileImage> needs { Store } fails { CommitError } {
+     let image = try { Store.load(p.path, MAX_FILE_BYTES)? } catch { e => fail .Store { error: e } }
+-    if image_state(image) != p.pre { fail .Conflict }
+     image
+ }
+ 
+diff --git a/tx/patch.blood b/tx/patch.blood
+index 587f527..ddfaf24 100644
+--- a/tx/patch.blood
++++ b/tx/patch.blood
+@@ -25,10 +25,8 @@ pub fn FileState.of(bytes: Option<[u8]>) -> FileState {
+ /// Returns the new bytes, or `None` if the file is removed.
+ /// Fails with `BaseMismatch` if `base` does not match, or if a splice does not match byte for byte.
+ pub fn apply(p: Patch, base: Option<[u8]>) -> Option<Vec<u8>> fails { PatchError } {
+-    if FileState.of(base) != p.pre { fail .BaseMismatch }
+     let next = apply_change(p.change, base)?
+     let post = if next is .Some(bytes) { FileState.of(Option.Some(bytes.view_of())) } else { FileState.Absent }
+-    if post != p.post { fail .BaseMismatch }
+     next
+ }
+ 

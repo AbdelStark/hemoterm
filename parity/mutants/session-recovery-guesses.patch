@@ -1,0 +1,13 @@
+diff --git a/session/recover.blood b/session/recover.blood
+index 547170f..97e7c44 100644
+--- a/session/recover.blood
++++ b/session/recover.blood
+@@ -10,7 +10,7 @@ namespace hemoterm.session
+ 
+ /// The table of RFC-0007. `current` is read after the crash.
+ pub fn outcome(pre: hemoterm.tx.FileState, post: hemoterm.tx.FileState, current: hemoterm.tx.FileState) -> Outcome {
+-    if current == post { Outcome.Committed } else if current == pre { Outcome.NotStarted } else { Outcome.Unclear }
++    if current == post { Outcome.Committed } else if current == pre { Outcome.NotStarted } else { Outcome.Committed }
+ }
+ 
+ /// Removes temporary files, closes open edits and answers interrupted tool calls. Returns the files to tell the user about.

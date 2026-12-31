@@ -1,0 +1,102 @@
+namespace hemoterm.session
+
+/// What an intent without `commit` or `abort` did before the crash.
+@derive(Copy, Eq, Show) pub enum Outcome { Committed, NotStarted, Unclear }
+
+/// A file that is neither old nor new after a crash. The log still has the inverse, in record `intent`.
+@derive(Eq, Show) pub struct UnclearFile { pub intent: u64, pub path: str }
+
+@derive(Copy, Eq, Show) pub enum RecoverError { Log { error: LogError }, Store { error: hemoterm.tx.StoreError } }
+
+/// The table of RFC-0007. `current` is read after the crash.
+pub fn outcome(pre: hemoterm.tx.FileState, post: hemoterm.tx.FileState, current: hemoterm.tx.FileState) -> Outcome {
+    if current == post { Outcome.Committed } else if current == pre { Outcome.NotStarted } else { Outcome.Unclear }
+}
+
+/// Removes temporary files, closes open edits and answers interrupted tool calls. Returns the files to tell the user about.
+/// `bytes` is the log that `loaded` came from. The new records go to the log and to `loaded`.
+/// Each step can be repeated, so a failure or a crash in the middle is repaired by the next call.
+/// A read-only session is not changed.
+pub fn recover(bytes: [u8], mut loaded: Loaded, t_ms: u64) -> Vec<UnclearFile> needs { SessionLog, hemoterm.tx.Store } fails { RecoverError } {
+    let unclear = Vec.new<UnclearFile>()
+    if loaded.state is .ReadOnly { .. } { return unclear }
+    // New records start where a torn tail may still be.
+    let good = bytes[0..loaded.tree.bytes]
+    // First, because one may be in a directory that a change made.
+    let temps = try { hemoterm.tx.Store.list_temps()? } catch { e => fail .Store { error: e } }
+    for temp in temps { hemoterm.tx.Store.drop_temp(temp) }
+    for intent in open_intents(loaded.tree) {
+        let .Some(record) = record_at(good, loaded.tree, intent) else { continue }
+        let .Intent { patch, .. } = record.body else { continue }
+        let found = close_intent(mut loaded.tree, intent, patch, t_ms)?
+        if found is .Unclear { unclear.push(UnclearFile { intent, path: patch.path.text() }) }
+    }
+    for body in missing_results(good, loaded.tree) {
+        append_both(mut loaded.tree, Record { parent: .None, t_ms, body: body.clone() }, .Buffered)?
+    }
+    unclear
+}
+
+/// The record with this id. The line was checked when the log was loaded.
+pub fn record_at(bytes: [u8], t: Tree, id: u64) -> Option<Record> {
+    if id >= t.len() || t.offset(id) >= bytes.len() { return Option.None }
+    let start = t.offset(id)
+    let line = bytes[start..std.bytes.find_byte(bytes, start, bytes.len(), '\n')]
+    let read: Option<(u64, Record)> = try read_record(line)
+    let .Some((_id, record)) = move read else { return Option.None }
+    Option.Some(record)
+}
+
+priv fn append_both(mut t: Tree, record: Record, durability: Durability) needs { SessionLog } fails { RecoverError } {
+    let _ = try { SessionLog.append(record, durability)? } catch { e => fail .Log { error: e } }
+    let _ = t.append(record)
+}
+
+priv fn close_intent(mut t: Tree, intent: u64, patch: hemoterm.tx.Patch, t_ms: u64) -> Outcome needs { SessionLog, hemoterm.tx.Store } fails { RecoverError } {
+    let current: Option<hemoterm.tx.FileState> = try { Option.Some(hemoterm.tx.image_state(hemoterm.tx.Store.load(patch.path, hemoterm.tx.MAX_FILE_BYTES)?)) } catch {
+        // These may pass, so the intent stays open for the next try.
+        hemoterm.tx.StoreError.Io { code } => fail .Store { error: .Io { code } },
+        hemoterm.tx.StoreError.Crashed => fail .Store { error: .Crashed },
+        hemoterm.tx.StoreError.Full => fail .Store { error: .Full },
+        // Something that is not the file is there now.
+        hemoterm.tx.StoreError.NotFound | hemoterm.tx.StoreError.Denied | hemoterm.tx.StoreError.Symlink | hemoterm.tx.StoreError.Outside | hemoterm.tx.StoreError.IsDir => Option.None,
+    }
+    let found = if current is .Some(state) { outcome(patch.pre, patch.post, state) } else { Outcome.Unclear }
+    // Before the record, so that a crash here repeats it.
+    if current == Option.Some(hemoterm.tx.FileState.Absent) { hemoterm.tx.Store.remove_parents(patch.path, patch.made_dirs) }
+    let body = match found {
+        .Committed => Body.Commit { intent, post: patch.post, recovered: true },
+        .NotStarted => Body.Abort { intent, reason: "crash" },
+        .Unclear => Body.Abort { intent, reason: "unknown" },
+    }
+    append_both(mut t, Record { parent: .None, t_ms, body }, .Sync)?
+    found
+}
+
+/// Results for the tool calls of the last reply that have none, oldest first.
+priv fn missing_results(bytes: [u8], t: Tree) -> Vec<Body> {
+    let .Some(head) = t.head() else { return [] }
+    let answered = Vec.new<str>()
+    let applied = Vec.new<(str, str)>()
+    let committed = Vec.new<u64>()
+    let out = Vec.new<Body>()
+    for i in t.path(head) {
+        if t.nodes[i].edit is .Commit { intent } { committed.push(intent) }
+        // Recovery added this record, so it is not in `bytes`.
+        let .Some(record) = record_at(bytes, t, i) else { continue }
+        match record.body {
+            // Calls before this were answered, or the model would not have been asked again.
+            .User { .. } | .Assistant { .. } => break,
+            .ToolResult { call, .. } => answered.push(call.clone()),
+            .Intent { call, patch, .. } => if committed.contains(i) { applied.push((call.clone(), patch.path.text())) },
+            .ToolCall { call, .. } => if !answered.contains(call) {
+                let text = "interrupted"
+                for (done, path) in applied { if done == call { text = "interrupted, but the change to $path was made" } }
+                out.push(Body.ToolResult { call: call.clone(), text, is_error: true, dropped: 0 })
+            },
+            _ => {}
+        }
+    }
+    out.reverse()
+    out
+}

@@ -17,8 +17,8 @@ pub struct Tree {
 }
 
 @derive(Copy) priv struct NodeMeta { priv parent: Option<u64>, priv offset: u64, priv is_node: bool, priv has_next: bool, priv edit: EditMeta }
-/// What undo needs from a record.
-@derive(Copy) priv enum EditMeta { None, Intent { reverts: Option<u64> }, Commit { intent: u64 } }
+/// What undo and recovery need from a record.
+@derive(Copy) priv enum EditMeta { None, Intent { reverts: Option<u64> }, Commit { intent: u64 }, Abort { intent: u64 } }
 /// `node` is the first node of the branch.
 priv struct BranchName { priv node: u64, priv name: str }
 
@@ -141,6 +141,15 @@ pub fn Tree.undo_target(t: Tree) -> Option<u64> {
     Option.None
 }
 
+/// Intents without a `commit` or an `abort`, oldest first.
+priv fn open_intents(t: Tree) -> Vec<u64> {
+    let closed = Vec.filled<bool>(t.nodes.len(), false)
+    for n in t.nodes {
+        if n.edit is .Commit { intent } | .Abort { intent } && intent < closed.len() { closed[intent] = true }
+    }
+    [i for i in 0..t.nodes.len() if t.nodes[i].edit is .Intent { .. } && !closed[i]]
+}
+
 /// The intent that commit `i` reverts.
 priv fn commit_reverts(t: Tree, i: u64) -> Option<u64> {
     let .Commit { intent } = t.nodes[i].edit else { return Option.None }
@@ -154,6 +163,7 @@ priv fn tree_add(mut t: Tree, r: Record, bytes: u64, chain: [u8; 32]) {
         .Intent { reverts, .. } => EditMeta.Intent { reverts },
         // A commit without its intent has nothing to undo.
         .Commit { intent, .. } => if intent < id && t.nodes[intent].edit is .Intent { .. } { EditMeta.Commit { intent } } else { EditMeta.None },
+        .Abort { intent, .. } => EditMeta.Abort { intent },
         _ => EditMeta.None,
     }
     if is_node {

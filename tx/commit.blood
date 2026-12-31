@@ -37,7 +37,7 @@ priv fn load_expected(p: Patch) -> Option<FileImage> needs { Store } fails { Com
     image
 }
 
-priv fn image_state(image: Option<FileImage>) -> FileState {
+pub fn image_state(image: Option<FileImage>) -> FileState {
     if image is .Some(i) { FileState.of(Option.Some(i.bytes.view_of())) } else { FileState.Absent }
 }
 

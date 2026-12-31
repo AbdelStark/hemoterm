@@ -1,0 +1,198 @@
+namespace hemoterm.session
+
+fn present(text: str) -> hemoterm.tx.FileState { hemoterm.tx.FileState.of(Option.Some(std.bytes.of_str(text).view_of())) }
+fn call_of(call: str) -> Record { Record { parent: .None, t_ms: 1, body: .ToolCall { call: call.clone(), tool: "edit", args_json: "{}" } } }
+fn reply() -> Record { Record { parent: .None, t_ms: 1, body: .Assistant { json: "{}", epoch: digest(0), interrupted: false } } }
+fn result_of(call: str, text: str) -> Record { Record { parent: .None, t_ms: 1, body: .ToolResult { call: call.clone(), text: text.clone(), is_error: true, dropped: 0 } } }
+
+fn edit_a() -> hemoterm.tx.Patch fails { hemoterm.tx.PathError, hemoterm.tx.PatchError } {
+    let p = hemoterm.tx.stage_edit(hemoterm.tx.RelPath.parse("a")?, b"old", b"old", b"new", false)?
+    let out = p.patch().to_owned()
+    p.discard()
+    out
+}
+
+fn create_b() -> hemoterm.tx.Patch fails { hemoterm.tx.PathError, hemoterm.tx.PatchError } {
+    let p = hemoterm.tx.stage_write(hemoterm.tx.RelPath.parse("d/e/b")?, Option.None, b"new")?
+    let out = hemoterm.tx.Patch { made_dirs: 2, ..p.patch().to_owned() }
+    p.discard()
+    out
+}
+
+fn intent_of(call: str, p: hemoterm.tx.Patch) -> Record { Record { parent: .None, t_ms: 1, body: .Intent { call: call.clone(), patch: p.clone(), reverts: .None } } }
+
+/// A log with these records, opened and synced.
+fn log_with(records: Vec<Record>) -> MemoryLog fails { LogError } {
+    let log = MemoryLog.new()
+    errdefer log.close()
+    provide { SessionLog.Memory(log) } { for r in records { let _ = SessionLog.append(r, .Sync)? } }
+    log
+}
+
+fn files_with(name: str, text: str) -> hemoterm.tx.MemoryFiles fails { hemoterm.tx.PathError, hemoterm.tx.StoreError } {
+    let f = hemoterm.tx.MemoryFiles.new()
+    errdefer f.close()
+    f.put_file(hemoterm.tx.RelPath.parse(name)?, std.bytes.of_str(text).view_of(), 0o644)?
+    f
+}
+
+fn recovered(log: MemoryLog) -> Vec<UnclearFile> needs { SessionLog, hemoterm.tx.Store } fails { LoadError, RecoverError } {
+    let bytes = log.bytes()
+    let loaded = load(bytes.view_of())?
+    let out = recover(bytes.view_of(), mut loaded, 7)?
+    // The caller's tree follows the log.
+    assert same_tree(loaded.tree, load(log.bytes().view_of())?.tree)
+    out
+}
+
+/// The bodies after the first `skip` records.
+fn added(log: MemoryLog, skip: u64) -> Vec<Body> fails { LoadError } {
+    let bytes = log.bytes()
+    let t = load(bytes.view_of())?.tree
+    let out = Vec.new<Body>()
+    for i in skip..t.len() {
+        let .Some(r) = record_at(bytes.view_of(), t, i) else { continue }
+        out.push(r.body.clone())
+    }
+    out
+}
+
+test "recover decides as the model does" {
+    assert outcome(present("hello"), present("hallo"), present("hallo")) == Outcome.Committed
+    assert outcome(present("hello"), present("hallo"), present("hello")) == Outcome.NotStarted
+    assert outcome(present("hello"), present("hallo"), present("other")) == Outcome.Unclear
+    assert outcome(.Absent, present("hello"), .Absent) == Outcome.NotStarted
+    assert outcome(.Absent, present("hello"), present("hello")) == Outcome.Committed
+}
+
+test "recover closes an open edit by the content of the file" {
+    let p = edit_a()?
+    let cases: Vec<(str, Body, u64)> = [
+        ("new", .Commit { intent: 1, post: p.post, recovered: true }, 0),
+        ("old", .Abort { intent: 1, reason: "crash" }, 0),
+        ("other", .Abort { intent: 1, reason: "unknown" }, 1),
+    ]
+    for (text, want, notices) in cases {
+        let log = log_with([opening(), intent_of("c1", p)])?
+        defer MemoryLog.close(move log)
+        let files = files_with("a", text)?
+        defer hemoterm.tx.MemoryFiles.close(move files)
+        let before = files.listing()
+        provide { SessionLog.Memory(log), hemoterm.tx.Store.Memory(files) } {
+            let unclear = recovered(log)?
+            assert unclear.len() == notices
+            for u in unclear { assert u == UnclearFile { intent: 1, path: "a" } }
+            assert added(log, 2)? == [want.clone()]
+            assert log.unsynced() == 0
+            // Again.
+            let bytes = log.bytes()
+            assert recovered(log)?.is_empty() && log.bytes() == bytes
+        }
+        assert files.listing() == before
+    }
+}
+
+test "recover treats a directory in place of the file as unclear" {
+    let log = log_with([opening(), intent_of("c1", edit_a()?)])?
+    defer MemoryLog.close(move log)
+    let files = files_with("a/inside", "x")?
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    provide { SessionLog.Memory(log), hemoterm.tx.Store.Memory(files) } {
+        assert recovered(log)? == [UnclearFile { intent: 1, path: "a" }]
+    }
+}
+
+test "recover answers interrupted calls of the last reply" {
+    let done = Record { parent: .None, t_ms: 1, body: .Commit { intent: 7, post: edit_a()?.post, recovered: false } }
+    let log = log_with([
+        opening(), user("go"), reply(), call_of("c0"), result_of("c0", "ok"), reply(),
+        call_of("c1"), intent_of("c1", edit_a()?), done, call_of("c2"), result_of("c2", "ok"), call_of("c3"),
+    ])?
+    defer MemoryLog.close(move log)
+    let files = files_with("a", "new")?
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    provide { SessionLog.Memory(log), hemoterm.tx.Store.Memory(files) } {
+        assert recovered(log)?.is_empty()
+        assert added(log, 12)? == [result_of("c1", "interrupted, but the change to a was made").body, result_of("c3", "interrupted").body]
+        assert recovered(log)?.is_empty() && added(log, 14)?.is_empty()
+    }
+}
+
+test "recover leaves other branches and a read-only session alone" {
+    let log = log_with([opening(), user("go"), reply(), call_of("c1"), fork_at(1, "b1")])?
+    defer MemoryLog.close(move log)
+    let files = files_with("a", "old")?
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    provide { SessionLog.Memory(log), hemoterm.tx.Store.Memory(files) } {
+        assert recovered(log)?.is_empty() && added(log, 5)?.is_empty()
+        let bytes = with_line([opening(), intent_of("c1", edit_a()?)], r#"{"id":2,"parent":1,"t":0,"kind":"later","body":{},"#)
+        let loaded = load(bytes.view_of())?
+        assert loaded.state == LoadState.ReadOnly { line: 3 }
+        assert recover(bytes.view_of(), mut loaded, 7)?.is_empty() && added(log, 5)?.is_empty()
+    }
+}
+
+/// Stops one commit at store operation `at`, as a crash does. Temporary files and directories may remain.
+fn crashed_commit(files: hemoterm.tx.MemoryFiles, p: hemoterm.tx.Patch, at: u64, applied: bool) -> bool {
+    let plan = hemoterm.tx.FaultPlan.new(at, .Crash { applied })
+    defer hemoterm.tx.FaultPlan.close(move plan)
+    provide { hemoterm.tx.Store.Memory(files), hemoterm.tx.Store.Faulty(plan) } { let _ = try hemoterm.tx.commit_file(p, 1) }
+    plan.seen() > at
+}
+
+test "recover after a crash in a commit, and after a crash in recovery itself" {
+    let p = create_b()?
+    let runs: u64 = 0
+    for at in 0u64..20 {
+        for applied in [false, true] {
+            for second in 0u64..20 {
+                let log = log_with([opening(), reply(), call_of("c1"), intent_of("c1", p)])?
+                defer MemoryLog.close(move log)
+                let files = files_with("a", "old")?
+                defer hemoterm.tx.MemoryFiles.close(move files)
+                let clean = files.listing()
+                if !crashed_commit(files, p, at, applied) { break }
+                let plan = hemoterm.tx.FaultPlan.new(second, .Crash { applied })
+                defer hemoterm.tx.FaultPlan.close(move plan)
+                provide { SessionLog.Memory(log), SessionLog.Faulty(plan), hemoterm.tx.Store.Memory(files), hemoterm.tx.Store.Faulty(plan) } {
+                    let _first: Option<Vec<UnclearFile>> = try recovered(log)
+                }
+                let _ = log.reopen(0)
+                provide { SessionLog.Memory(log), hemoterm.tx.Store.Memory(files) } {
+                    assert recovered(log)?.is_empty()
+                    assert hemoterm.tx.Store.list_temps()?.is_empty()
+                }
+                let bodies = added(log, 4)?
+                assert bodies.len() == 2
+                if bodies[0] is .Commit { recovered: true, .. } {
+                    assert files.listing().contains("d/e/b 420")
+                    assert bodies[1] == result_of("c1", "interrupted, but the change to d/e/b was made").body
+                } else {
+                    assert bodies[0] == Body.Abort { intent: 3, reason: "crash" } && files.listing() == clean
+                    assert bodies[1] == result_of("c1", "interrupted").body
+                }
+                runs += 1
+                if plan.seen() <= second { break }
+            }
+        }
+    }
+    assert runs > 40
+}
+
+test "recover ignores a torn tail that is still in the bytes" {
+    let log = log_with([opening(), reply(), call_of("c1"), intent_of("c1", edit_a()?)])?
+    defer MemoryLog.close(move log)
+    let files = files_with("a", "new")?
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    // A whole line with a wrong chain, where the commit record will go.
+    let bytes = log.bytes()
+    let (tail, _c) = write_line(user("lost"), 4, NO_CHAIN)
+    let start = bytes.len()
+    bytes.push_bytes(tail.view_of())
+    provide { SessionLog.Memory(log), hemoterm.tx.Store.Memory(files) } {
+        let loaded = load(bytes.view_of())?
+        assert loaded.state == LoadState.TornTail { at: start }
+        assert recover(bytes.view_of(), mut loaded, 7)?.is_empty()
+        assert added(log, 5)? == [result_of("c1", "interrupted, but the change to a was made").body]
+    }
+}

@@ -1,0 +1,99 @@
+namespace hemoterm.tx
+
+fn path_error(text: str) -> Option<PathError> {
+    let parsed = try RelPath.parse(text)
+    if parsed is .Err(e) { Option.Some(e) } else { Option.None }
+}
+
+fn change_error(text: str) -> Option<PathError> {
+    try { RelPath.parse(text)?.check_change()?; Option.None } catch { e => Option.Some(e) }
+}
+
+fn repeated(piece: str, n: u64) -> str {
+    let out = ""
+    for i in 0u64..n {
+        out.push(piece)
+        let _ = i
+    }
+    out
+}
+
+test "path accepts relative paths" {
+    let good = ["a", "a.txt", "src/a.blood", "a b/c", ".env", "..a", "a..", "...", "a/.../b", "~", "~/x", "-rf", "é/中", "C:/x", ".git/config", "%2e%2e/x"]
+    for text in good {
+        assert RelPath.parse(text)?.text() == text
+    }
+}
+
+test "path names the broken rule" {
+    let cases: Vec<(str, PathError)> = [
+        ("", .Empty),
+        ("..", .Traversal), ("../a", .Traversal), ("a/..", .Traversal), ("a/../b", .Traversal), ("a/b/../../..", .Traversal),
+        (".", .Syntax), ("./a", .Syntax), ("a/.", .Syntax), ("a/./b", .Syntax),
+        ("a//b", .Syntax), ("a/", .Syntax), ("a/b//", .Syntax),
+        ("a\0b", .Syntax), ("\0", .Syntax), ("a\nb", .Syntax), ("a\tb", .Syntax), ("\u{1B}[2J", .Syntax), ("a\u{7F}", .Syntax),
+        ("a\\b", .Syntax), ("..\\a", .Syntax), ("\\", .Syntax),
+        ("/", .Outside), ("/etc/passwd", .Outside), ("//a", .Outside), ("/../a", .Outside),
+    ]
+    for (text, want) in cases {
+        assert path_error(text) == Option.Some(want)
+    }
+}
+
+test "path length limit is 4096 bytes" {
+    let longest = repeated("a", 4096)
+    assert RelPath.parse(longest)?.text().len() == 4096
+    longest.push("a")
+    assert path_error(longest) == Option.Some(PathError.TooLong)
+    // Bytes count, not characters.
+    assert RelPath.parse(repeated("é", 2048))?.text().len() == 4096
+    assert path_error(repeated("é", 2049)) == Option.Some(PathError.TooLong)
+}
+
+test "path below the root becomes relative" {
+    assert RelPath.parse_in("/work", "/work/src/a.blood")?.text() == "src/a.blood"
+    assert RelPath.parse_in("/work/", "/work/a")?.text() == "a"
+    assert RelPath.parse_in("/", "/a")?.text() == "a"
+    assert RelPath.parse_in("/work", "src/a")?.text() == "src/a"
+    let cases: Vec<(str, PathError)> = [
+        ("/work", .Outside), ("/work/", .Empty), ("/work2/a", .Outside), ("/wor", .Outside), ("/", .Outside),
+        ("/work/../etc/passwd", .Traversal), ("/work//a", .Outside), ("/etc/work/a", .Outside), ("../work/a", .Traversal),
+    ]
+    for (text, want) in cases {
+        let parsed = try RelPath.parse_in("/work", text)
+        assert parsed is .Err(e) && e == want
+    }
+}
+
+test "path under .git can be read but not changed" {
+    for text in [".git", ".git/config", ".GIT/config", ".Git/hooks/post-commit", "sub/.git/config", "sub/.git"] {
+        assert path_error(text) is .None
+        assert change_error(text) == Option.Some(PathError.GitDir)
+    }
+    for text in [".gitignore", ".github/workflows/ci.yml", "git/config", "a.git/config"] {
+        assert change_error(text) is .None
+    }
+}
+
+test "path from random text never has a parent component" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let pieces = [".", "..", "/", "a", "\\", "\0", "é", ".git", "/work", " "]
+    let accepted: u64 = 0
+    for n in 0u64..5000 {
+        let text = ""
+        for i in 0u64..rng.below(7) {
+            text.push(pieces[rng.below(pieces.len())])
+            let _ = i
+        }
+        let parsed = try RelPath.parse_in("/work", text)
+        if parsed is .Ok(p) {
+            accepted += 1
+            assert !p.text().starts_with("/")
+            for part in p.text().split("/") { assert part != ".." && part != "." && !part.is_empty() }
+            // A parsed path parses to itself.
+            assert RelPath.parse(p.text())? == p
+        }
+        let _ = n
+    }
+    assert accepted > 500
+}

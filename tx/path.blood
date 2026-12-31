@@ -1,0 +1,53 @@
+namespace hemoterm.tx
+
+@derive(Copy, Eq, Show) pub enum PathError { Empty, TooLong, Syntax, Traversal, Outside, GitDir }
+
+/// UTF-8, relative, `/`-separated, 1 to 4,096 bytes. No empty, `.` or `..` component, NUL, control byte or backslash.
+@derive(Eq) pub struct RelPath { priv text: str }
+
+priv const MAX_PATH_BYTES: u64 = 4096
+
+/// Fails with the first rule that `text` breaks. An absolute path is `Outside`.
+pub fn RelPath.parse(text: str) -> RelPath fails { PathError } {
+    if text.is_empty() { fail .Empty }
+    if text.len() > MAX_PATH_BYTES { fail .TooLong }
+    if text.byte(0) == '/' { fail .Outside }
+    let start: u64 = 0
+    for i in 0u64..text.len() {
+        let b = text.byte(i)
+        if b < 0x20 || b == 0x7F || b == '\\' { fail .Syntax }
+        if b == '/' {
+            check_component(text[start..i])?
+            start = i + 1
+        }
+    }
+    check_component(text[start..text.len()])?
+    RelPath { text: text.clone() }
+}
+
+/// Like `parse`, but also accepts an absolute path below `root` and makes it relative. `root` is absolute.
+pub fn RelPath.parse_in(root: str, text: str) -> RelPath fails { PathError } {
+    let base = if root.ends_with("/") { root[0..root.len() - 1] } else { root[0..root.len()] }
+    // The separator keeps `/work2/a` out of `/work`.
+    if text.starts_with(base) && text.len() > base.len() && text.byte(base.len()) == '/' {
+        return RelPath.parse(text[base.len() + 1..text.len()].clone())?
+    }
+    RelPath.parse(text)?
+}
+
+pub fn RelPath.text(p: RelPath) -> str {
+    p.text.clone()
+}
+
+/// Fails with `GitDir` if a change to `p` could reach a `.git` directory. Such a path can still be read.
+pub fn RelPath.check_change(p: RelPath) fails { PathError } {
+    for part in p.text.split("/") {
+        // Some file systems ignore case.
+        if std.text.eq_ignore_ascii_case(part, ".git") { fail .GitDir }
+    }
+}
+
+priv fn check_component(part: str) fails { PathError } {
+    if part == ".." { fail .Traversal }
+    if part.is_empty() || part == "." { fail .Syntax }
+}

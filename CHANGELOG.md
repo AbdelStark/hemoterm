@@ -47,6 +47,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 ### Fixed
 
 - `Grid.put` checks only the cells beside each write. It scanned the whole row after every cell, so a frame took time quadratic in the width.
+- A terminal that reads slowly no longer gets a garbled screen. The event loop dropped frames that it had counted as shown.
 
 ## [0.1.0-alpha.1] - 2026-12-30
 

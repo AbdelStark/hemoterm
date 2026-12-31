@@ -46,8 +46,6 @@ priv fn run_loop(move demo: Demo, mut tty: Terminal) -> u8 needs { std.sys.Tty, 
 priv struct LoopIo {
     priv pending: Vec<u8>
     priv sent: u64
-    priv latest: Vec<u8>
-    priv dirty: bool
 }
 
 priv fn set_nonblock(on: bool) -> () needs { std.os.Libc } fails { std.sys.IoError } {
@@ -61,7 +59,7 @@ priv fn drive(move demo: Demo, mut tty: Terminal, mut poller: std.sys.Poller, wa
     let chan = std.sync.Channel.new<u64>(8)
     let start_mono = std.sys.Clock.now()
     let wall0 = std.time.wall_ns()
-    let io = LoopIo { pending: Vec.new<u8>(), sent: 0, latest: Vec.new<u8>(), dirty: false }
+    let io = LoopIo { pending: Vec.new<u8>(), sent: 0 }
     let size = Terminal.size()
     let _ = Demo.step(mut demo, 0, Event.Resize { size })
     let pending = Terminal.take_pending(mut tty)
@@ -114,7 +112,6 @@ priv fn drive(move demo: Demo, mut tty: Terminal, mut poller: std.sys.Poller, wa
 }
 
 priv fn pump(mut demo: Demo, mut tty: Terminal, mut poller: std.sys.Poller, watched: std.sys.SignalWatcher, chan: std.sync.Channel<u64>, mut io: LoopIo, start_mono: u64, wall0: i64) -> u8 needs { std.sys.Tty, std.sys.Stdio, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.os.Libc } fails { std.sys.IoError } {
-    try_write(mut poller, mut io)?
     loop {
         let now = now_ms(start_mono, wall0)
         take_signals(watched, mut demo)?
@@ -124,8 +121,10 @@ priv fn pump(mut demo: Demo, mut tty: Terminal, mut poller: std.sys.Poller, watc
         poll_resize(mut demo)
         let wake = Demo.step(mut demo, now, Event.Tick)
         if wake is .Exit(code) { return code }
+        try_write(mut io)?
         paint(mut demo, mut io)
-        try_write(mut poller, mut io)?
+        try_write(mut io)?
+        watch_output(mut poller, io)?
         wait_once(mut poller, wake)?
     }
 }
@@ -200,17 +199,14 @@ priv fn poll_resize(mut demo: Demo) needs { std.sys.Tty } {
     }
 }
 
+/// Computes a frame only when the one before is sent, because a frame is a difference to what the terminal shows.
 priv fn paint(mut demo: Demo, mut io: LoopIo) {
-    io.latest = Demo.frame(mut demo)
-    io.dirty = true
+    if !io.pending.is_empty() { return }
+    io.pending = Demo.frame(mut demo)
 }
 
-priv fn try_write(mut poller: std.sys.Poller, mut io: LoopIo) -> () needs { std.sys.Poll, std.os.Libc } fails { std.sys.IoError } {
-    if io.pending.len() == 0 && io.dirty {
-        io.pending = io.latest.clone()
-        io.sent = 0
-        io.dirty = false
-    }
+/// Sends what the terminal takes now.
+priv fn try_write(mut io: LoopIo) needs { std.os.Libc } fails { std.sys.IoError } {
     while io.sent < io.pending.len() {
         let chunk = io.pending.view_of()[io.sent..io.pending.len()]
         let wrote = std.os.Libc.write(1, chunk) catch { e => {
@@ -223,16 +219,11 @@ priv fn try_write(mut poller: std.sys.Poller, mut io: LoopIo) -> () needs { std.
     if io.sent >= io.pending.len() {
         io.pending.clear()
         io.sent = 0
-        if io.dirty {
-            io.pending = io.latest.clone()
-            io.dirty = false
-        }
     }
-    let interest = if io.sent < io.pending.len() {
-        std.sys.Interest.of(.Writable)
-    } else {
-        std.sys.Interest.of(.Readable)
-    }
+}
+
+priv fn watch_output(mut poller: std.sys.Poller, io: LoopIo) needs { std.sys.Poll } fails { std.sys.IoError } {
+    let interest = std.sys.Interest.of(if io.pending.is_empty() { .Readable } else { .Writable })
     std.sys.Poll.modify(mut poller, 1, std.sys.Token { raw: STDOUT_TOKEN }, interest)?
 }
 

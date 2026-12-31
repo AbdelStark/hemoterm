@@ -27,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Mutants: 15 patches plant bugs in the renderer, and CI fails a pull request if its gates miss one.
 - Nightly parity: 200,000 random frames per target and every mutant. A failure opens one issue with the command that repeats it.
 - Workspace paths: `RelPath` holds a relative path that cannot name anything outside the workspace, and refuses changes under `.git`.
+- Patches: `stage_write` and `stage_edit` compute an exact change in memory as a linear `PendingPatch`, with an exact inverse. Nothing writes to the disk yet.
 
 ### Fixed
 

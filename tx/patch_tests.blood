@@ -1,0 +1,194 @@
+namespace hemoterm.tx
+
+fn file(name: str) -> RelPath fails { PathError } {
+    RelPath.parse(name)?
+}
+
+fn utf8(text: str) -> Vec<u8> {
+    std.bytes.of_str(text)
+}
+
+/// The patch of a staged change.
+fn staged(move p: PendingPatch) -> Patch {
+    let patch = p.patch().to_owned()
+    p.discard()
+    patch
+}
+
+fn write(path: RelPath, base: Option<[u8]>, content: [u8]) -> Result<Patch, PatchError> {
+    try { staged(stage_write(path, base, content)?) }
+}
+
+fn edit(path: RelPath, base: [u8], old: [u8], new: [u8], all: bool) -> Result<Patch, PatchError> {
+    try { staged(stage_edit(path, base, old, new, all)?) }
+}
+
+fn edit_error(base: str, old: str, new: str, all: bool) -> Option<PatchError> fails { PathError } {
+    let result = edit(file("a.txt")?, utf8(base).view_of(), utf8(old).view_of(), utf8(new).view_of(), all)
+    if result is .Err(e) { Option.Some(e) } else { Option.None }
+}
+
+fn edit_result(base: str, old: str, new: str, all: bool) -> str fails { PathError, PatchError, std.Malformed } {
+    let bytes = utf8(base)
+    let p = staged(stage_edit(file("a.txt")?, bytes.view_of(), utf8(old).view_of(), utf8(new).view_of(), all)?)
+    let .Some(next) = apply(p, Option.Some(bytes.view_of()))? else { return "removed" }
+    std.text.from_utf8_slice(next.view_of())?
+}
+
+fn random_bytes(mut rng: std.rand.Rng, max: u64) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for i in 0u64..rng.below(max + 1) {
+        // Few distinct bytes, so that prefixes, suffixes and matches repeat.
+        out.push((97 + rng.below(3)).to_u8())
+        let _ = i
+    }
+    out
+}
+
+/// Every start of `pattern` in `text`, found without a shortcut.
+fn plain_matches(text: [u8], pattern: [u8]) -> Matches {
+    let out = Matches { count: 0, starts: [] }
+    let free: u64 = 0
+    let i: u64 = 0
+    while !pattern.is_empty() && i + pattern.len() <= text.len() {
+        if std.bytes.eq(text[i..i + pattern.len()], pattern) {
+            out.count += 1
+            if i >= free { out.starts.push(i); free = i + pattern.len() }
+        }
+        i += 1
+    }
+    out
+}
+
+test "patch write creates, replaces and refuses the same content" {
+    let p = staged(stage_write(file("a")?, Option.None, b"hello")?)
+    assert p.pre == FileState.Absent && p.post == FileState.of(Option.Some(b"hello"))
+    assert p.change == Change.Create { bytes: b"hello" }
+    let base = utf8("hello")
+    let q = staged(stage_write(file("a")?, Option.Some(base.view_of()), b"hallo")?)
+    assert q.change == Change.Edit { splices: [Splice { skip: 1, old: b"e", new: b"a" }] }
+    assert write(file("a")?, Option.Some(base.view_of()), b"hello") == Result.Err(PatchError.NoChange)
+}
+
+test "patch write splice does not count shared bytes twice" {
+    let base = utf8("aa")
+    let p = staged(stage_write(file("a")?, Option.Some(base.view_of()), b"aaa")?)
+    assert p.change == Change.Edit { splices: [Splice { skip: 2, old: Vec.new<u8>(), new: b"a" }] }
+}
+
+test "patch round trip of 10000 random patches" {
+    let rng = std.rand.seeded(46)
+    let path = file("a")?
+    let edits: u64 = 0
+    for n in 0u64..10000 {
+        let old = random_bytes(mut rng, 24)
+        let base: Option<[u8]> = if rng.below(8) == 0 { Option.None } else { Option.Some(old.view_of()) }
+        let result = if n % 2 == 0 {
+            write(path, base, random_bytes(mut rng, 24).view_of())
+        } else {
+            edit(path, old.view_of(), random_bytes(mut rng, 3).view_of(), random_bytes(mut rng, 3).view_of(), rng.below(2) == 0)
+        }
+        let .Ok(p) = result else { continue }
+        edits += 1
+        let start: Option<[u8]> = if n % 2 == 0 { base } else { Option.Some(old.view_of()) }
+        let next = apply(p, start)?
+        let .Some(after) = next else { assert false; return }
+        assert FileState.of(Option.Some(after.view_of())) == p.post
+        let undo = inverse(p)
+        let back = apply(undo, Option.Some(after.view_of()))?
+        if start is .Some(bytes) {
+            assert back is .Some(b) && std.bytes.eq(b.view_of(), bytes)
+        } else {
+            assert back is .None
+        }
+        assert inverse(undo) == p
+    }
+    assert edits > 5000
+}
+
+test "patch apply refuses another base and a wrong splice" {
+    let base = utf8("hello")
+    let p = staged(stage_write(file("a")?, Option.Some(base.view_of()), b"hallo")?)
+    assert (try apply(p, Option.Some(b"hxllo"))) == Result.Err(PatchError.BaseMismatch)
+    assert (try apply(p, Option.None)) == Result.Err(PatchError.BaseMismatch)
+    let bad: Vec<Vec<Splice>> = [
+        [Splice { skip: 1, old: b"x", new: b"a" }],
+        [Splice { skip: std.u64.MAX, old: b"e", new: b"a" }],
+        [Splice { skip: 5, old: b"o", new: b"a" }],
+        [Splice { skip: 4, old: b"o", new: b"a" }, Splice { skip: 1, old: Vec.new<u8>(), new: b"a" }],
+        // Matches the base, but does not give `post`.
+        [Splice { skip: 1, old: b"e", new: b"i" }],
+    ]
+    for splices in bad {
+        let q = Patch { change: Change.Edit { splices: splices.clone() }, ..p.clone() }
+        assert (try apply(q, Option.Some(base.view_of()))) == Result.Err(PatchError.BaseMismatch)
+    }
+}
+
+test "patch edit needs exactly one match" {
+    assert edit_error("hello", "z", "y", false)? == Option.Some(PatchError.NoMatch { near: false })
+    assert edit_result("hello world", "world", "there", false)? == "hello there"
+    assert edit_error("a b a", "a", "c", false)? == Option.Some(PatchError.Ambiguous { count: 2 })
+    assert edit_error("aaa", "aa", "b", false)? == Option.Some(PatchError.Ambiguous { count: 2 })
+}
+
+test "patch edit with all replaces from the left without overlap" {
+    assert edit_result("aaa", "aa", "b", true)? == "ba"
+    assert edit_result("a b a", "a", "c", true)? == "c b c"
+    assert edit_result("one", "one", "", true)? == ""
+    let p = staged(stage_edit(file("a")?, b"xaya", b"a", b"bb", true)?)
+    assert p.change == Change.Edit { splices: [Splice { skip: 1, old: b"a", new: b"bb" }, Splice { skip: 1, old: b"a", new: b"bb" }] }
+}
+
+test "patch edit refuses text that cannot match" {
+    assert edit_error("hello", "", "y", false)? == Option.Some(PatchError.NoMatch { near: false })
+    assert edit_error("hello", "hello", "hello", false)? == Option.Some(PatchError.NoChange)
+    assert edit_error("a\0b", "a", "b", false)? == Option.Some(PatchError.Binary)
+    assert edit_error("a", "a", "\0", false)? == Option.Some(PatchError.Binary)
+    let path = file("a")?
+    assert edit(path, b"a\xFF", b"a", b"b", false) == Result.Err(PatchError.Binary)
+    // Half of a character matches bytes, but is not text.
+    assert edit(path, b"\xC3\xA9", b"\xC3", b"b", false) == Result.Err(PatchError.Binary)
+}
+
+test "patch edit says when only line ends differ" {
+    let near = Option.Some(PatchError.NoMatch { near: true })
+    assert edit_error("a\r\nb\r\n", "a\nb\n", "c", false)? == near
+    assert edit_error("a  \nb\n", "a\nb", "c", false)? == near
+    assert edit_error("a\nb\n", "a \nb\t", "c", false)? == near
+    assert edit_error("a b", "ab", "c", false)? == Option.Some(PatchError.NoMatch { near: false })
+    // Only blanks, which match everything once they are ignored.
+    assert edit_error("ab", "  ", "c", false)? == Option.Some(PatchError.NoMatch { near: false })
+    // A match with the right line ends is exact, and keeps the others.
+    assert edit_result("a\r\nb\r\n", "a\r\n", "c\r\n", false)? == "c\r\nb\r\n"
+}
+
+test "patch matcher equals a plain search on random text" {
+    let rng = std.rand.seeded(47)
+    for n in 0u64..20000 {
+        let text = random_bytes(mut rng, 20)
+        let pattern = random_bytes(mut rng, 6)
+        let got = find_matches(text.view_of(), pattern.view_of())
+        let want = plain_matches(text.view_of(), pattern.view_of())
+        assert got.count == want.count && got.starts == want.starts
+        let _ = n
+    }
+}
+
+@timeout(ms: 60000)
+test "patch size limit is 8 MiB" {
+    let path = file("a")?
+    let full = Vec.filled<u8>(MAX_FILE_BYTES, 97)
+    let over = Vec.filled<u8>(MAX_FILE_BYTES + 1, 97)
+    let p = staged(stage_write(path, Option.None, full.view_of())?)
+    assert p.post is .Present { len, .. } && len == MAX_FILE_BYTES
+    assert write(path, Option.None, over.view_of()) == Result.Err(PatchError.TooLarge)
+    assert write(path, Option.Some(over.view_of()), b"a") == Result.Err(PatchError.TooLarge)
+    assert edit(path, over.view_of(), b"b", b"c", false) == Result.Err(PatchError.TooLarge)
+    // One byte more than the limit after the edit. The pattern is the worst case for a plain search.
+    let half = Vec.filled<u8>(MAX_FILE_BYTES / 2, 97)
+    let count = MAX_FILE_BYTES / 2 + 1
+    assert edit(path, full.view_of(), half.view_of(), b"b", false) == Result.Err(PatchError.Ambiguous { count })
+    full[0] = 98
+    assert edit(path, full.view_of(), b"b", b"cc", false) == Result.Err(PatchError.TooLarge)
+}

@@ -28,6 +28,8 @@ node parity/run.mjs --kind golden
 node parity/run.mjs --kind diff --cases 2000
 node parity/run.mjs --kind diff --cases 2000 --target wasm
 node parity/run.mjs --kind terminals --cases 2000
+node parity/run.mjs --kind patch --cases 1000
+node parity/run.mjs --kind session --cases 200
 node parity/mutants.mjs --changed origin/main   # planted bugs must be found
 blood build hemoterm.web --target wasm32-unknown-unknown --emit cdylib --release -o hemoterm.wasm
 node --test parity/*.test.mjs tools/fetch.test.mjs

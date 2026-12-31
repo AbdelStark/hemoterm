@@ -1,0 +1,162 @@
+namespace hemoterm.web
+
+/// The outputs of a patch case, in the format of `parity/README.md`. `None` if the case is invalid.
+pub fn patch_outputs(line: [u8]) -> Option<str> {
+    let out: Option<str> = try patch_object(line)
+    out
+}
+
+/// The outputs of a session case. `None` if the case is invalid.
+pub fn session_outputs(line: [u8]) -> Option<str> {
+    let out: Option<str> = try session_object(line)
+    out
+}
+
+/// A patch with the content of the file before and after, as the model has it. A digest that does not fit is written as `false`.
+pub fn write_patch(mut w: std.json.Writer, name: str, p: hemoterm.tx.Patch, pre: Option<Vec<u8>>, post: Option<Vec<u8>>) {
+    w.field_object(name) { mut w =>
+        w.field_str("path", p.path.text())
+        write_content(mut w, "pre", p.pre, pre)
+        write_content(mut w, "post", p.post, post)
+        w.field_object("change") { mut w =>
+            match p.change {
+                .Create { bytes } => w.field_str("create", std.enc.hex_str(bytes.view_of())),
+                .Remove { bytes } => w.field_str("remove", std.enc.hex_str(bytes.view_of())),
+                .Edit { splices } => w.field_array("edit") { mut w =>
+                    for s in splices {
+                        w.object { mut w =>
+                            w.field_u64("skip", s.skip)
+                            w.field_str("old", std.enc.hex_str(s.old.view_of()))
+                            w.field_str("new", std.enc.hex_str(s.new.view_of()))
+                        }
+                    }
+                },
+            }
+        }
+        w.field_u64("madeDirs", p.made_dirs.to_u64())
+    }
+}
+
+/// `null` or hex.
+pub fn write_file(mut w: std.json.Writer, name: str, bytes: Option<Vec<u8>>) {
+    if bytes is .Some(b) { w.field_str(name, std.enc.hex_str(b.view_of())) } else { w.field_null(name) }
+}
+
+priv fn state_of(bytes: Option<Vec<u8>>) -> hemoterm.tx.FileState {
+    if bytes is .Some(b) { hemoterm.tx.FileState.of(Option.Some(b.view_of())) } else { hemoterm.tx.FileState.Absent }
+}
+
+priv fn write_content(mut w: std.json.Writer, name: str, state: hemoterm.tx.FileState, bytes: Option<Vec<u8>>) {
+    if state == state_of(bytes) { write_file(mut w, name, bytes) } else { w.field_bool(name, false) }
+}
+
+priv fn apply_to(p: hemoterm.tx.Patch, base: Option<Vec<u8>>) -> Option<Vec<u8>> fails { hemoterm.tx.PatchError } {
+    if base is .Some(b) { hemoterm.tx.apply(p, Option.Some(b.view_of()))? } else { hemoterm.tx.apply(p, Option.None)? }
+}
+
+priv fn patch_object(line: [u8]) -> str fails { std.json.Bad, std.Malformed, hemoterm.tx.PathError } {
+    let c = std.json.Cursor.new(line)
+    let path = hemoterm.tx.RelPath.parse(c.field("path")?.as_str()?)?
+    let file = read_file(c.field("file")?)?
+    let staged = request_patch(c.field("request")?, path, file)?
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        if staged is .Some(p) {
+            let applied = try apply_to(p, file)
+            if applied is .Ok(result) {
+                let inverse = hemoterm.tx.inverse(p)
+                write_patch(mut w, "patch", p, file, result)
+                write_file(mut w, "result", result)
+                write_patch(mut w, "inverse", inverse, result, file)
+                let undone = try apply_to(inverse, result)
+                if undone is .Ok(u) { write_file(mut w, "undone", u) } else { w.field_bool("undone", false) }
+                return
+            }
+        }
+        for name in ["patch", "result", "inverse", "undone"] { w.field_null(name) }
+    }
+    w.finish()
+}
+
+priv fn read_hex(c: std.json.Cursor) -> Vec<u8> fails { std.json.Bad, std.Malformed } {
+    std.enc.hex_decode_vec(c.as_str()?)?
+}
+
+priv fn read_file(c: std.json.Cursor) -> Option<Vec<u8>> fails { std.json.Bad, std.Malformed } {
+    if c.kind()? is .Null { Option.None } else { Option.Some(read_hex(c)?) }
+}
+
+/// `None` if the request is refused.
+priv fn request_patch(c: std.json.Cursor, path: hemoterm.tx.RelPath, file: Option<Vec<u8>>) -> Option<hemoterm.tx.Patch> fails { std.json.Bad, std.Malformed, hemoterm.tx.PathError } {
+    let op = c.field("op")?.as_str()?
+    if op == "apply" { return Option.Some(read_patch(c.field("patch")?)?) }
+    let base = if file is .Some(b) { b.clone() } else { Vec.new<u8>() }
+    let staged = if op == "write" {
+        let content = read_hex(c.field("content")?)?
+        if file.is_some() { try hemoterm.tx.stage_write(path, Option.Some(base.view_of()), content.view_of()) } else { try hemoterm.tx.stage_write(path, Option.None, content.view_of()) }
+    } else {
+        let old = read_hex(c.field("old")?)?
+        let new = read_hex(c.field("new")?)?
+        let all = c.field("all")?.as_bool()?
+        // There is nothing to edit.
+        if file.is_none() { return Option.None }
+        try hemoterm.tx.stage_edit(path, base.view_of(), old.view_of(), new.view_of(), all)
+    }
+    let .Ok(pending) = move staged else { return Option.None }
+    let p = pending.patch().to_owned()
+    pending.discard()
+    Option.Some(p)
+}
+
+priv fn read_patch(c: std.json.Cursor) -> hemoterm.tx.Patch fails { std.json.Bad, std.Malformed, hemoterm.tx.PathError } {
+    let change = c.field("change")?
+    hemoterm.tx.Patch {
+        path: hemoterm.tx.RelPath.parse(c.field("path")?.as_str()?)?,
+        pre: state_of(read_file(c.field("pre")?)?),
+        post: state_of(read_file(c.field("post")?)?),
+        change: read_change(change)?,
+        made_dirs: c.field("madeDirs")?.as_u64()?.to_u8(),
+    }
+}
+
+priv fn read_change(c: std.json.Cursor) -> hemoterm.tx.Change fails { std.json.Bad, std.Malformed } {
+    if c.opt_field("create")? is .Some(b) { return hemoterm.tx.Change.Create { bytes: read_hex(b)? } }
+    if c.opt_field("remove")? is .Some(b) { return hemoterm.tx.Change.Remove { bytes: read_hex(b)? } }
+    let splices = Vec.new<hemoterm.tx.Splice>()
+    let list = c.field("edit")?
+    while list.next_elem()? is .Some(s) {
+        splices.push(hemoterm.tx.Splice { skip: s.field("skip")?.as_u64()?, old: read_hex(s.field("old")?)?, new: read_hex(s.field("new")?)? })
+    }
+    hemoterm.tx.Change.Edit { splices }
+}
+
+priv fn session_object(line: [u8]) -> str fails { std.json.Bad, std.Malformed, hemoterm.tx.PathError, hemoterm.session.LineError } {
+    let tree = hemoterm.session.Tree.new()
+    let bytes = Vec.new<u8>()
+    let nodes = Vec.new<bool>()
+    let ops = std.json.Cursor.new(line).field("ops")?
+    while ops.next_elem()? is .Some(op) {
+        // The record of a line without its id and parent, which the tree gives.
+        let text = std.text.from_utf8_slice(op.raw()?)?
+        let full = "{\"id\":0,\"parent\":null,${text[1..text.len()]}"
+        let (_id, record) = hemoterm.session.read_record(std.bytes.of_str(full).view_of())?
+        nodes.push(record.body.is_node())
+        bytes.push_bytes(tree.append(record).view_of())
+    }
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("bytes", std.enc.hex_str(bytes.view_of()))
+        w.field_array("paths") { mut w =>
+            for i in 0u64..nodes.len() {
+                if nodes[i] { w.array { mut w => for id in tree.path(i) { w.u64(id) } } } else { w.null() }
+            }
+        }
+        write_id(mut w, "head", tree.head())
+        write_id(mut w, "undo", tree.undo_target())
+    }
+    w.finish()
+}
+
+priv fn write_id(mut w: std.json.Writer, name: str, id: Option<u64>) {
+    if id is .Some(n) { w.field_u64(name, n) } else { w.field_null(name) }
+}

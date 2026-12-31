@@ -6,8 +6,8 @@ import { pathToFileURL } from "node:url";
 
 // Nightly volumes of RFC-0015. A run keeps its cases in memory, so each volume is split.
 const VOLUMES = {
-  native: { diff: 200_000, terminals: 200_000 },
-  wasm: { diff: 200_000 },
+  native: { diff: 200_000, terminals: 200_000, patch: 50_000, session: 5_000 },
+  wasm: { diff: 200_000, patch: 50_000, session: 5_000 },
 };
 const CHUNK = 10_000;
 
@@ -16,7 +16,7 @@ export function commands(target, run) {
   const out = [];
   for (const [kind, cases] of Object.entries(VOLUMES[target])) {
     for (let i = 0; i < cases / CHUNK; i += 1) {
-      out.push(["parity/run.mjs", "--kind", kind, "--cases", String(CHUNK), "--seed", String(run * 1000 + i), "--target", target]);
+      out.push(["parity/run.mjs", "--kind", kind, "--cases", String(Math.min(CHUNK, cases)), "--seed", String(run * 1000 + i), "--target", target]);
     }
   }
   return out;

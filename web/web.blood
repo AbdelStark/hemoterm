@@ -47,6 +47,24 @@ pub fn draw_value(seed: u64, id: u64, lane: u64) -> u64 {
 @export("ht_diff")
 pub fn diff_json(line: [u8], mut out: [u8]) -> u32 {
     let .Some(bytes) = replay_case(line) else { return FAIL }
+    copy_out(bytes, mut out)
+}
+
+/// Replays one JSON patch case and writes its outputs as a JSON object. Fails like `ht_diff`.
+@export("ht_patch")
+pub fn patch_json(line: [u8], mut out: [u8]) -> u32 {
+    let .Some(text) = patch_outputs(line) else { return FAIL }
+    copy_out(std.bytes.of_str(text), mut out)
+}
+
+/// Replays one JSON session case and writes its outputs as a JSON object. Fails like `ht_diff`.
+@export("ht_session")
+pub fn session_json(line: [u8], mut out: [u8]) -> u32 {
+    let .Some(text) = session_outputs(line) else { return FAIL }
+    copy_out(std.bytes.of_str(text), mut out)
+}
+
+priv fn copy_out(bytes: Vec<u8>, mut out: [u8]) -> u32 {
     if bytes.len() > out.len() { return FAIL }
     for i in 0u64..bytes.len() { out[i] = bytes[i] }
     bytes.len().to_u32()

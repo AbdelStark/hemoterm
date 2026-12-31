@@ -545,12 +545,15 @@ pub fn main() -> u8 {
         let text = input.to_str() catch { std.Malformed { .. } => return fail_out("stdin is not UTF-8") }
         let line = text.trim()
         if line == "golden" { return run_golden() }
+        if line == "golden patch" { return run_state_golden("patch") }
+        if line == "golden session" { return run_state_golden("session") }
         let parts = line.split(" ")
-        if parts.len() < 3 { return fail_out("usage: golden | diff SEED CASES | terminals SEED CASES") }
+        if parts.len() < 3 { return fail_out("usage: golden [patch | session] | (diff | patch | session | terminals) SEED CASES") }
         let .Some(seed) = parse_u64_arg(parts[1].clone()) else { return fail_out("invalid seed") }
         let .Some(cases) = parse_u64_arg(parts[2].clone()) else { return fail_out("invalid cases") }
         if parts[0] == "diff" { return run_diff(seed, cases) }
+        if parts[0] == "patch" || parts[0] == "session" { return run_state(parts[0], seed, cases) }
         if parts[0] == "terminals" { return run_terminals(seed, cases) }
-        fail_out("usage: golden | diff SEED CASES | terminals SEED CASES")
+        fail_out("usage: golden [patch | session] | (diff | patch | session | terminals) SEED CASES")
     }
 }

@@ -46,7 +46,7 @@ priv fn store_error_text(e: hemoterm.tx.StoreError, path: str) -> str {
     match e {
         .NotFound => "there is no file $path",
         .Denied => "access to $path is denied",
-        .Symlink => "$path is a symbolic link, and a change would replace it; change the file that it points to",
+        .Symlink => "$path has a symbolic link in it, or is spelled differently on the disk; a change needs the real path",
         .Outside => "$path leads outside the workspace",
         .IsDir => "$path is a directory",
         .Full => "the disk is full; $path is unchanged",

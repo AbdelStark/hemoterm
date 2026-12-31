@@ -71,12 +71,13 @@ test "store changes nothing outside the root, through a link or in .git" {
         std.test.with_temp_dir("hemoterm-store") { base =>
             let w = sample(base)?
             provide { DirStore(w, "s") } {
-                for name in ["in", "out", "loop", "dangling", "outnothing", "dir"] { assert change_error(name)? == .Some(.Symlink) }
-                for name in ["outdir/secret", "outdir/new"] { assert change_error(name)? == .Some(.Outside) }
-                for name in [".git/config", ".GIT/config", "repo/config", "repo/hooks"] { assert change_error(name)? == .Some(.Denied) }
+                for name in ["in", "out", "loop", "dangling", "outnothing", "dir", "dir/b", "dir/new", "outdir/secret", "outdir/new", "repo/config", "repo/hooks"] { assert change_error(name)? == .Some(.Symlink) }
+                // Only a file system that ignores letter case finds these.
+                for name in ["A", "D/b", "d/B"] { if std.sys.Fs.exists("$base/w/$name")? { assert change_error(name)? == .Some(.Symlink) } }
+                for name in [".git/config", ".GIT/config"] { assert change_error(name)? == .Some(.Denied) }
                 assert change_error("d")? == .Some(.IsDir)
                 assert change_error("no/file")? == .Some(.NotFound)
-                for name in ["outdir/x/y", "repo/x/y", "dangling/y", "a/x/y"] {
+                for name in ["outdir/x/y", "repo/x/y", "dir/x/y", "dangling/y", "a/x/y"] {
                     let made = try hemoterm.tx.Store.make_parents(at(name)?)
                     assert made is .Err(_)
                 }
@@ -96,11 +97,11 @@ test "store replaces a file through a temporary file and keeps its mode" {
             provide { DirStore(w, "s") } {
                 let before = "bee"
                 for mode in [0o755u32, 0o600, 0o444, 0o666] {
-                    let temp = hemoterm.tx.Store.write_temp(at("dir/b")?, b"new", Option.Some(mode))?
+                    let temp = hemoterm.tx.Store.write_temp(at("d/b")?, b"new", Option.Some(mode))?
                     assert text_of("$base/w/in") == before
                     let temps = hemoterm.tx.Store.list_temps()?
                     assert temps.len() == 1 && temps[0] == temp && temp.path().starts_with("d/.hemoterm-")
-                    hemoterm.tx.Store.publish(temp, at("dir/b")?)?
+                    hemoterm.tx.Store.publish(temp, at("d/b")?)?
                     let now = hemoterm.tx.Store.load(at("d/b")?, 9)?
                     assert now == .Some(hemoterm.tx.FileImage { bytes: b"new".to_vec(), mode })
                     before = "new"
@@ -133,7 +134,7 @@ test "store makes parents and removes only empty ones" {
         std.test.with_temp_dir("hemoterm-store") { base =>
             let w = sample(base)?
             provide { DirStore(w, "s") } {
-                let deep = at("dir/x/y/z")?
+                let deep = at("d/x/y/z")?
                 assert hemoterm.tx.Store.missing_parents(at("a")?)? == 0
                 assert hemoterm.tx.Store.missing_parents(deep)? == 2
                 assert hemoterm.tx.Store.make_parents(deep)? == 2
@@ -145,6 +146,13 @@ test "store makes parents and removes only empty ones" {
                 // The nearest is gone already.
                 hemoterm.tx.Store.remove_parents(deep, 2)
                 assert !std.sys.Fs.exists("$base/w/d/x")? && std.sys.Fs.exists("$base/w/d/b")?
+                // A directory below a link is not at the path that the change names.
+                std.sys.Fs.make_dir_all("$base/w/d/s")?
+                let below = at("dir/s/z")?
+                let missing = try hemoterm.tx.Store.missing_parents(below)
+                assert missing is .Err(.Symlink)
+                hemoterm.tx.Store.remove_parents(below, 1)
+                assert std.sys.Fs.exists("$base/w/d/s")?
                 // Neither a file nor a link is a directory that a change made.
                 hemoterm.tx.Store.remove_parents(at("a/z")?, 1)
                 hemoterm.tx.Store.remove_parents(at("outdir/z")?, 1)

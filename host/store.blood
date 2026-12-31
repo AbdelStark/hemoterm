@@ -14,8 +14,7 @@ pub fn Workspace.root(w: Workspace) -> str {
     w.root.clone()
 }
 
-/// The files of a workspace. A link is followed only to a target inside the root, and never replaced.
-/// The rule for `.git` holds for the resolved path, so a link cannot get around it.
+/// The files of a workspace. A link is followed only for reading, and only to a target inside the root.
 /// `session` is in the name of each temporary file, so that sessions do not remove each other's.
 pub layer DirStore(work: Workspace, session: str): hemoterm.tx.Store needs { std.sys.Fs } {
     let temps: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
@@ -90,12 +89,30 @@ priv fn from_root(work: Workspace, full: str) -> hemoterm.tx.RelPath fails { hem
     rel
 }
 
+/// Fails with `Symlink` if `path` has a link in it, or spells an existing name differently than the disk does, as some file systems allow.
+/// Otherwise what a person or a policy approved would not be what changes.
+priv fn check_real(work: Workspace, path: hemoterm.tx.RelPath) needs { std.sys.Fs } fails { hemoterm.tx.StoreError } {
+    let allowed = try path.check_change()
+    if allowed is .Err(_) { fail .Denied }
+    let dir = work.root.clone()
+    for name in std.text.split(path.text(), "/") {
+        let full = std.path.join(dir, name)
+        match kind_at(full)? {
+            .None => return,
+            .Some(.Symlink) => fail .Symlink,
+            .Some(_) => {}
+        }
+        let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { kind, .. } => fail store_error(kind) }
+        if !(entries.any { e => e.name == name }) { fail .Symlink }
+        dir = full
+    }
+}
+
 /// Checks that a file at `path` can be replaced or created.
 priv fn place_change(work: Workspace, path: hemoterm.tx.RelPath) -> Place needs { std.sys.Fs } fails { hemoterm.tx.StoreError } {
-    let dirs = parents(path)
-    let dir = if dirs.is_empty() { work.root.clone() } else { resolve_in(work, dirs[0])? }
-    let full = std.path.join(dir, leaf(path.text()))
-    let _ = from_root(work, full)?
+    check_real(work, path)?
+    let full = std.path.join(work.root, path.text())
+    let dir = parent_of(full)
     if kind_at(dir)? is .None { fail .NotFound }
     match kind_at(full)? {
         .None => Place { dir, full, exists: false },
@@ -156,16 +173,14 @@ priv fn create_temp(full: str, bytes: [u8], mode: Option<u32>) -> bool needs { s
 
 /// The absolute paths of the parents that do not exist, nearest first.
 priv fn missing_dirs(work: Workspace, path: hemoterm.tx.RelPath) -> Vec<str> needs { std.sys.Fs } fails { hemoterm.tx.StoreError } {
+    check_real(work, path)?
     let missing: Vec<str> = []
     for dir in parents(path) {
-        let full = resolve_in(work, dir)?
+        let full = std.path.join(work.root, dir)
         if kind_at(full)? is .Some(kind) {
             if kind != .Dir { fail .Io { code: std.os.ENOTDIR } }
             break
         }
-        // A link to nothing is not a directory that could be made or removed.
-        if kind_at(std.path.join(work.root, dir))? is .Some(_) { fail .Symlink }
-        let _ = from_root(work, full)?
         missing.push(full)
     }
     if missing.len() > 255 { fail .Denied }
@@ -193,10 +208,10 @@ priv fn make_dirs(missing: Vec<str>) -> u8 needs { std.sys.Fs } fails { hemoterm
 /// Removes directory `dir` if it is empty. Returns whether it is gone.
 priv fn remove_empty(work: Workspace, dir: str) -> bool needs { std.sys.Fs } {
     let removed: Option<bool> = try {
-        let full = resolve_in(work, dir)?
-        let _ = from_root(work, full)?
-        // The change made a directory. A file or a link here is not from it.
-        match kind_at(std.path.join(work.root, dir))? {
+        // A link here is not from the change.
+        check_real(work, hemoterm.tx.RelPath.parse(dir)?)?
+        let full = std.path.join(work.root, dir)
+        match kind_at(full)? {
             .None => true,
             .Some(.Dir) => {
                 std.sys.Fs.remove(full)?

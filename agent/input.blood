@@ -28,10 +28,13 @@ priv fn app_key(mut a: App, key: hemoterm.tui.Key) needs { LlmStream, ToolExec, 
     let action = hemoterm.tui.keymap(app_mode(a), key)
     match action {
         .Some(.Submit) => app_submit(mut a)?,
-        .Some(.Interrupt) => if key is .Ctrl { c: 3 } {
-            if last is .Some(t) { if a.now_ms - t <= QUIT_MS { a.quit = true } }
-            a.ctrl_c_ms = Option.Some(a.now_ms)
-        },
+        .Some(.Interrupt) => {
+            if key is .Ctrl { c: 3 } {
+                if last is .Some(t) { if a.now_ms - t <= QUIT_MS { a.quit = true } }
+                a.ctrl_c_ms = Option.Some(a.now_ms)
+            }
+            turn_interrupt(mut a)?
+        }
         .Some(.Repaint) => a.screen.renderer.invalidate(),
         .Some(.Expand) => expand_last(mut a.view.blocks),
         .Some(.Approve) => call_decide(mut a, .Approve { source: "user" })?,

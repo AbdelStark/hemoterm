@@ -48,6 +48,8 @@ pub linear struct App {
     priv read_only: bool
     priv quit: bool
     priv ctrl_c_ms: Option<u64>
+    /// Requests that were repeated, for the draws of their delays.
+    priv retries: u64
     priv now_ms: u64
     priv view: hemoterm.tui.View
     priv screen: Screen
@@ -74,7 +76,7 @@ pub fn App.open(config: AppConfig, move history: hemoterm.session.Tree, move log
     let blocks = transcript_of(log.view_of(), history)
     let status = hemoterm.tui.Status { model: "", tokens_in: 0, tokens_out: 0, branch: "", fuel_left: .None, mode: config.mode.clone() }
     App {
-        config: config.clone(), tree: history, log, root, known, model: 0, phase: Phase.Idle, turn: turn_new(), read_only: false, quit: false, ctrl_c_ms: .None, now_ms: 0,
+        config: config.clone(), tree: history, log, root, known, model: 0, phase: Phase.Idle, turn: turn_new(), read_only: false, quit: false, ctrl_c_ms: .None, retries: 0, now_ms: 0,
         view: hemoterm.tui.View { blocks, scroll: .Tail, editor: hemoterm.tui.Editor.new(), overlay: .None, status },
         screen: Screen { size: config.size, cache: hemoterm.tui.LineCache.new(), renderer: hemoterm.tui.Renderer.blank(config.size), dirty: true, drawn_ms: 0 },
     }

@@ -26,6 +26,11 @@ pub fn ModelScript.live(m: ModelScript) -> u64 {
     std.sync.Shared.with_mutex(m.state) { mut s => s.streams.count { x => x.open } }
 }
 
+/// Requests so far.
+pub fn ModelScript.opened(m: ModelScript) -> u64 {
+    std.sync.Shared.with_mutex(m.state) { mut s => s.streams.len() }
+}
+
 /// Answers the n-th `open` with the n-th reply. The seed decides where texts are cut, and how often `poll` has nothing yet.
 pub layer LlmReplay(script: view ModelScript): LlmStream {
     pub fn open(request: ModelRequest) -> u64 fails { LlmError } {

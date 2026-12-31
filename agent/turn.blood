@@ -14,12 +14,26 @@ priv struct Turn {
     priv calls: Vec<Call>
     priv output: CommandOutput
     priv started_ms: u64
+    priv timeout_ms: u32
+    /// Set once the running command was told to stop.
+    priv stopping: Option<Stopping>
+    /// Whether the open stream gave an event. After that, a retry would show text twice.
+    priv heard: bool
+    /// Of the current request.
+    priv retries: u32
 }
+
+@derive(Copy) priv struct Stopping { priv timed_out: bool, priv kill_ms: u64 }
+
+/// How long a command that was told to stop may take.
+priv const STOP_MS: u64 = 2000
+priv const MAX_RETRIES: u32 = 4
+priv const MAX_DELAY_MS: u64 = 60000
 
 priv const MAX_STREAM_EVENTS: u64 = 64
 
 priv fn turn_new() -> Turn {
-    Turn { rounds: 0, reply: Reply.new(), model: ModelRef { provider: "", model: "" }, epoch: [0u8; 32], calls: [], output: output_new(), started_ms: 0 }
+    Turn { rounds: 0, reply: Reply.new(), model: ModelRef { provider: "", model: "" }, epoch: [0u8; 32], calls: [], output: output_new(), started_ms: 0, timeout_ms: 0, stopping: .None, heard: false, retries: 0 }
 }
 
 /// Starts a turn with a message of the user.
@@ -41,7 +55,25 @@ priv fn turn_advance(mut a: App) -> bool needs { LlmStream, ToolExec, hemoterm.s
     }
     if a.phase is .Streaming { stream } { return turn_stream(mut a, stream)? }
     if a.phase is .Running { .. } { return command_poll(mut a)? }
+    if a.phase is .Backoff { until_ms } { if a.now_ms >= until_ms { turn_request(mut a) } }
     false
+}
+
+/// Ends the turn at once, or after the command that runs. Each open call gets the result `interrupted`.
+priv fn turn_interrupt(mut a: App) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    if a.phase is .Idle { return }
+    if a.phase is .Running { child } {
+        // A command that already stops for its timeout keeps its deadline.
+        let kill_ms = if a.turn.stopping is .Some(s) { s.kill_ms } else { a.now_ms + STOP_MS }
+        a.turn.stopping = Option.Some(Stopping { timed_out: false, kill_ms })
+        return ToolExec.stop_child(child)
+    }
+    let replying = a.phase is .Streaming { .. }
+    turn_end(mut a)
+    if replying { reply_keep(mut a)? }
+    while !a.turn.calls.is_empty() { call_finish(mut a, .Interrupted, "interrupted", 0)? }
+    turn_end(mut a)
+    app_say(mut a, .Info, "interrupted")
 }
 
 priv fn turn_end(mut a: App) needs { LlmStream, ToolExec } {
@@ -67,18 +99,13 @@ priv fn turn_request(mut a: App) needs { LlmStream, ToolExec } {
         return turn_end(mut a)
     }
     a.turn.reply = Reply.new()
+    a.turn.heard = false
     a.turn.epoch = request.epoch()
     a.turn.model = info.model.clone()
     let opened = try LlmStream.open(request)
     match opened {
-        .Ok(stream) => {
-            a.turn.rounds += 1
-            phase_set(mut a, Phase.Streaming { stream })
-        }
-        .Err(e) => {
-            app_say(mut a, .Error, llm_error_text(e))
-            turn_end(mut a)
-        }
+        .Ok(stream) => phase_set(mut a, Phase.Streaming { stream }),
+        .Err(e) => request_failed(mut a, e, .None),
     }
 }
 
@@ -88,13 +115,14 @@ priv fn turn_stream(mut a: App, stream: u64) -> bool needs { LlmStream, ToolExec
         let e = LlmStream.poll(stream)
         if e is .Pending { return false }
         a.screen.dirty = true
-        if e is .Failed { error, .. } {
-            reply_failed(mut a, error)?
+        if e is .Failed { error, retry_after_ms } {
+            reply_failed(mut a, error, retry_after_ms)?
             return false
         }
+        a.turn.heard = true
         let added = try a.turn.reply.add(e)
         if added is .Err(error) {
-            reply_failed(mut a, error)?
+            reply_failed(mut a, error, .None)?
             return false
         }
         if e is .Text { delta } { show_text(mut a.view.blocks, delta) }
@@ -106,17 +134,40 @@ priv fn turn_stream(mut a: App, stream: u64) -> bool needs { LlmStream, ToolExec
     true
 }
 
-/// Keeps what arrived. The turn ends.
-priv fn reply_failed(mut a: App, error: LlmError) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+/// Asks again later if that can help and nothing arrived yet. Otherwise the turn ends.
+priv fn request_failed(mut a: App, error: LlmError, retry_after_ms: Option<u32>) needs { LlmStream, ToolExec } {
+    let passing = error is .RateLimited | .Overloaded | .Transport | .Timeout
+    if !passing || a.turn.heard || a.turn.retries >= MAX_RETRIES {
+        app_say(mut a, .Error, llm_error_text(error))
+        return turn_end(mut a)
+    }
+    let base = std.num.min(std.num.max(1000 << a.turn.retries.to_u64(), (retry_after_ms ?? 0).to_u64()), MAX_DELAY_MS)
+    let jitter = hemoterm.tx.draw_below(hemoterm.tx.draw(a.config.seed, hemoterm.tx.DrawKind.RetryJitter.id(a.retries), 0), 501)
+    let delay = base * (750 + jitter) / 1000
+    a.retries += 1
+    a.turn.retries += 1
+    phase_set(mut a, Phase.Backoff { until_ms: a.now_ms + delay })
+    app_say(mut a, .Warn, "${llm_error_text(error)}. Next try in ${(delay + 999) / 1000} s")
+}
+
+/// Keeps what arrived.
+priv fn reply_failed(mut a: App, error: LlmError, retry_after_ms: Option<u32>) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
     turn_end(mut a)
+    reply_keep(mut a)?
+    request_failed(mut a, error, retry_after_ms)
+}
+
+/// Records a reply that did not reach its end.
+priv fn reply_keep(mut a: App) needs { hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
     end_text(mut a.view.blocks)
     if !a.turn.reply.parts.is_empty() { app_append(mut a, a.turn.reply.body(a.turn.model, a.turn.epoch), .Buffered)? }
-    app_say(mut a, .Error, llm_error_text(error))
 }
 
 priv fn reply_done(mut a: App, stop: StopReason) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
     turn_end(mut a)
     end_text(mut a.view.blocks)
+    a.turn.rounds += 1
+    a.turn.retries = 0
     a.view.status.tokens_in = a.turn.reply.input
     a.view.status.tokens_out = a.turn.reply.output
     app_append(mut a, a.turn.reply.body(a.turn.model, a.turn.epoch), .Buffered)?
@@ -284,6 +335,8 @@ priv fn command_start(mut a: App, args: BashArgs) needs { LlmStream, ToolExec, h
             phase_set(mut a, Phase.Running { child: move child })
             a.turn.output = output_new()
             a.turn.started_ms = a.now_ms
+            a.turn.timeout_ms = args.timeout_ms
+            a.turn.stopping = Option.None
             card_update(mut a, a.turn.calls[0].record, .Running, .None)
         }
         .Err(e) => call_finish(mut a, .Failed, e.text(""), 0)?,
@@ -293,7 +346,15 @@ priv fn command_start(mut a: App, args: BashArgs) needs { LlmStream, ToolExec, h
 priv fn command_poll(mut a: App) -> bool needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
     let bytes: Vec<u8> = []
     let polled = hemoterm.tx.ChildPoll.Pending
-    if a.phase is .Running { child } { polled = ToolExec.poll_child(child, mut bytes) }
+    if a.phase is .Running { child } {
+        polled = ToolExec.poll_child(child, mut bytes)
+        if !(polled is .Exited) && a.turn.stopping is .None && a.now_ms >= a.turn.started_ms + a.turn.timeout_ms.to_u64() {
+            ToolExec.stop_child(child)
+            a.turn.stopping = Option.Some(Stopping { timed_out: true, kill_ms: a.now_ms + STOP_MS })
+        }
+    }
+    // Also for a command that never stops printing.
+    if a.turn.stopping is .Some(s) { if a.now_ms >= s.kill_ms && !(polled is .Exited) { return command_reap(mut a, .Kill)? } }
     match polled {
         .Pending => false,
         .Output { .. } => {
@@ -301,21 +362,29 @@ priv fn command_poll(mut a: App) -> bool needs { LlmStream, ToolExec, hemoterm.s
             card_update(mut a, a.turn.calls[0].record, .Running, Option.Some(hemoterm.tui.CardBody.Text { text: output_text(mut a.turn.output) }))
             true
         }
-        .Exited => {
-            match move std.mem.replace(mut a.phase, Phase.Next) {
-                .Running { child } => command_exit(mut a, ToolExec.reap(move child, .Collect))?,
-                other => phase_end(move other),
-            }
-            false
-        }
+        .Exited => command_reap(mut a, .Collect)?,
     }
+}
+
+/// Ends the command and records its result. Nothing more can be done in this step.
+priv fn command_reap(mut a: App, how: hemoterm.tx.Reap) -> bool needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    match move std.mem.replace(mut a.phase, Phase.Next) {
+        .Running { child } => {
+            let exit = ToolExec.reap(move child, how)
+            let interrupted = if a.turn.stopping is .Some(s) { !s.timed_out } else { false }
+            if interrupted { turn_interrupt(mut a)? } else { command_exit(mut a, exit)? }
+        }
+        other => phase_end(move other),
+    }
+    false
 }
 
 priv fn command_exit(mut a: App, exit: hemoterm.tx.ChildExit) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
     let text = output_text(mut a.turn.output)
     if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }
-    let how = match exit { .Code { n } => "exit status $n", .Signal { n } => "ended by signal $n", .Killed => "killed" }
+    let timed_out = a.turn.stopping is .Some(_)
+    let how = if timed_out { "timed out, and all its processes were ended" } else { match exit { .Code { n } => "exit status $n", .Signal { n } => "ended by signal $n", .Killed => "killed" } }
     let ms = a.now_ms - a.turn.started_ms
     text.push("$OMITTED$how after ${ms / 1000}.${ms % 1000 / 100} s]")
-    call_finish(mut a, if exit is .Code { n: 0 } { .Ok } else { .Failed }, text, a.turn.output.dropped)?
+    call_finish(mut a, if exit is .Code { n: 0 } && !timed_out { .Ok } else { .Failed }, text, a.turn.output.dropped)?
 }

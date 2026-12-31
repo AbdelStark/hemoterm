@@ -16,15 +16,15 @@ struct Scene {
     verdict: Verdict = Verdict.Approve { source: "test" }
     inputs: Vec<(u64, Event)>
     fault: Option<(u64, hemoterm.tx.Fault)> = .None
-    /// Comes instead of the event of the model with that number.
-    model_fault: Option<(u64, StreamEvent)> = .None
+    /// Each comes instead of the event of the model with that number.
+    model_faults: Vec<(u64, StreamEvent)> = []
     /// Someone writes this to `a` before the step with that number.
     outside: Option<(u64, str)> = .None
     max_rounds: u32 = 50
     seed: u64 = 1
 }
 
-layer LlmStream.Faulty(seen: view std.sync.Shared<std.sync.Mutex<u64>>, fault: view Option<(u64, StreamEvent)>): LlmStream needs { LlmStream } {
+layer LlmStream.Faulty(seen: view std.sync.Shared<std.sync.Mutex<u64>>, faults: view Vec<(u64, StreamEvent)>): LlmStream needs { LlmStream } {
     pub fn open(request: ModelRequest) -> u64 fails { LlmError } { LlmStream.open(request)? }
     pub fn poll(stream: u64) -> StreamEvent {
         let e = LlmStream.poll(stream)
@@ -33,7 +33,7 @@ layer LlmStream.Faulty(seen: view std.sync.Shared<std.sync.Mutex<u64>>, fault: v
             n += 1
             n
         }
-        if fault is .Some((at, bad)) { if n == at { return bad.clone() } }
+        for (at, bad) in faults { if n == at { return bad.clone() } }
         e
     }
     pub fn cancel(stream: u64) { LlmStream.cancel(stream) }
@@ -55,6 +55,9 @@ struct Ended {
     steps: u64
     frames: u64
     editor: str
+    /// When each request was sent.
+    asked_ms: Vec<u64>
+    ended_ms: u64
 }
 
 fn key(k: hemoterm.tui.Key) -> Event { Event.Input { input: hemoterm.tui.Input.Key { key: k } } }
@@ -90,7 +93,7 @@ fn play_scene(scene: Scene) -> Ended fails { hemoterm.session.LogError, hemoterm
     provide { hemoterm.session.SessionLog.Memory(log) } {
         let _ = hemoterm.session.SessionLog.append(session_record(.Session { schema: hemoterm.session.SCHEMA, workspace: "/w", prompt: "prompt/1", build: "test" }), .Sync)?
         let bytes = log.bytes()
-        provide { hemoterm.session.SessionLog.Faulty(plan), hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(commands), ExtHost.None, Tools, LlmReplay(model), LlmStream.Faulty(seen, scene.model_fault), Approval.Fixed(scene.verdict), Render.Keep(shown) } {
+        provide { hemoterm.session.SessionLog.Faulty(plan), hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(commands), ExtHost.None, Tools, LlmReplay(model), LlmStream.Faulty(seen, scene.model_faults), Approval.Fixed(scene.verdict), Render.Keep(shown) } {
             let cfg = config()
             cfg.max_rounds = scene.max_rounds
             let a = App.open(cfg, hemoterm.session.load(bytes.view_of())?.tree.clone(), bytes.clone())
@@ -98,6 +101,7 @@ fn play_scene(scene: Scene) -> Ended fails { hemoterm.session.LogError, hemoterm
             let step: u64 = 0
             let exit = false
             let next: u64 = 0
+            let asked: Vec<u64> = []
             while step < 20000 {
                 let event = Event.Tick
                 if next < scene.inputs.len() {
@@ -110,7 +114,11 @@ fn play_scene(scene: Scene) -> Ended fails { hemoterm.session.LogError, hemoterm
                 if scene.outside is .Some((when, text)) { if when == step { let _ = try files.put_file(path, std.bytes.of_str(text), 0o644) } }
                 commands.set_time(now)
                 let calls = a.turn.calls.len()
+                let interrupts = event == key(.Escape) && a.view.overlay is .None && !(a.phase is .Running { .. }) && !a.read_only
                 let wake = App.step(mut a, now, event)
+                if model.opened() > asked.len() { asked.push(now) }
+                // Esc ends a turn at once, unless a command has to stop first.
+                if interrupts { assert a.phase is .Idle }
                 // One tool action in a step, or none of a reply that was cut off.
                 assert calls <= a.turn.calls.len() + 1 || a.phase is .Idle
                 step += 1
@@ -130,7 +138,7 @@ fn play_scene(scene: Scene) -> Ended fails { hemoterm.session.LogError, hemoterm
             let out = Ended {
                 log: [], tree: hemoterm.session.Tree.new(), files: files.listing(), notices: [text.clone() for b in a.view.blocks if b is .Notice { text, .. }],
                 titles: [card_title(b) for b in a.view.blocks if b is .Tool { .. }], diffs: a.view.blocks.count { b => if b is .Tool { card } { card.body is .Diff { .. } } else { false } }, read_only: a.read_only, log_failed: false, idle: a.phase is .Idle, exit, steps: step,
-                frames: std.sync.Shared.with_mutex(shown) { mut s => s.frames.len() }, editor: a.view.editor.text.clone(),
+                frames: std.sync.Shared.with_mutex(shown) { mut s => s.frames.len() }, editor: a.view.editor.text.clone(), asked_ms: asked, ended_ms: now,
             }
             assert a.log == log.bytes()
             App.close(move a)
@@ -385,7 +393,7 @@ test "loop keeps what arrived of a reply that failed, and runs none of its calls
     let lost = StreamEvent.Failed { error: .Transport, retry_after_ms: .None }
     let wrong = StreamEvent.ToolArgs { delta: "{}" }
     for (at, bad, notice) in [(4u64, lost, "the connection to the model provider failed"), (1u64, wrong, "the model provider sent something that is not a valid reply")] {
-        let e = play_scene(Scene { replies: replies.clone(), model_fault: Option.Some((at, bad.clone())), inputs: typed(0, "go") })?
+        let e = play_scene(Scene { replies: replies.clone(), model_faults: [(at, bad.clone())], inputs: typed(0, "go") })?
         assert story(e) == if at == 1 { ["session", "user go"] } else { ["session", "user go", "assistant, interrupted"] }
         assert e.idle && e.notices == [notice.clone()] && !has_file(e, "b") && e.titles.is_empty()
     }

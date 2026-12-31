@@ -31,7 +31,7 @@ pub fn recover(bytes: [u8], mut loaded: Loaded, t_ms: u64) -> Vec<UnclearFile> n
         let found = close_intent(mut loaded.tree, intent, patch, t_ms)?
         if found is .Unclear { unclear.push(UnclearFile { intent, path: patch.path.text() }) }
     }
-    for body in missing_results(good, loaded.tree) {
+    for body in unanswered(good, loaded.tree) {
         append_both(mut loaded.tree, Record { parent: .None, t_ms, body: body.clone() }, .Buffered)?
     }
     unclear
@@ -73,8 +73,8 @@ priv fn close_intent(mut t: Tree, intent: u64, patch: hemoterm.tx.Patch, t_ms: u
     found
 }
 
-/// Results for the tool calls of the last reply that have none, oldest first.
-priv fn missing_results(bytes: [u8], t: Tree) -> Vec<Body> {
+/// `interrupted` results for the tool calls of the last reply that have none, oldest first. `bytes` is the log that `t` belongs to.
+pub fn unanswered(bytes: [u8], t: Tree) -> Vec<Body> {
     let .Some(head) = t.head() else { return [] }
     let answered = Vec.new<str>()
     let applied = Vec.new<(str, str)>()

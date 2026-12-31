@@ -1,0 +1,33 @@
+namespace hemoterm.agent
+
+pub struct ModelRequest { pub model: ModelRef, pub system: str, pub messages: Vec<Message>, pub tools: Vec<ToolSpec>, pub max_output: u32 }
+@derive(Eq, Show) pub enum Part {
+    Text { text: str }
+    ToolCall { id: str, name: str, args_json: str }
+    ToolResult { id: str, text: str, is_error: bool }
+    /// Provider data that must be returned unchanged, such as signed reasoning.
+    Opaque { wire: str, json: str }
+}
+@derive(Eq, Show) pub struct Message { pub role: Role, pub parts: Vec<Part> }
+
+@derive(Eq, Show) pub enum StreamEvent {
+    Pending
+    Text { delta: str }
+    ToolStart { id: str, name: str }
+    ToolArgs { delta: str }
+    PartEnd
+    Opaque { json: str }
+    Usage { input: u64, output: u64 }
+    Done { stop: StopReason }
+    Failed { error: LlmError, retry_after_ms: Option<u32> }
+}
+@derive(Copy, Eq, Show) pub enum StopReason { EndTurn, ToolUse, MaxTokens, ContextFull, Refused, Other }
+@derive(Copy, Eq, Show) pub enum LlmError { Config, Auth, Quota, RateLimited, Overloaded, BadRequest, ContextTooLong, Transport, Protocol, Timeout, Cancelled }
+
+/// Model replies. After `open`, a stream gives exactly one `Done` or `Failed`.
+pub service LlmStream {
+    pub fn open(request: ModelRequest) -> u64 fails { LlmError }
+    /// Returns the next event, or `Pending`. Never waits.
+    pub fn poll(stream: u64) -> StreamEvent
+    pub fn cancel(stream: u64)
+}

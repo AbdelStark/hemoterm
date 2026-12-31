@@ -1,1 +1,70 @@
 namespace hemoterm.agent
+
+@derive(Copy, Eq, Show) pub enum Role { User, Assistant }
+@derive(Eq, Show) pub struct ModelRef { pub provider: str, pub model: str }
+@derive(Eq, Show) pub struct ToolSpec { pub name: str, pub description: str, pub input_schema: str }
+
+@derive(Eq) pub struct ReadArgs { pub path: hemoterm.tx.RelPath, pub offset: u64, pub limit: u64 }
+@derive(Eq, Show) pub struct BashArgs { pub command: str, pub timeout_ms: u32 }
+@derive(Eq) pub enum ChangeArgs {
+    Write { path: hemoterm.tx.RelPath, content: str }
+    Edit { path: hemoterm.tx.RelPath, old: str, new: str, all: bool }
+    /// An inverse for `/undo`, or an extension's change.
+    Exact { patch: hemoterm.tx.Patch }
+}
+@derive(Eq, Show) pub struct ToolText { pub text: str, pub dropped: u64 }
+@derive(Eq, Show) pub struct FileList { pub paths: Vec<str>, pub truncated: bool }
+@derive(Eq) pub struct ExtReply { pub text: str, pub is_error: bool, pub fuel_left: u64, pub changes: Vec<hemoterm.tx.Patch> }
+@derive(Copy, Eq, Show) pub enum ToolError {
+    Path { error: hemoterm.tx.PathError }
+    Patch { error: hemoterm.tx.PatchError }
+    Store { error: hemoterm.tx.StoreError }
+    Proc { error: hemoterm.tx.ProcError }
+    Stale, Unread, BadArguments, UnknownTool
+    Extension { code: u16 }
+}
+
+/// The world as the loop sees it. No operation waits, and none carries time or randomness.
+pub service ToolExec {
+    pub fn read(args: ReadArgs) -> ToolText fails { ToolError }
+    pub fn list_files() -> FileList fails { ToolError }
+    /// Computes a change. Writes nothing.
+    pub fn stage(change: ChangeArgs) -> hemoterm.tx.PendingPatch fails { ToolError }
+    /// Applies a logged patch. Consumes it on success and on failure.
+    pub fn commit(move p: hemoterm.session.LoggedPatch) -> hemoterm.tx.Receipt fails { hemoterm.tx.CommitError }
+    pub fn spawn(args: BashArgs) -> hemoterm.tx.ChildHandle fails { ToolError }
+    pub fn poll_child(h: hemoterm.tx.ChildHandle, mut out: Vec<u8>) -> hemoterm.tx.ChildPoll
+    /// Asks the child's process group to end. Returns at once.
+    pub fn stop_child(h: hemoterm.tx.ChildHandle)
+    pub fn reap(move h: hemoterm.tx.ChildHandle, how: hemoterm.tx.Reap) -> hemoterm.tx.ChildExit
+    pub fn ext_tools() -> Vec<ToolSpec>
+    /// Runs an extension tool to completion and returns its text and staged changes.
+    pub fn ext_call(tool: str, args_json: str) -> ExtReply fails { ToolError }
+    pub fn ext_admin(op: hemoterm.tui.ExtOp) -> str fails { ToolError }
+}
+
+pub enum ApprovalRequest {
+    Change { tool: str, patch: view hemoterm.tx.Patch }
+    Command { command: str }
+    ExtLoad { name: str, grants: Vec<str> }
+    ExtCall { tool: str, args_json: str }
+}
+@derive(Eq, Show) pub enum Verdict { Approve { source: str }, Deny { reason: str, source: str }, Ask }
+
+pub service Approval { pub fn decide(request: ApprovalRequest) -> Verdict }
+
+pub service Render { pub fn present(bytes: [u8]) }
+
+/// Implemented by `ext`. Only `ToolExec` layers use it.
+pub service ExtHost {
+    pub fn tools() -> Vec<ToolSpec>
+    pub fn call(tool: str, args_json: str) -> ExtReply fails { ToolError }
+    pub fn admin(op: hemoterm.tui.ExtOp) -> str fails { ToolError }
+}
+
+/// Has no tools and refuses every operation.
+pub layer ExtHost.None: ExtHost {
+    pub fn tools() -> Vec<ToolSpec> { [] }
+    pub fn call(tool: str, args_json: str) -> ExtReply fails { ToolError } { fail .UnknownTool }
+    pub fn admin(op: hemoterm.tui.ExtOp) -> str fails { ToolError } { fail .UnknownTool }
+}

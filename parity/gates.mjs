@@ -83,6 +83,19 @@ function scan(text, pattern, file, gate, message, found) {
   }
 }
 
+const FIVE = new Set(["LlmStream", "ToolExec", "hemoterm.session.SessionLog", "Approval", "Render"]);
+
+// INV-FIVE. A layer may need more: it is below the five services.
+function checkFive(file, text) {
+  const found = [];
+  for (const match of text.matchAll(/\bfn\b[^{}]*?(?:\bfails\s*\{[^}]*\}\s*)?\bneeds\s*\{([^}]*)\}/g)) {
+    for (const name of match[1].split(",").map((part) => part.trim()).filter(Boolean)) {
+      if (!FIVE.has(name)) found.push(`${file}: INV-FIVE: a function needs ${name}`);
+    }
+  }
+  return found;
+}
+
 export function checkSource(pkg, file, src) {
   const found = [];
   if (!CORE_EMPTY_CAPS.includes(pkg) || file.endsWith("_tests.blood")) return found;
@@ -101,6 +114,7 @@ export function checkSource(pkg, file, src) {
       found.push(`${file}: G-VIS: item with neither pub nor priv: ${trimmed}`);
     }
   }
+  if (pkg === "agent") found.push(...checkFive(file, text));
   scan(text, /\b(Map|Set)\b[\s\S]{0,80}\.(entries|keys_view|items_view)\s*\(/g, file, "G-MAP", "Map or Set iteration", found);
   scan(text, /\bfor\b[\s\S]{0,40}\bin\b[\s\S]{0,40}\b(Map|Set)\b/g, file, "G-MAP", "Map or Set iteration", found);
   return found;

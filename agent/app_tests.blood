@@ -1,0 +1,108 @@
+namespace hemoterm.agent
+
+/// Only commands. The other operations are not used when an App closes.
+layer ToolExec.Commands: ToolExec needs { hemoterm.tx.Proc } {
+    pub fn read(args: ReadArgs) -> ToolText fails { ToolError } { fail .UnknownTool }
+    pub fn list_files() -> FileList fails { ToolError } { fail .UnknownTool }
+    pub fn stage(change: ChangeArgs) -> hemoterm.tx.PendingPatch fails { ToolError } { fail .UnknownTool }
+    pub fn commit(move p: hemoterm.session.LoggedPatch) -> hemoterm.tx.Receipt fails { hemoterm.tx.CommitError } {
+        let _ = hemoterm.session.LoggedPatch.release(move p)
+        fail .Unknown
+    }
+    pub fn spawn(args: BashArgs) -> hemoterm.tx.ChildHandle fails { ToolError } {
+        try { hemoterm.tx.Proc.spawn(args.command)? } catch { e => fail .Proc { error: e } }
+    }
+    pub fn poll_child(h: hemoterm.tx.ChildHandle, mut out: Vec<u8>) -> hemoterm.tx.ChildPoll { hemoterm.tx.Proc.poll(h, mut out) }
+    pub fn stop_child(h: hemoterm.tx.ChildHandle) { hemoterm.tx.Proc.stop(h) }
+    pub fn reap(move h: hemoterm.tx.ChildHandle, how: hemoterm.tx.Reap) -> hemoterm.tx.ChildExit { hemoterm.tx.Proc.reap(move h, how) }
+    pub fn ext_tools() -> Vec<ToolSpec> { [] }
+    pub fn ext_call(tool: str, args_json: str) -> ExtReply fails { ToolError } { fail .UnknownTool }
+    pub fn ext_admin(op: hemoterm.tui.ExtOp) -> str fails { ToolError } { fail .UnknownTool }
+}
+
+/// Counts open streams.
+layer LlmStream.Count(open_streams: view std.sync.Shared<std.sync.Mutex<u64>>): LlmStream {
+    pub fn open(request: ModelRequest) -> u64 {
+        std.sync.Shared.with_mutex(open_streams) { mut n => n = n + 1 }
+        7
+    }
+    pub fn poll(stream: u64) -> StreamEvent { StreamEvent.Pending }
+    pub fn cancel(stream: u64) {
+        assert stream == 7
+        std.sync.Shared.with_mutex(open_streams) { mut n => n = n - 1 }
+    }
+}
+
+fn config() -> AppConfig {
+    AppConfig { model: ModelRef { provider: "p", model: "m" }, mode: "ask", max_rounds: 50, system_append: "", seed: 1, size: hemoterm.tui.Size { rows: 24, cols: 80 } }
+}
+
+fn session_record(body: hemoterm.session.Body) -> hemoterm.session.Record { hemoterm.session.Record { parent: .None, t_ms: 1, body: body.clone() } }
+
+/// A session whose last reply asked for the calls `c1`, which has a result, and `c2`.
+fn session_with_open_call() -> hemoterm.session.MemoryLog fails { hemoterm.session.LogError } {
+    let log = hemoterm.session.MemoryLog.new()
+    errdefer log.close()
+    provide { hemoterm.session.SessionLog.Memory(log) } {
+        for body in [
+            hemoterm.session.Body.Session { schema: hemoterm.session.SCHEMA, workspace: "/w", prompt: "prompt/1", build: "test" },
+            hemoterm.session.Body.User { text: "go" },
+            hemoterm.session.Body.Assistant { json: "{}", epoch: [0u8; 32], interrupted: false },
+            hemoterm.session.Body.ToolCall { call: "c1", tool: "bash", args_json: "{}" },
+            hemoterm.session.Body.ToolCall { call: "c2", tool: "edit", args_json: "{}" },
+            hemoterm.session.Body.ToolResult { call: "c1", text: "ok", is_error: false, dropped: 0 },
+        ] { let _ = hemoterm.session.SessionLog.append(session_record(body), .Sync)? }
+    }
+    log
+}
+
+/// Opens an App on `log`, puts it in the phase that `kind` names, closes it, and returns the number of new records.
+fn close_in(kind: u64, log: hemoterm.session.MemoryLog, script: hemoterm.tx.ProcScript) -> u64 fails { hemoterm.session.LoadError, hemoterm.tx.PathError, hemoterm.tx.PatchError, ToolError } {
+    let streams = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move streams)
+    let bytes = log.bytes()
+    let tree = hemoterm.session.load(bytes.view_of())?.tree
+    let before = tree.len()
+    provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Proc.Script(script), ToolExec.Commands, LlmStream.Count(streams) } {
+        let phase = match kind {
+            0 => Phase.Idle,
+            1 => Phase.Streaming { stream: LlmStream.open(ModelRequest { model: config().model, system: "", messages: [], tools: [], max_output: 1 }) ?? 0 },
+            2 => Phase.DecidingChange { patch: hemoterm.tx.stage_write(hemoterm.tx.RelPath.parse("a")?, .None, b"new")? },
+            3 => Phase.DecidingCommand { args: BashArgs { command: "sleep", timeout_ms: 1 } },
+            4 => Phase.Running { child: ToolExec.spawn(BashArgs { command: "sleep", timeout_ms: 1 })? },
+            _ => Phase.Backoff { until_ms: 5 },
+        }
+        let a = App.open(config(), tree.clone(), bytes.clone())
+        let old = std.mem.replace(mut a.phase, move phase)
+        phase_end(move old)
+        App.close(move a)
+        assert script.live() == 0
+        assert std.sync.Shared.with_mutex(streams) { mut n => n } == 0
+    }
+    hemoterm.session.load(log.bytes().view_of())?.tree.len() - before
+}
+
+test "app close keeps INV-HOLD: it leaves no patch, command or stream in any phase, and answers the open call once" {
+    for kind in 0u64..6 {
+        let log = session_with_open_call()?
+        defer hemoterm.session.MemoryLog.close(move log)
+        let script = hemoterm.tx.ProcScript.new([hemoterm.tx.ScriptedCommand { command: "sleep", output: [], exit: 0, ms: 1000 }])
+        defer hemoterm.tx.ProcScript.close(move script)
+        assert close_in(kind, log, script)? == 1
+        let bytes = log.bytes()
+        let tree = hemoterm.session.load(bytes.view_of())?.tree
+        let last = hemoterm.session.record_at(bytes.view_of(), tree, tree.len() - 1)
+        assert last.map { move r => r.body.clone() } == Option.Some(hemoterm.session.Body.ToolResult { call: "c2", text: "interrupted", is_error: true, dropped: 0 })
+        assert close_in(kind, log, script)? == 0
+    }
+}
+
+test "app without extensions has no tools and refuses" {
+    provide { ExtHost.None } {
+        assert ExtHost.tools().is_empty()
+        let called = try ExtHost.call("x", "{}")
+        assert called is .Err(.UnknownTool)
+        let listed = try ExtHost.admin(.List)
+        assert listed is .Err(.UnknownTool)
+    }
+}

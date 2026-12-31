@@ -1,0 +1,27 @@
+namespace hemoterm.agent
+
+/// What is wrong with a file that a person wrote. `field` is empty if it is the whole file.
+/// `text` never repeats a value, because it could be a key.
+@derive(Eq, Show) pub struct FieldError { pub field: str, pub text: str }
+
+pub fn FieldError.must_be(field: str, what: str) -> FieldError { FieldError { field: field.clone(), text: "must be $what" } }
+
+/// Says in plain words why `bytes` could not be decoded, and in which line.
+pub fn FieldError.of(bad: std.json.Bad, bytes: [u8]) -> FieldError {
+    let line = 1 + std.bytes.count_byte(bytes[..std.num.min(bad.at, bytes.len)], '\n')
+    let what = if bad.found is .Missing { "is missing" } else {
+        match bad.expected {
+            "a known field" => "does not exist",
+            "a unique field" => "is given twice",
+            "str" => "must be a string",
+            "u8" | "u16" | "u32" | "u64" => "must be a whole number in range",
+            "a list" => "must be a list",
+            "a JSON value" | "the end of the input" => "is not JSON",
+            _ => "must be an object",
+        }
+    }
+    FieldError { field: (bad.field ?? "").clone(), text: "$what (line $line)" }
+}
+
+/// The field and the text, for a message.
+pub fn FieldError.message(e: FieldError) -> str { "${if e.field.is_empty() { "the file" } else { "`${e.field}`" }} ${e.text}" }

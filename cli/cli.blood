@@ -1,12 +1,20 @@
 namespace hemoterm.cli
 
-/// `session` commands, or without arguments `docs/keys.md` until the interactive command exists.
+/// `session` commands. Without arguments, checks the configuration and prints `docs/keys.md`, until the interactive command exists.
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        let done = if args.is_empty() { Output { out: hemoterm.tui.keys_markdown(), err: "", code: 0 } } else if args[0] == "session" { session_command(args[1..]) } else { usage("only the session commands exist so far") }
+        let done = if args.is_empty() { print_keys() } else if args[0] == "session" { session_command(args[1..]) } else { usage("only the session commands exist so far") }
         std.sys.Stdio.write_err_bytes(std.bytes.of_str(done.err)) catch { std.sys.IoError { .. } => return 1 }
         std.sys.Stdio.write_out(std.bytes.of_str(done.out)) catch { std.sys.IoError { .. } => return 1 }
         done.code
     }
+}
+
+priv fn print_keys() -> Output needs { std.sys.Fs, std.sys.Env } {
+    try {
+        let work = hemoterm.host.Workspace.open(".") catch { e => fail failed(io_text("current directory", e)) }
+        let _ = Config.load(work.root(), Overrides {})?
+        printed(hemoterm.tui.keys_markdown())
+    } catch { o => o }
 }

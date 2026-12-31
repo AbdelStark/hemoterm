@@ -1,0 +1,144 @@
+namespace hemoterm.cli
+
+pub const CONFIG_SCHEMA: str = "hemoterm.config/1"
+
+/// The configuration file. Only `schema` has to be there.
+@derive(Eq, std.Json) @std.Json(deny_unknown_fields)
+pub struct Config {
+    pub schema: str
+    pub providers: Vec<ProviderConfig> = []
+    /// `provider/model`. Empty means the first model.
+    pub default_model: str = ""
+    pub approve: str = "ask"
+    pub policy: str = ""
+    pub max_rounds: u32 = 50
+    pub system_append: str = ""
+    pub bash: BashConfig = BashConfig {}
+    pub ignore_dirs: Vec<str> = hemoterm.agent.default_ignore_dirs()
+    /// From the name that a manifest uses to the variable with the value.
+    pub ext_secrets: Map<str, str> = Map.new<str, str>()
+    pub signing_key: str = ""
+}
+
+@derive(Eq, std.Json) @std.Json(deny_unknown_fields)
+pub struct ProviderConfig { pub name: str, pub wire: str, pub base_url: str, pub key_env: str = "", pub models: Vec<ModelConfig> }
+
+@derive(Eq, std.Json) @std.Json(deny_unknown_fields)
+pub struct ModelConfig { pub id: str, pub context_tokens: u32, pub max_output_tokens: u32 }
+
+@derive(Eq, std.Json) @std.Json(deny_unknown_fields)
+pub struct BashConfig { pub env_allow: Vec<str> = [] }
+
+
+/// What options on the command line replace.
+@derive(Eq) pub struct Overrides { pub model: Option<str> = Option.None, pub approve: Option<str> = Option.None, pub policy: Option<str> = Option.None }
+
+/// Where the configuration of this user is. A relative path would depend on the current directory, so it does not count.
+priv fn config_path() -> str needs { std.sys.Env } fails { std.NotFound } {
+    let xdg = std.os.env("XDG_CONFIG_HOME") ?? ""
+    if xdg.starts_with("/") { return std.path.join(xdg, "hemoterm/config.json") }
+    let home = std.os.env("HOME")?
+    if !home.starts_with("/") { fail std.NotFound {} }
+    std.path.join(home, ".config/hemoterm/config.json")
+}
+
+/// Reads the configuration of this user, or the defaults if there is no file. Nothing in the workspace `root` is read:
+/// it could come from someone else, and the model can change it.
+pub fn Config.load(root: str, options: Overrides) -> Config needs { std.sys.Fs, std.sys.Env } fails { Output } {
+    let c = Config { schema: CONFIG_SCHEMA }
+    if (try config_path()) is .Ok(path) {
+        try {
+            let bytes = std.sys.Fs.read(path)?
+            let inside = if root == "/" { "/" } else { "$root/" }
+            if std.sys.Fs.resolve(path)?.starts_with(inside) { fail invalid("$path: this file is inside the workspace, where the model can change it. Start hemoterm in another directory") }
+            c = Config.parse(bytes.view_of())?
+        } catch {
+            std.sys.IoError { kind, .. } => if !(kind is .NotFound) { fail invalid("$path: ${kind.message()}") },
+            hemoterm.agent.FieldError { field, text } => fail invalid("$path: ${hemoterm.agent.FieldError { field, text }.message()}"),
+            Output { out, err, code } => fail Output { out, err, code },
+        }
+    }
+    c.set(options) catch { e => fail invalid("${e.message()}") }
+    c
+}
+
+/// Reads and checks a configuration file.
+pub fn Config.parse(bytes: [u8]) -> Config fails { hemoterm.agent.FieldError } {
+    let c = std.json.decode_bytes<Config>(bytes) catch { bad => {
+        let e = hemoterm.agent.FieldError.of(bad, bytes)
+        if e.field == "key" || e.field == "api_key" { e.text = "${e.text}. A key does not belong in this file. `key_env` names the environment variable with the key" }
+        fail e
+    } }
+    c.check()?
+    c
+}
+
+/// Applies the options and checks again.
+pub fn Config.set(mut c: Config, o: Overrides) fails { hemoterm.agent.FieldError } {
+    if o.model is .Some(m) { c.default_model = m.clone() }
+    if o.policy is .Some(p) { c.policy = p.clone() }
+    if o.approve is .Some(a) { c.approve = a.clone() }
+    c.check_choices()?
+}
+
+priv fn Config.check(c: Config) fails { hemoterm.agent.FieldError } {
+    if c.schema != CONFIG_SCHEMA { fail hemoterm.agent.FieldError.must_be("schema", "\"$CONFIG_SCHEMA\"") }
+    let names: Vec<str> = []
+    for p in c.providers {
+        if p.name.is_empty() || p.name.contains("/") || names.contains(p.name) { fail hemoterm.agent.FieldError.must_be("name", "different for each provider, and without `/`") }
+        names.push(p.name.clone())
+        if wire_of(p.wire) is .None { fail hemoterm.agent.FieldError.must_be("wire", "\"messages\" or \"chat\"") }
+        let _ = hemoterm.host.is_clear(p.base_url) catch {
+            hemoterm.host.BaseUrlError.NotUrl => fail hemoterm.agent.FieldError.must_be("base_url", "an address such as https://api.example.com"),
+            hemoterm.host.BaseUrlError.NotSecure => fail hemoterm.agent.FieldError.must_be("base_url", "an address with https. Only a server on this machine can use http"),
+        }
+        if !p.key_env.is_empty() && !is_variable(p.key_env) { fail hemoterm.agent.FieldError.must_be("key_env", "the name of an environment variable, not the key itself") }
+        let ids: Vec<str> = []
+        for m in p.models {
+            if m.id.is_empty() || ids.contains(m.id) { fail hemoterm.agent.FieldError.must_be("id", "different for each model of a provider") }
+            ids.push(m.id.clone())
+            if m.max_output_tokens == 0 { fail hemoterm.agent.FieldError.must_be("max_output_tokens", "at least 1") }
+            if m.context_tokens < m.max_output_tokens { fail hemoterm.agent.FieldError.must_be("context_tokens", "at least as large as max_output_tokens") }
+        }
+    }
+    if c.max_rounds == 0 { fail hemoterm.agent.FieldError.must_be("max_rounds", "at least 1") }
+    if c.bash.env_allow.any({ v => !is_variable(v) }) { fail hemoterm.agent.FieldError.must_be("env_allow", "a list of names of environment variables") }
+    if c.ignore_dirs.any({ d => d.is_empty() || d.contains("/") }) { fail hemoterm.agent.FieldError.must_be("ignore_dirs", "a list of directory names without `/`") }
+    for (_, v) in c.ext_secrets.entries() { if !is_variable(v) { fail hemoterm.agent.FieldError.must_be("ext_secrets", "an object from names to names of environment variables, not the secrets themselves") } }
+    // From a file, a relative path would depend on the current directory, which can be a workspace.
+    if !c.policy.is_empty() && !c.policy.starts_with("/") { fail hemoterm.agent.FieldError.must_be("policy", "an absolute path") }
+    if !c.signing_key.is_empty() && !c.signing_key.starts_with("/") { fail hemoterm.agent.FieldError.must_be("signing_key", "an absolute path") }
+    c.check_choices()?
+}
+
+/// The fields that options can replace.
+priv fn Config.check_choices(c: Config) fails { hemoterm.agent.FieldError } {
+    if !["ask", "edits", "all", "deny", "policy"].to_vec().contains(c.approve) { fail hemoterm.agent.FieldError.must_be("approve", "ask, edits, all, deny or policy") }
+    if c.approve == "policy" && c.policy.is_empty() { fail hemoterm.agent.FieldError { field: "policy", text: "is missing. `approve` is \"policy\", so it must name a policy file" } }
+    if !c.default_model.is_empty() && !c.models().any({ m => full_name(m) == c.default_model }) { fail hemoterm.agent.FieldError.must_be("default_model", "one of the models of a provider, written as provider/model") }
+}
+
+priv fn full_name(m: hemoterm.agent.ModelInfo) -> str { "${m.model.provider}/${m.model.model}" }
+
+/// All models, with the chosen one first.
+pub fn Config.models(c: Config) -> Vec<hemoterm.agent.ModelInfo> {
+    let first: Vec<hemoterm.agent.ModelInfo> = []
+    let rest: Vec<hemoterm.agent.ModelInfo> = []
+    for p in c.providers {
+        for m in p.models {
+            let info = hemoterm.agent.ModelInfo { model: hemoterm.agent.ModelRef { provider: p.name.clone(), model: m.id.clone() }, max_output: m.max_output_tokens }
+            if full_name(info) == c.default_model { first.push(info) } else { rest.push(info) }
+        }
+    }
+    first.append_move(move rest)
+    first
+}
+
+priv fn wire_of(name: str) -> Option<hemoterm.agent.Wire> { match name { "messages" => Option.Some(.Messages), "chat" => Option.Some(.Chat), _ => .None } }
+
+priv fn is_variable(name: str) -> bool {
+    !name.is_empty() && !std.text.is_ascii_digit(name.byte(0)) && std.bytes.of_str(name).all { b => std.text.is_ascii_alnum(b) || b == '_' }
+}
+
+/// A start error. Its exit code is 2.
+priv fn invalid(text: str) -> Output { Output { out: "", err: "error[HT701]: ${printable(text)}\n", code: 2 } }

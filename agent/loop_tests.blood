@@ -21,6 +21,10 @@ struct Scene {
     /// Someone writes this to `a` before the step with that number.
     outside: Option<(u64, str)> = .None
     max_rounds: u32 = 50
+    /// The time between two steps when the App waits for a key.
+    idle_ms: u64 = 50
+    /// The terminal takes no frame before the step with that number.
+    ready_at: u64 = 0
     seed: u64 = 1
 }
 
@@ -58,6 +62,10 @@ struct Ended {
     /// When each request was sent.
     asked_ms: Vec<u64>
     ended_ms: u64
+    /// When each question was first on the screen, and its text.
+    questions: Vec<(u64, str)>
+    /// Each position that a question was scrolled to.
+    scrolls: Vec<u64>
 }
 
 fn key(k: hemoterm.tui.Key) -> Event { Event.Input { input: hemoterm.tui.Input.Key { key: k } } }
@@ -102,6 +110,8 @@ fn play_scene(scene: Scene) -> Ended fails { hemoterm.session.LogError, hemoterm
             let exit = false
             let next: u64 = 0
             let asked: Vec<u64> = []
+            let questions: Vec<(u64, str)> = []
+            let scrolls: Vec<u64> = []
             while step < 20000 {
                 let event = Event.Tick
                 if next < scene.inputs.len() {
@@ -113,10 +123,16 @@ fn play_scene(scene: Scene) -> Ended fails { hemoterm.session.LogError, hemoterm
                 }
                 if scene.outside is .Some((when, text)) { if when == step { let _ = try files.put_file(path, std.bytes.of_str(text), 0o644) } }
                 commands.set_time(now)
+                std.sync.Shared.with_mutex(shown) { mut s => s.ready = step >= scene.ready_at }
+                let unseen = !(a.view.overlay is .Approve { a: p } && p.shown_at_ms > 0)
                 let calls = a.turn.calls.len()
                 let interrupts = event == key(.Escape) && a.view.overlay is .None && !(a.phase is .Running { .. }) && !a.read_only
                 let wake = App.step(mut a, now, event)
                 if model.opened() > asked.len() { asked.push(now) }
+                if a.view.overlay is .Approve { a: p } { if p.scroll != (scrolls.get_cloned(scrolls.len().saturating_sub(1)) ?? 0) { scrolls.push(p.scroll) } }
+                if a.view.overlay is .Approve { a: p } { if unseen && p.shown_at_ms > 0 { questions.push((now, "${p.title}\n${std.text.join([l.text.clone() for l in p.lines], "\n")}")) } }
+                // Nobody waits for an answer to a question that is not on the screen.
+                if a.phase is .DecidingChange { .. } | .DecidingCommand { .. } { assert a.view.overlay is .Approve { a: p } && (p.shown_at_ms > 0 || a.screen.size.is_too_small() || wake is .Within { .. }) }
                 // Esc ends a turn at once, unless a command has to stop first.
                 if interrupts { assert a.phase is .Idle }
                 // One tool action in a step, or none of a reply that was cut off.
@@ -131,14 +147,14 @@ fn play_scene(scene: Scene) -> Ended fails { hemoterm.session.LogError, hemoterm
                     .Within { ms } => now += ms.to_u64(),
                     .OnInput => {
                         if next >= scene.inputs.len() { break }
-                        now += 50
+                        now += scene.idle_ms
                     }
                 }
             }
             let out = Ended {
                 log: [], tree: hemoterm.session.Tree.new(), files: files.listing(), notices: [text.clone() for b in a.view.blocks if b is .Notice { text, .. }],
                 titles: [card_title(b) for b in a.view.blocks if b is .Tool { .. }], diffs: a.view.blocks.count { b => if b is .Tool { card } { card.body is .Diff { .. } } else { false } }, read_only: a.read_only, log_failed: false, idle: a.phase is .Idle, exit, steps: step,
-                frames: std.sync.Shared.with_mutex(shown) { mut s => s.frames.len() }, editor: a.view.editor.text.clone(), asked_ms: asked, ended_ms: now,
+                frames: std.sync.Shared.with_mutex(shown) { mut s => s.frames.len() }, editor: a.view.editor.text.clone(), asked_ms: asked, ended_ms: now, questions, scrolls,
             }
             assert a.log == log.bytes()
             App.close(move a)
@@ -228,7 +244,7 @@ fn random_scene(seed: u64) -> Scene {
         ("bash", "{\"command\":\"make\"}"), ("bash", "{\"command\":\"sleep\"}"), ("bash", "not json"), ("none", "{}"),
     ]
     let stops = [StopReason.ToolUse, .ToolUse, .ToolUse, .EndTurn, .MaxTokens, .Refused]
-    let keys = [hemoterm.tui.Key.Char { c: 'y' }, .Char { c: 'n' }, .Escape, .Ctrl { c: 3 }, .Enter, .Ctrl { c: 12 }, .Up]
+    let keys = [hemoterm.tui.Key.Char { c: 'y' }, .Char { c: 'n' }, .Char { c: 'a' }, .PageDown, .Escape, .Ctrl { c: 3 }, .Enter, .Ctrl { c: 12 }, .Up]
     let lines = ["go", "/undo", "/tree", "/fork", "/fork 1", "/model p/m", "/help", "/nope", "/quit"]
     let replies: Vec<ScriptedReply> = []
     for r in 0u64..12 {

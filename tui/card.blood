@@ -205,6 +205,7 @@ priv fn card_layout(card: ToolCard, cols: u16, approve: bool) -> Vec<MdLine> {
     lines
 }
 
+/// shortcut: every frame and every scroll key lays out the whole diff again. If diffs of more than about 10,000 lines become common, keep the rows in the panel.
 priv fn card_approve_rows(panel: ApprovePanel, cols: u16) -> Vec<str> {
     let rows = Vec.new<str>()
     let title = card_wrap_text(panel.title, cols)

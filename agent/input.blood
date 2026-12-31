@@ -26,6 +26,7 @@ priv fn app_key(mut a: App, key: hemoterm.tui.Key) needs { LlmStream, ToolExec, 
     let last = a.ctrl_c_ms
     a.ctrl_c_ms = Option.None
     let action = hemoterm.tui.keymap(app_mode(a), key)
+    if !can_answer(a) { return }
     match action {
         .Some(.Submit) => app_submit(mut a)?,
         .Some(.Interrupt) => {
@@ -38,10 +39,15 @@ priv fn app_key(mut a: App, key: hemoterm.tui.Key) needs { LlmStream, ToolExec, 
         .Some(.Repaint) => a.screen.renderer.invalidate(),
         .Some(.Expand) => expand_last(mut a.view.blocks),
         .Some(.Approve) => call_decide(mut a, .Approve { source: "user" })?,
+        .Some(.ApproveSession) => {
+            a.allowed.push(wanted(a))
+            call_decide(mut a, .Approve { source: "user" })?
+        }
         .Some(.Deny) => call_decide(mut a, .Deny { reason: "the user said no", source: "user" })?,
         .Some(.Close) => a.view.overlay = hemoterm.tui.Overlay.None,
         .Some(.Move) => tree_step(mut a, if key is .Up { -1 } else { 1 }),
         .Some(.MovePage) => tree_step(mut a, if key is .PageUp { -hemoterm.tui.TREE_PAGE } else { hemoterm.tui.TREE_PAGE }),
+        .Some(.ScrollDiff) => a.view.scroll_panel(match key { .Up => -1, .Down => 1, .PageUp => -hemoterm.tui.TREE_PAGE, _ => hemoterm.tui.TREE_PAGE }, a.screen.size),
         .Some(.MoveHead) | .Some(.Fork) => tree_choose(mut a, action == Option.Some(hemoterm.tui.Action.Fork))?,
         _ => if a.view.overlay is .None { hemoterm.tui.Editor.key(mut a.view.editor, key, a.screen.size.cols) },
     }

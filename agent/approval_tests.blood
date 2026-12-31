@@ -1,0 +1,123 @@
+namespace hemoterm.agent
+
+/// What the layer in scope says about a change, a command, loading an extension and calling one.
+fn verdicts() -> str needs { Approval } fails { hemoterm.tx.PathError, hemoterm.tx.PatchError } {
+    let pending = hemoterm.tx.stage_write(hemoterm.tx.RelPath.parse("a")?, Option.None, b"x")?
+    let patch = pending.patch().to_owned()
+    pending.discard()
+    let all = [
+        Approval.decide(ApprovalRequest.Change { tool: "write", patch: patch }), Approval.decide(ApprovalRequest.Command { command: "ls" }),
+        Approval.decide(ApprovalRequest.ExtLoad { name: "fmt", grants: [] }), Approval.decide(ApprovalRequest.ExtCall { tool: "fmt", args_json: "{}" }),
+    ]
+    std.text.join([match v { .Ask => "ask", .Approve { source } => "yes $source", .Deny { reason, source } => "no $source $reason" } for v in all], ", ")
+}
+
+test "approval modes answer as RFC-0010 says" {
+    provide { Approval.Ask } { assert verdicts()? == "ask, ask, ask, yes auto" }
+    provide { Approval.Edits } { assert verdicts()? == "yes auto, ask, ask, yes auto" }
+    provide { Approval.All } { assert verdicts()? == "yes auto, yes auto, ask, yes auto" }
+    let none = "no auto no terminal"
+    provide { Approval.Ask, Approval.Headless } { assert verdicts()? == "$none, $none, $none, yes auto" }
+    provide { Approval.Edits, Approval.Headless } { assert verdicts()? == "yes auto, $none, $none, yes auto" }
+    provide { Approval.All, Approval.Headless } { assert verdicts()? == "yes auto, yes auto, $none, yes auto" }
+    let never = std.text.join(["no auto this session allows no changes and no commands" for _ in 0u64..4], ", ")
+    provide { Approval.Deny } { assert verdicts()? == never }
+    provide { Approval.Deny, Approval.Headless } { assert verdicts()? == never }
+}
+
+/// A message, and then these keys, far enough apart that each answers a question of its own.
+fn answers(keys: str) -> Vec<(u64, Event)> {
+    let out = typed(0, "go")
+    let at: u64 = 40
+    for c in std.bytes.of_str(keys) {
+        out.push((at, key(.Char { c: c.to_u32() })))
+        at += 40
+    }
+    out
+}
+
+fn approvals(e: Ended) -> Vec<str> { [l.clone() for l in story(e) if l.starts_with("approval")] }
+
+test "approval ignores keys until the question was on the screen for 150 ms" {
+    for ready_at in [0u64, 300] {
+        let inputs = typed(0, "go")
+        for at in 2u64..900 { inputs.push((at, key(.Char { c: 'y' }))) }
+        let e = play_scene(Scene { replies: [asks([call("c1", "bash", "{\"command\":\"make\"}")]), says("done")], commands: [make()], verdict: Verdict.Ask, inputs, idle_ms: 1, ready_at })?
+        assert approvals(e) == ["approval c1 true user"] && e.questions.len() == 1
+        assert approved_ms(e) == e.questions[0].0 + 150
+    }
+}
+
+fn make() -> hemoterm.tx.ScriptedCommand { hemoterm.tx.ScriptedCommand { command: "make", output: [], exit: 0, ms: 0 } }
+
+/// When the first approval was logged.
+fn approved_ms(e: Ended) -> u64 {
+    for id in 0u64..e.tree.len() { if hemoterm.session.record_at(e.log.view_of(), e.tree, id) is .Some(r) { if r.body is .Approval { .. } { return r.t_ms } } }
+    0
+}
+
+test "approval needs a screen that shows the question" {
+    let inputs = answers("yyy")
+    inputs.insert(3, (50, Event.Resize { size: hemoterm.tui.Size { rows: 4, cols: 80 } }))?
+    inputs.insert(2, (30, Event.Resize { size: hemoterm.tui.Size { rows: 24, cols: 19 } }))?
+    let scene = Scene { replies: [asks([call("c1", "bash", "{\"command\":\"make\"}")]), says("done")], commands: [make()], verdict: Verdict.Ask, inputs }
+    assert approvals(play_scene(scene)?).is_empty()
+    scene.inputs.push((200, Event.Resize { size: hemoterm.tui.Size { rows: 5, cols: 20 } }))
+    // At once, and then in time.
+    scene.inputs.push((201, key(.Char { c: 'n' })))
+    scene.inputs.push((210, key(.Char { c: 'y' })))
+    assert approvals(play_scene(scene)?) == ["approval c1 true user"]
+}
+
+test "approval for the session holds for one tool or one exact command" {
+    let run = ["make", "make", "make ", "make -B", "make"]
+    let parts = [call("c$i", "bash", "{\"command\":\"${run[i]}\"}") for i in 0u64..run.len()]
+    let e = play_scene(Scene { replies: [asks(parts), says("done")], commands: [make()], verdict: Verdict.Ask, inputs: answers("ann") })?
+    assert approvals(e) == ["approval c0 true user", "approval c1 true auto", "approval c2 false user", "approval c3 false user", "approval c4 true auto"]
+    let edits: Vec<Part> = [call("e1", "edit", "{\"path\":\"a\",\"old\":\"one\",\"new\":\"1\"}"), call("e2", "edit", "{\"path\":\"a\",\"old\":\"two\",\"new\":\"2\"}"), call("w1", "write", "{\"path\":\"b\",\"content\":\"\"}"), call("b1", "bash", "{\"command\":\"make\"}")]
+    let f = play_scene(Scene { replies: [asks([call("r", "read", "{\"path\":\"a\"}")]), asks(edits), says("done")], commands: [make()], verdict: Verdict.Ask, inputs: answers("anyn") })?
+    assert approvals(f) == ["approval e1 true user", "approval e2 true auto", "approval w1 false user", "approval b1 true user"]
+}
+
+test "approval denied leaves the file and its directory as they were" {
+    let calls: Vec<Part> = [call("c1", "write", "{\"path\":\"new/b\",\"content\":\"x\"}"), call("c2", "bash", "{\"command\":\"make\"}")]
+    let e = play_scene(Scene { replies: [asks(calls), says("done")], commands: [make()], verdict: Verdict.Ask, inputs: answers("nn") })?
+    let s = story(e)
+    assert s[s.len() - 5..].to_vec() == ["approval c1 false user", "result c1 true denied: the user said no", "approval c2 false user", "result c2 true denied: the user said no", "assistant"]
+    assert e.files == "a 420 ${std.enc.hex_str(b"one\ntwo\n")}\n"
+}
+
+test "approval ends the turn after five denials in a row" {
+    let parts = [call("c$i", "bash", "{\"command\":\"make\"}") for i in 0u64..9]
+    let end = "the turn ended after 5 denials in a row. Send a message to continue"
+    let e = play_scene(Scene { replies: [asks(parts), says("no")], commands: [make()], verdict: Verdict.Deny { reason: "no", source: "test" }, inputs: typed(0, "go") })?
+    assert approvals(e).len() == 5 && e.notices == [end] && e.idle
+    let s = story(e)
+    assert s[s.len() - 4..].to_vec() == ["result c5 true interrupted", "result c6 true interrupted", "result c7 true interrupted", "result c8 true interrupted"]
+    // An approval in between starts the count again.
+    let f = play_scene(Scene { replies: [asks(parts), says("yes")], commands: [make()], verdict: Verdict.Ask, inputs: answers("nnnnynnnn") })?
+    assert approvals(f).len() == 9 && f.notices.is_empty() && story(f)[story(f).len() - 1] == "assistant"
+    // So does the next message.
+    let inputs = typed(0, "go")
+    for x in typed(100, "again") { inputs.push(x.clone()) }
+    let g = play_scene(Scene { replies: [asks(parts[..4].to_vec()), says("first"), asks(parts[..4].to_vec()), says("second")], verdict: Verdict.Deny { reason: "no", source: "test" }, inputs })?
+    assert approvals(g).len() == 8 && g.notices.is_empty()
+}
+
+test "approval shows the file, the whole diff and every line of a command" {
+    let calls: Vec<Part> = [call("c1", "write", "{\"path\":\"src/b\",\"content\":\"x\\ny\\n\"}"), call("c2", "bash", "{\"command\":\"cat <<E\\n\\nE\\r\\nrm b\"}")]
+    let e = play_scene(Scene { replies: [asks(calls), says("done")], commands: [], verdict: Verdict.Ask, inputs: answers("nn") })?
+    assert [q.1.clone() for q in e.questions] == [
+        "Change src/b? y: yes, n: no, a: also every other write in this session\nx\ny",
+        "Run this command? y: yes, n: no, a: also when it comes again in this session\ncat <<E\n \nE\r\nrm b",
+    ]
+}
+
+test "approval scrolls a long question with the arrow and page keys" {
+    let lines = std.text.join(["echo $i" for i in 0u64..60], "\\n")
+    let inputs = typed(0, "go")
+    let keys = [hemoterm.tui.Key.Down, .Down, .Up, .PageDown, .PageDown, .PageUp]
+    for i in 0u64..keys.len() { inputs.push((1000 + i, key(keys[i]))) }
+    let e = play_scene(Scene { replies: [asks([call("c1", "bash", "{\"command\":\"$lines\"}")])], verdict: Verdict.Ask, inputs })?
+    assert e.scrolls == [1, 2, 1, 11, 21, 11] && approvals(e).is_empty()
+}

@@ -213,3 +213,40 @@ test "card gap shows its text" {
     assert card_diff_text(card_diff_line(LineSign.Gap, 0, 0, ""), 1) == "..."
     assert card_diff_text(card_diff_line(LineSign.Gap, 0, 0, "no newline at end of file"), 1) == "no newline at end of file"
 }
+
+/// A panel of `n` rows below a one row title, on 24 rows.
+fn card_long_panel(n: u32) -> View {
+    let lines = [card_diff_line(LineSign.Gap, 0, 0, "row $i") for i in 1u32..=n]
+    card_view(Vec.new<Block>(), Overlay.Approve { a: ApprovePanel { title: "sure?", lines, scroll: 0, shown_at_ms: 0 } })
+}
+
+test "card approval says when rows are hidden" {
+    let all = card_long_panel(11)
+    let (g, t) = card_paint(24, 80, all)
+    assert card_row(g, t, 10) == "sure?" && card_row(g, t, 21) == "row 11"
+    let view = card_long_panel(12)
+    let (g, t) = card_paint(24, 80, view)
+    assert card_row(g, t, 10) == "sure?" && card_row(g, t, 20) == "row 10"
+    assert card_row(g, t, 21) == "[1 to 11 of 13 rows. Up, Down, PageUp, PageDown]"
+}
+
+test "card approval scrolls to both ends and not past them" {
+    let size = Size { rows: 24, cols: 80 }
+    let view = card_long_panel(30)
+    let marks: Vec<str> = []
+    for by in [-1i64, 1, 10, 10, 10, -1, -10, -10, -1] {
+        view.scroll_panel(by, size)
+        let (g, t) = card_paint(24, 80, view)
+        marks.push(card_row(g, t, 21))
+    }
+    assert [std.text.split(m, ".")[0].clone() for m in marks] == [
+        "[1 to 11 of 31 rows", "[2 to 12 of 31 rows", "[12 to 22 of 31 rows", "[21 to 31 of 31 rows", "[21 to 31 of 31 rows",
+        "[20 to 30 of 31 rows", "[10 to 20 of 31 rows", "[1 to 11 of 31 rows", "[1 to 11 of 31 rows",
+    ]
+    // A larger screen shows more, from wherever the panel was.
+    view.scroll_panel(20, size)
+    let (g, t) = card_paint(40, 80, view)
+    assert card_row(g, t, 37).starts_with("[13 to 31 of 31 rows")
+    let (g, t) = card_paint(80, 80, view)
+    assert card_row(g, t, 77) == "row 30"
+}

@@ -1,0 +1,116 @@
+namespace hemoterm.agent
+
+/// The most lines and bytes of a file that one `read` gives.
+pub const READ_LINES: u64 = 2000
+priv const READ_BYTES: u64 = 262144
+/// Starts the last line of a result that is not the whole file.
+priv const OMITTED: str = "[hemoterm: "
+
+/// The tools, over the files and processes of a workspace. Native, browser and test runs use this one and differ below it.
+pub layer Tools: ToolExec needs { hemoterm.tx.Store, hemoterm.tx.Proc, ExtHost } {
+    pub fn read(args: ReadArgs) -> ToolText fails { ToolError } {
+        read_file(args, loaded(try hemoterm.tx.Store.load(args.path, hemoterm.tx.MAX_FILE_BYTES))?)?
+    }
+    // shortcut: there is no way to list files yet, and only the picker asks (#74)
+    pub fn list_files() -> FileList fails { ToolError } { fail .UnknownTool }
+    pub fn stage(change: ChangeArgs, known: Option<hemoterm.tx.FileState>) -> hemoterm.tx.PendingPatch fails { ToolError } {
+        let path = match change {
+            .Exact { patch } => return hemoterm.tx.stage_patch(patch),
+            .Write { path, .. } | .Edit { path, .. } => path.clone(),
+        }
+        try { path.check_change()? } catch { e => fail .Path { error: e } }
+        let image = loaded(try hemoterm.tx.Store.load(path, hemoterm.tx.MAX_FILE_BYTES))?
+        // A new file may need directories, and an undo removes them again.
+        let made_dirs = if image is .Some(_) { 0 } else { try { hemoterm.tx.Store.missing_parents(path)? } catch { e => fail .Store { error: e } } }
+        stage_change(change, known, image, made_dirs)?
+    }
+    pub fn commit(move p: hemoterm.session.LoggedPatch) -> hemoterm.tx.Receipt fails { hemoterm.tx.CommitError } {
+        let intent = p.intent()
+        hemoterm.tx.commit_file(hemoterm.session.LoggedPatch.release(move p), intent)?
+    }
+    pub fn spawn(args: BashArgs) -> hemoterm.tx.ChildHandle fails { ToolError } {
+        try { hemoterm.tx.Proc.spawn(args.command)? } catch { e => fail .Proc { error: e } }
+    }
+    pub fn poll_child(h: hemoterm.tx.ChildHandle, mut out: Vec<u8>) -> hemoterm.tx.ChildPoll { hemoterm.tx.Proc.poll(h, mut out) }
+    pub fn stop_child(h: hemoterm.tx.ChildHandle) { hemoterm.tx.Proc.stop(h) }
+    pub fn reap(move h: hemoterm.tx.ChildHandle, how: hemoterm.tx.Reap) -> hemoterm.tx.ChildExit { hemoterm.tx.Proc.reap(move h, how) }
+    pub fn ext_tools() -> Vec<ToolSpec> { ExtHost.tools() }
+    pub fn ext_call(tool: str, args_json: str) -> ExtReply fails { ToolError } { ExtHost.call(tool, args_json)? }
+    pub fn ext_admin(op: hemoterm.tui.ExtOp) -> str fails { ToolError } { ExtHost.admin(op)? }
+}
+
+/// `None` if there is no file.
+priv fn loaded(move found: Result<Option<hemoterm.tx.FileImage>, hemoterm.tx.StoreError>) -> Option<hemoterm.tx.FileImage> fails { ToolError } {
+    let image = try { found? } catch { e => fail .Store { error: e } }
+    if image is .Some(i) { if i.bytes.len() > hemoterm.tx.MAX_FILE_BYTES { fail .Patch { error: .TooLarge } } }
+    image
+}
+
+/// If nothing is left out, the text is exactly the file. Otherwise a last line says what is missing.
+priv fn read_file(args: ReadArgs, file: Option<hemoterm.tx.FileImage>) -> ToolText fails { ToolError } {
+    if args.offset == 0 || args.limit == 0 { fail .BadArguments }
+    let .Some(image) = file else { fail .Store { error: .NotFound } }
+    let state = hemoterm.tx.FileState.of(Option.Some(image.bytes.view_of()))
+    if std.bytes.find_byte_opt(image.bytes.view_of(), 0) is .Some(_) { fail .Patch { error: .Binary } }
+    let text = std.text.from_utf8(image.bytes) catch { std.Malformed { .. } => fail .Patch { error: .Binary } }
+    let bytes = std.bytes.of_str(text)
+    // Where each line starts, and the end.
+    let starts: Vec<u64> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        starts.push(at)
+        at = std.num.min(std.bytes.find_byte(bytes, at, bytes.len(), '\n') + 1, bytes.len())
+    }
+    let total = starts.len()
+    starts.push(bytes.len())
+    if total == 0 && args.offset == 1 { return ToolText { text, dropped: 0, state } }
+    if args.offset > total {
+        let count = if total == 1 { "1 line" } else { "$total lines" }
+        return ToolText { text: "${OMITTED}the file has $count]", dropped: bytes.len(), state }
+    }
+    let first = args.offset - 1
+    let last = first + std.num.min(args.limit, total - first)
+    // Whole lines, or a part of the first one if it is too long by itself.
+    while last > first + 1 && starts[last] - starts[first] > READ_BYTES { last -= 1 }
+    let end = starts[last]
+    let cut = end - starts[first] > READ_BYTES
+    if cut { end = std.text.floor_char_boundary(text, starts[first] + READ_BYTES) }
+    let shown = text[starts[first]..end].clone()
+    let dropped = bytes.len() - shown.len()
+    if dropped == 0 { return ToolText { text: shown, dropped, state } }
+    if !shown.ends_with("\n") { shown.push("\n") }
+    let what = if cut { "only the start of line ${args.offset} of $total" } else { "lines ${args.offset} to $last of $total" }
+    let next = if last < total { "; continue with offset ${last + 1}" } else { "" }
+    ToolText { text: "$shown$OMITTED$what$next]", dropped, state }
+}
+
+/// Whether a result of `read` is the whole file. A file that itself ends like a part gives `false`.
+priv fn is_whole_file(text: str) -> bool {
+    let body = if text.ends_with("\n") { text[0..text.len() - 1] } else { text[0..text.len()] }
+    let at = try body.rfind("\n")
+    let line = if at is .Ok(n) { body[n + 1..body.len()] } else { body }
+    !line.starts_with(OMITTED)
+}
+
+/// `file` is what is there now, and `made_dirs` how many directories a new file needs.
+priv fn stage_change(change: ChangeArgs, known: Option<hemoterm.tx.FileState>, file: Option<hemoterm.tx.FileImage>, made_dirs: u8) -> hemoterm.tx.PendingPatch fails { ToolError } {
+    if file is .Some(i) { if known is .Some(seen) { if seen != hemoterm.tx.FileState.of(Option.Some(i.bytes.view_of())) { fail .Stale } } }
+    match change {
+        .Exact { patch } => hemoterm.tx.stage_patch(patch),
+        .Edit { path, old, new, all } => {
+            let .Some(image) = file else { fail .Store { error: .NotFound } }
+            try { hemoterm.tx.stage_edit(path, image.bytes.view_of(), std.bytes.of_str(old), std.bytes.of_str(new), all)? } catch { e => fail .Patch { error: e } }
+        }
+        .Write { path, content } => {
+            let new = std.bytes.of_str(content)
+            if file is .Some(image) {
+                if known is .None { fail .Unread }
+                return try { hemoterm.tx.stage_write(path, Option.Some(image.bytes.view_of()), new)? } catch { e => fail .Patch { error: e } }
+            }
+            let pending = try { hemoterm.tx.stage_write(path, .None, new)? } catch { e => fail .Patch { error: e } }
+            let patch = hemoterm.tx.Patch { made_dirs, ..pending.patch().to_owned() }
+            pending.discard()
+            hemoterm.tx.stage_patch(patch)
+        }
+    }
+}

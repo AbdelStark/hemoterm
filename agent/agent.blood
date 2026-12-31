@@ -12,7 +12,8 @@ namespace hemoterm.agent
     /// An inverse for `/undo`, or an extension's change.
     Exact { patch: hemoterm.tx.Patch }
 }
-@derive(Eq, Show) pub struct ToolText { pub text: str, pub dropped: u64 }
+/// `state` is that of the whole file, also if `text` is only a part of it.
+@derive(Eq, Show) pub struct ToolText { pub text: str, pub dropped: u64, pub state: hemoterm.tx.FileState }
 @derive(Eq, Show) pub struct FileList { pub paths: Vec<str>, pub truncated: bool }
 @derive(Eq) pub struct ExtReply { pub text: str, pub is_error: bool, pub fuel_left: u64, pub changes: Vec<hemoterm.tx.Patch> }
 @derive(Copy, Eq, Show) pub enum ToolError {
@@ -28,8 +29,8 @@ namespace hemoterm.agent
 pub service ToolExec {
     pub fn read(args: ReadArgs) -> ToolText fails { ToolError }
     pub fn list_files() -> FileList fails { ToolError }
-    /// Computes a change. Writes nothing.
-    pub fn stage(change: ChangeArgs) -> hemoterm.tx.PendingPatch fails { ToolError }
+    /// Computes a change. Writes nothing. `known` is the state of the file that the model saw last.
+    pub fn stage(change: ChangeArgs, known: Option<hemoterm.tx.FileState>) -> hemoterm.tx.PendingPatch fails { ToolError }
     /// Applies a logged patch. Consumes it on success and on failure.
     pub fn commit(move p: hemoterm.session.LoggedPatch) -> hemoterm.tx.Receipt fails { hemoterm.tx.CommitError }
     pub fn spawn(args: BashArgs) -> hemoterm.tx.ChildHandle fails { ToolError }

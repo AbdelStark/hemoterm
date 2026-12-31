@@ -1,0 +1,287 @@
+namespace hemoterm.agent
+
+fn base_request(model: str, tools: u64) -> ModelRequest {
+    let specs = [ToolSpec { name: "t$i", description: "d", input_schema: "{}" } for i in 0u64..tools]
+    ModelRequest { model: ModelRef { provider: "p", model: model.clone() }, system: "s", messages: [], tools: specs, max_output: 100 }
+}
+
+fn result(id: str, text: str, is_error: bool) -> Part { Part.ToolResult { id: id.clone(), text: text.clone(), is_error } }
+
+/// All events up to the end of the stream.
+fn drain(stream: u64) -> Vec<StreamEvent> needs { LlmStream } {
+    let out: Vec<StreamEvent> = []
+    while true {
+        let e = LlmStream.poll(stream)
+        out.push(e.clone())
+        if e is .Done { .. } | .Failed { .. } { return out }
+    }
+    out
+}
+
+fn collect(events: [StreamEvent]) -> Reply fails { LlmError } {
+    let r = Reply.new()
+    for e in events { r.add(e)? }
+    r
+}
+
+/// What `LlmReplay` says for one reply.
+fn play(parts: Vec<Part>, seed: u64) -> Vec<StreamEvent> fails { LlmError } {
+    let script = ModelScript.new([ScriptedReply { parts: parts.clone(), stop: StopReason.ToolUse }], seed)
+    defer ModelScript.close(move script)
+    provide { LlmReplay(script) } { drain(LlmStream.open(base_request("m", 0))?) }
+}
+
+fn mixed_parts() -> Vec<Part> {
+    [
+        Part.Opaque { wire: "messages", json: "{\"sig\": \"x\",  \"text\":\"\", \"n\":1.0}" },
+        Part.Text { text: "é🩸 naïve ".repeat(20) },
+        Part.ToolCall { id: "c1", name: "edit", args_json: "{\"path\": \"ü\", not json" },
+        Part.ToolCall { id: "c2", name: "read", args_json: "" },
+    ]
+}
+
+test "replay_llm cuts between characters and gives the reply back"(seed: u64) {
+    let events = play(mixed_parts(), seed)?
+    let pieces: u64 = 0
+    let waits: u64 = 0
+    for e in events {
+        match e {
+            .Text { delta } | .ToolArgs { delta } => {
+                pieces += 1
+                assert delta.len() >= 1 && delta.len() <= 24
+            }
+            .Pending => waits += 1,
+            _ => {}
+        }
+    }
+    assert pieces > 12 && waits > 0
+    let r = collect(events.view_of())?
+    assert r.parts == mixed_parts() && r.stop == Option.Some(StopReason.ToolUse)
+    assert play(mixed_parts(), seed)? == events
+    assert play(mixed_parts(), seed ^ 1)? != events
+}
+
+test "replay_llm fails with Protocol at the end of the script and after another tool" {
+    let script = ModelScript.new([ScriptedReply { parts: [], stop: .EndTurn }, ScriptedReply { parts: [], stop: .EndTurn, expect_last_tool: .Some("read") }], 1)
+    defer ModelScript.close(move script)
+    let request = base_request("m", 0)
+    request.messages.push(Message { role: Role.Assistant, parts: [Part.ToolCall { id: "a", name: "read", args_json: "{}" }, Part.ToolCall { id: "b", name: "bash", args_json: "{}" }] })
+    provide { LlmReplay(script) } {
+        let first = LlmStream.open(request)?
+        assert script.live() == 1
+        LlmStream.cancel(first)
+        assert script.live() == 0
+        assert LlmStream.poll(first) is .Failed { error: .Cancelled, .. }
+        let none = try LlmStream.open(request)
+        assert none == Result.Err(LlmError.Protocol)
+        request.messages.push(Message { role: Role.User, parts: [result("b", "", false)] })
+        let other = try LlmStream.open(request)
+        assert other == Result.Err(LlmError.Protocol)
+        request.messages.push(Message { role: Role.User, parts: [result("a", "", false)] })
+        let _ = drain(LlmStream.open(request)?)
+        assert script.live() == 0
+        let over = try LlmStream.open(request)
+        assert over == Result.Err(LlmError.Protocol)
+    }
+}
+
+test "replay_llm reply: usage totals replace earlier ones and a broken order fails" {
+    let r = Reply.new()
+    r.add(.Usage { input: 5, output: 1 })?
+    r.add(.Text { delta: "a" })?
+    r.add(.Usage { input: 7, output: 9 })?
+    r.add(.Text { delta: "b" })?
+    assert r.input == 7 && r.output == 9 && r.parts == [Part.Text { text: "ab" }]
+    let start = StreamEvent.ToolStart { id: "c", name: "t" }
+    let done = StreamEvent.Done { stop: .ToolUse }
+    let broken: Vec<Vec<StreamEvent>> = [
+        [.ToolArgs { delta: "x" }],
+        [.PartEnd],
+        [start.clone(), .Text { delta: "x" }],
+        [start.clone(), .Opaque { wire: "w", json: "{}" }],
+        [start.clone(), done.clone()],
+        [start.clone(), start.clone()],
+        [start.clone(), .PartEnd, start.clone()],
+        [done.clone(), .Text { delta: "x" }],
+        [done.clone(), done.clone()],
+    ]
+    for events in broken {
+        let got = try collect(events.view_of())
+        assert got is .Err(.Protocol)
+    }
+}
+
+fn stored(r: Reply) -> (str, bool) {
+    if r.body(base_request("m", 0).model, [1u8; 32]) is .Assistant { json, interrupted, .. } { (json.clone(), interrupted) } else { ("", false) }
+}
+
+test "replay_llm reply is stored byte for byte, and an open call is not" {
+    let r = collect(play(mixed_parts(), 3)?.view_of())?
+    let (json, interrupted) = stored(r)
+    assert !interrupted && json.ends_with(",\"model\":\"p/m\",\"usage\":{\"input\":0,\"output\":0},\"stop\":\"tool_use\"}")
+    assert reply_parts(json)? == mixed_parts()
+    let cut = Reply.new()
+    cut.add(.Text { delta: "so" })?
+    cut.add(.ToolStart { id: "c", name: "t" })?
+    cut.add(.ToolArgs { delta: "{\"pa" })?
+    let (rest, stopped) = stored(cut)
+    assert stopped && reply_parts(rest)? == [Part.Text { text: "so" }] && rest.ends_with("\"stop\":null}")
+}
+
+/// A session with its bytes.
+struct Written { tree: hemoterm.session.Tree, log: Vec<u8> }
+
+fn Written.add(mut w: Written, body: hemoterm.session.Body) {
+    w.log.push_bytes(w.tree.append(hemoterm.session.Record { parent: .None, t_ms: 1, body: body.clone() }).view_of())
+}
+
+fn written() -> Written {
+    let w = Written { tree: hemoterm.session.Tree.new(), log: [] }
+    w.add(.Session { schema: hemoterm.session.SCHEMA, workspace: "/w", prompt: "prompt/1", build: "test" })
+    w
+}
+
+fn say(parts: Vec<Part>, r: ModelRequest) -> hemoterm.session.Body {
+    let reply = Reply.new()
+    reply.parts = parts.clone()
+    reply.stop = Option.Some(StopReason.EndTurn)
+    reply.body(r.model, r.epoch())
+}
+
+fn text_message(role: Role, text: str) -> Message { Message { role, parts: [Part.Text { text: text.clone() }] } }
+
+test "replay_llm request has one result for each call, in the order of the calls" {
+    let r = base_request("m", 1)
+    let w = written()
+    let calls: Vec<Part> = [Part.ToolCall { id: "a", name: "read", args_json: "{}" }, Part.ToolCall { id: "b", name: "bash", args_json: "{}" }]
+    w.add(.User { text: "go" })
+    w.add(say(calls, r))
+    let asked = w.tree.len() - 1
+    w.add(.ToolCall { call: "b", tool: "bash", args_json: "{}" })
+    w.add(.ToolResult { call: "b", text: "B", is_error: false, dropped: 0 })
+    w.add(.ToolResult { call: "a", text: "A", is_error: true, dropped: 0 })
+    // The same ids again, as some providers do.
+    w.add(say(calls, r))
+    w.add(.ToolResult { call: "a", text: "A2", is_error: false, dropped: 0 })
+    // Nothing to send.
+    w.add(say([], r))
+    w.add(.User { text: "next" })
+    r.set_messages(w.log.view_of(), w.tree)?
+    let want = [
+        text_message(.User, "go"),
+        Message { role: Role.Assistant, parts: calls.clone() },
+        Message { role: Role.User, parts: [result("a", "A", true), result("b", "B", false)] },
+        Message { role: Role.Assistant, parts: calls.clone() },
+        Message { role: Role.User, parts: [result("a", "A2", false), result("b", "interrupted", true)] },
+        text_message(.User, "next"),
+    ]
+    assert r.messages == want
+    // The head moves to the reply, before its results.
+    w.add(.Head { to: asked })
+    w.add(.User { text: "again" })
+    r.set_messages(w.log.view_of(), w.tree)?
+    assert r.messages.len() == 4 && r.messages[2].parts == [result("a", "interrupted", true), result("b", "interrupted", true)]
+}
+
+fn opaque_sent(w: Written, r: ModelRequest) -> Vec<str> fails { std.json.Bad } {
+    let filled = ModelRequest { messages: [], model: r.model.clone(), system: r.system.clone(), tools: r.tools.clone(), max_output: 1 }
+    filled.set_messages(w.log.view_of(), w.tree)?
+    let out: Vec<str> = []
+    for m in filled.messages { for p in m.parts { if p is .Opaque { json, .. } { out.push(json.clone()) } } }
+    out
+}
+
+test "replay_llm requests send opaque parts back until the epoch changes, and not after it changes back" {
+    let a = base_request("a", 1)
+    let b = base_request("b", 1)
+    let w = written()
+    w.add(say([Part.Opaque { wire: "w", json: "1" }], a))
+    w.add(say([Part.Opaque { wire: "w", json: "2" }], a))
+    assert opaque_sent(w, a)? == ["1", "2"] && opaque_sent(w, b)?.is_empty()
+    w.add(say([Part.Opaque { wire: "w", json: "3" }], b))
+    assert opaque_sent(w, b)? == ["3"] && opaque_sent(w, a)?.is_empty()
+    w.add(say([Part.Opaque { wire: "w", json: "4" }], a))
+    assert opaque_sent(w, a)? == ["4"]
+}
+
+test "replay_llm epoch depends on everything before the messages" {
+    let epochs: Vec<[u8; 32]> = [base_request("m", 1).epoch(), base_request("n", 1).epoch(), base_request("m", 0).epoch(), base_request("m", 2).epoch()]
+    let r = base_request("m", 1)
+    r.model.provider = "q"
+    epochs.push(r.epoch())
+    r.system = "t"
+    epochs.push(r.epoch())
+    r.tools[0].name = "x"
+    epochs.push(r.epoch())
+    r.tools[0].description = "x"
+    epochs.push(r.epoch())
+    r.tools[0].input_schema = "x"
+    epochs.push(r.epoch())
+    for i in 0u64..epochs.len() { for j in 0u64..i { assert epochs[i] != epochs[j] } }
+    let same = r.epoch()
+    r.messages.push(text_message(.User, "x"))
+    r.max_output = 7
+    assert r.epoch() == same
+}
+
+test "replay_llm requests keep INV-PREFIX over random sessions"(seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let w = written()
+    // The request that produced each opaque part, and the parts before it in its reply.
+    let made: Vec<(ModelRequest, Vec<Part>)> = []
+    let sent: u64 = 0
+    let left_out: u64 = 0
+    let model: u64 = 0
+    let tools: u64 = 1
+    for step in 0u64..150 {
+        match rng.below(8) {
+            0 => model = rng.below(2),
+            1 => tools = rng.below(3),
+            2 => {
+                let to = rng.below(w.tree.len())
+                if w.tree.is_node(to) { w.add(if rng.below(2) == 0 { hemoterm.session.Body.Head { to } } else { hemoterm.session.Body.Fork { at: to, name: "f$step" } }) }
+            }
+            _ => {
+                if rng.below(2) == 0 { w.add(.User { text: "u$step" }) }
+                let r = base_request("m$model", tools)
+                r.set_messages(w.log.view_of(), w.tree)?
+                let here: u64 = 0
+                for m in 0u64..r.messages.len() {
+                    let parts = r.messages[m].parts
+                    for p in 0u64..parts.len() {
+                        if parts[p] is .Opaque { json, .. } {
+                            here += 1
+                            let (from, before) = made[std.text.parse_u64(json)?]
+                            assert from.model == r.model && from.system == r.system && from.tools == r.tools
+                            assert from.messages.view_of() == r.messages.view_of()[..m]
+                            assert before.view_of() == parts.view_of()[..p]
+                        }
+                    }
+                }
+                sent += here
+                for id in w.tree.path(w.tree.head() ?? 0) {
+                    if hemoterm.session.record_at(w.log.view_of(), w.tree, id) is .Some(record) {
+                        if record.body is .Assistant { json, .. } { for p in reply_parts(json)? { if p is .Opaque { .. } { left_out += 1 } } }
+                    }
+                }
+                left_out -= here
+                let said: Vec<Part> = []
+                for k in 0u64..rng.below(4) {
+                    if rng.below(2) == 0 {
+                        made.push((r.clone(), said.clone()))
+                        said.push(Part.Opaque { wire: "w", json: "${made.len() - 1}" })
+                    } else {
+                        said.push(Part.ToolCall { id: "c$k", name: "t", args_json: "{}" })
+                    }
+                }
+                let reply = Reply.new()
+                reply.parts = said.clone()
+                if rng.below(4) != 0 { reply.stop = Option.Some(StopReason.EndTurn) }
+                w.add(reply.body(r.model, r.epoch()))
+                // An interrupt can leave calls without a result.
+                for p in said { if p is .ToolCall { id, .. } { if rng.below(4) != 0 { w.add(.ToolResult { call: id.clone(), text: "r$step", is_error: false, dropped: 0 }) } } }
+            }
+        }
+    }
+    assert sent > 20 && left_out > 20
+}

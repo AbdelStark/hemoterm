@@ -43,6 +43,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - File store: changes go to the disk through a synced temporary file and a rename. A link is never followed out of the workspace or into `.git`, and never replaced. A test kills a process 200 times while it changes files, and the next start repairs every one.
 - Session tree view: a panel with messages, changes, undos and branches that needs no color. Enter continues from a line, and `f` starts a branch there. A notice counts the changes that stay on disk. No command opens it yet.
 - `hemoterm session list`, `show` and `verify` read session files. Text from a log cannot control the terminal, and `verify` exits with 5 if the chain is broken.
+- Model replies: `Reply` collects the events of a stream and becomes a record of the session. A request is built from the active path, and signed reasoning goes back only behind an unchanged prefix. `LlmReplay` plays scripted replies, cut by a seed.
 
 ### Fixed
 

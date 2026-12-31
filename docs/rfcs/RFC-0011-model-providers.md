@@ -56,7 +56,7 @@ pub enum StreamEvent {
 @derive(Copy, Eq, Show) pub enum LlmError { Config, Auth, Quota, RateLimited, Overloaded, BadRequest, ContextTooLong, Transport, Protocol, Timeout, Cancelled }
 ```
 
-Event order: any number of parts, each `Text*`, or `ToolStart ToolArgs* PartEnd`, or `Opaque`; `Usage` at any point, with totals for the reply so far that replace earlier ones; then exactly one `Done` or `Failed`. If the provider leaves a tool call open at the end, the parser closes it. Two calls of a reply with the same id are a `Protocol` error. Tool arguments are parsed only after `PartEnd`. Reasoning text is not shown. When a provider requires it back, it travels as `Opaque`, is stored in the session, and is returned byte for byte, including parts whose text is empty. `wire` names the format that it belongs to, and a request in another format leaves it out.
+Event order: any number of parts, each `Text* PartEnd?`, or `ToolStart ToolArgs* PartEnd`, or `Opaque`; `Usage` at any point, with totals for the reply so far that replace earlier ones; then exactly one `Done` or `Failed`. `PartEnd` after a text keeps it apart from a text that follows, because a provider that signs reasoning compares the blocks of earlier replies. If the provider leaves a tool call open at the end, the parser closes it. Two calls of a reply with the same id are a `Protocol` error. Tool arguments are parsed only after `PartEnd`. Reasoning text is not shown. When a provider requires it back, it travels as `Opaque`, is stored in the session, and is returned byte for byte, including parts whose text is empty. `wire` names the format that it belongs to, and a request in another format leaves it out.
 
 ### Append-only requests
 
@@ -84,12 +84,17 @@ Reasoning from before a change is thus lost to the model. This is the price of l
 |---|---|---|
 | Request | `POST {base_url}/v1/messages` | `POST {base_url}/chat/completions` |
 | Key header | `x-api-key`, plus `anthropic-version: 2026-10-21` | `authorization: Bearer` |
+| System text | `system` | First message, with role `system` |
+| Output limit | `max_tokens` | `max_completion_tokens`; `max_tokens` is deprecated and some models refuse it |
+| Tool results | `tool_result` blocks at the start of a `user` message | One message with role `tool` for each. There is no error flag, so the text of a failed call starts with `error: ` |
+| Reasoning | `thinking` and `redacted_thinking` blocks, returned as `Opaque` | Not returned |
 | Stream | Server-sent events with typed content blocks | Server-sent events with choice deltas, ended by `[DONE]` |
-| Tool arguments | `input_json_delta` | `tool_calls[i].function.arguments` |
-| Unknown event types | Ignored | Ignored fields |
+| Tool arguments | `input_json_delta` | `tool_calls[i].function.arguments`. Calls can interleave and have no end of their own, so the second and later ones, and text after a call, wait for the end of the reply |
+| Usage | `message_start` and `message_delta`, cumulative. The input includes tokens read from and written to a cache | Asked for with `stream_options.include_usage`; in a chunk without choices before `[DONE]` |
+| Unknown event types | Ignored, as are unknown block and delta types | Ignored fields |
 | Unknown stop reason | `Other` | `Other` |
 | Errors inside a stream | `error` event, mapped by its `type` | `error` object in a chunk |
-| Status | Checked against the public documentation on 2026-12-30 | From general knowledge; to be checked in its issue |
+| Status | Checked against the public documentation on 2026-12-31 | Checked against the public documentation on 2026-12-31 |
 
 | `StopReason` | `messages` | `chat` |
 |---|---|---|
@@ -98,6 +103,21 @@ Reasoning from before a change is thus lost to the model. This is the price of l
 | `MaxTokens` | `max_tokens` | `length` |
 | `ContextFull` | `model_context_window_exceeded` | none |
 | `Refused` | `refusal` | `content_filter` |
+
+A `chat` reply can also carry a `refusal` text. It is shown like other text.
+
+Errors have a `type` and sometimes a code, in `error.details.error_code` or `error.code`. The message is for people and is never matched.
+
+| `LlmError` | Type or code |
+|---|---|
+| `Auth` | `authentication_error`, `permission_error` |
+| `Quota` | `billing_error`, `insufficient_quota`, or a code that contains `spend_limit`, `usage_limit` or `credit_balance` |
+| `ContextTooLong` | Code `context_length_exceeded` |
+| `RateLimited` | `rate_limit_error`, code `rate_limit_exceeded` |
+| `Overloaded` | `overloaded_error`, `api_error`, `timeout_error`, `server_error`, `service_unavailable_error` |
+| `BadRequest` | Anything else |
+
+Code goes before type. Arguments of a call that are not a JSON object, for example because the reply was cut, are sent back as `{}`, because `messages` and some `chat` servers accept only objects. The result of such a call says that it did not run.
 
 Sampling parameters such as temperature are not sent; the `messages` format rejects them.
 
@@ -117,7 +137,7 @@ Tool calls are executed only after `ToolUse`. After any other reason, each call 
 
 The agent retries `RateLimited`, `Overloaded`, `Transport` and `Timeout` only when no event has arrived yet: up to 4 times after 1, 2, 4 and 8 seconds, or after `retry_after_ms` if it is longer, at most 60 seconds. Each delay is multiplied by a factor from 0.75 to 1.25 drawn from the run seed. After the first event, a failure ends the turn, because a retry would show text twice.
 
-Status 429 gives `RateLimited`; 408, 409 and 500 or above give `Overloaded`. If the response has `x-should-retry: false`, or a 429 names a spending limit in its error code, the error is `Quota` for 429 and `BadRequest` otherwise. Neither is retried.
+Status 402 gives `Quota`, 429 `RateLimited`; 408, 409 and 500 or above give `Overloaded`. If the response has `x-should-retry: false`, or a 429 names a spending limit in its error code, the error is `Quota` for 429 and `BadRequest` otherwise. Neither is retried.
 
 ### LlmReplay
 
@@ -133,7 +153,7 @@ Status 429 gives `RateLimited`; 408, 409 and 500 or above give `Overloaded`. If 
 |---|---|
 | `key_env` unset | `Config`, naming the variable, before any connection |
 | HTTP 401 or 403 | `Auth`; no retry |
-| HTTP 400 that reports context length | `ContextTooLong` |
+| HTTP 400 with the code `context_length_exceeded` | `ContextTooLong`. `messages` has no code for this, so there it is `BadRequest` |
 | Error body contains the key | Error bodies are cut to 500 characters and the key's value is replaced by `[key]` |
 | Stream task is slow | `poll` returns `Pending`; the interface keeps running |
 
@@ -175,4 +195,5 @@ Status 429 gives `RateLimited`; 408, 409 and 500 or above give `Overloaded`. If 
 
 - PRD section 2 (`LlmStream`), M4.
 - WHATWG HTML, server-sent events.
-- Public documentation of the `messages` format: streaming, stop reasons, errors, versioning, and prefix checks on reasoning blocks; read on 2026-12-30.
+- Public documentation of the `messages` format: streaming, stop reasons, errors, versioning, and prefix checks on reasoning blocks; read on 2026-12-31.
+- Public specification and error guide of the `chat` format; read on 2026-12-31.

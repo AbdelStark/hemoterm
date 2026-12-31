@@ -4,10 +4,11 @@ import { body, publish } from "../tools/nightly-issue.mjs";
 import { commands, report } from "./nightly.mjs";
 
 test("the volumes are those of RFC-0015, and no seed repeats", () => {
-  for (const [target, kinds] of [["native", ["diff", "terminals"]], ["wasm", ["diff"]]]) {
-    for (const kind of kinds) {
+  const state = { patch: 50_000, session: 5_000 };
+  for (const [target, kinds] of [["native", { diff: 200_000, terminals: 200_000, ...state }], ["wasm", { diff: 200_000, ...state }]]) {
+    for (const [kind, cases] of Object.entries(kinds)) {
       const runs = commands(target, 7).filter((args) => args.includes(kind));
-      assert.equal(runs.reduce((sum, args) => sum + Number(args[args.indexOf("--cases") + 1]), 0), 200_000);
+      assert.equal(runs.reduce((sum, args) => sum + Number(args[args.indexOf("--cases") + 1]), 0), cases);
       assert.equal(new Set(runs.map((args) => args[args.indexOf("--seed") + 1])).size, runs.length);
     }
   }

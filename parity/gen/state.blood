@@ -1,0 +1,189 @@
+namespace hemoterm.parity
+
+/// Few pieces, so that a needle often occurs, also more than once and overlapping.
+priv const PIECES: [str; 7] = ["a", "b", "ab", "aa", "\n", "é", "中"]
+
+priv fn random_bytes(mut rng: std.rand.Rng, max: u64) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for _n in 0u64..rng.below(max + 1) {
+        // A zero byte or invalid UTF-8 now and then, which is not text.
+        match rng.below(200) {
+            0 => out.push(0),
+            1 => out.push(255),
+            k => out.push_bytes(std.bytes.of_str(PIECES[k % 7]).view_of()),
+        }
+    }
+    out
+}
+
+/// A part of `from`, or something new.
+priv fn random_needle(mut rng: std.rand.Rng, from: Vec<u8>) -> Vec<u8> {
+    if from.is_empty() || rng.below(3) == 0 { return random_bytes(mut rng, 2) }
+    let start = rng.below(from.len())
+    from.view_of()[start..std.num.min(from.len(), start + 1 + rng.below(3))].to_vec()
+}
+
+priv fn state_of(bytes: Option<Vec<u8>>) -> hemoterm.tx.FileState {
+    if bytes is .Some(b) { hemoterm.tx.FileState.of(Option.Some(b.view_of())) } else { hemoterm.tx.FileState.Absent }
+}
+
+/// A patch from `pre` to `post`, with the splices of a replacement if there is one.
+priv fn random_patch(mut rng: std.rand.Rng, path: hemoterm.tx.RelPath, pre: Option<Vec<u8>>) -> (hemoterm.tx.Patch, Option<Vec<u8>>) {
+    let made_dirs = rng.below(4).to_u8()
+    let .Some(old) = pre else {
+        let bytes = random_bytes(mut rng, 6)
+        return (hemoterm.tx.Patch { path: path.clone(), pre: .Absent, post: state_of(.Some(bytes.clone())), change: .Create { bytes: bytes.clone() }, made_dirs }, Option.Some(bytes))
+    }
+    if rng.below(4) == 0 {
+        return (hemoterm.tx.Patch { path: path.clone(), pre: state_of(pre), post: .Absent, change: .Remove { bytes: old.clone() }, made_dirs }, Option.None)
+    }
+    let splices = Vec.new<hemoterm.tx.Splice>()
+    let post = Vec.new<u8>()
+    let at: u64 = 0
+    for _n in 0u64..1 + rng.below(3) {
+        let skip = rng.below(old.len() - at + 1)
+        let len = rng.below(old.len() - at - skip + 1)
+        let new = random_bytes(mut rng, 2)
+        splices.push(hemoterm.tx.Splice { skip, old: old.view_of()[at + skip..at + skip + len].to_vec(), new: new.clone() })
+        post.push_bytes(old.view_of()[at..at + skip])
+        post.push_bytes(new.view_of())
+        at = at + skip + len
+    }
+    post.push_bytes(old.view_of()[at..old.len()])
+    (hemoterm.tx.Patch { path: path.clone(), pre: state_of(pre), post: state_of(.Some(post.clone())), change: .Edit { splices }, made_dirs }, Option.Some(post))
+}
+
+priv fn patch_case(mut rng: std.rand.Rng, path: hemoterm.tx.RelPath) -> str {
+    let file: Option<Vec<u8>> = if rng.below(6) == 0 { Option.None } else { Option.Some(random_bytes(mut rng, 12)) }
+    let content = if file is .Some(b) { b.clone() } else { Vec.new<u8>() }
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("path", path.text())
+        let kind = rng.below(5)
+        if kind < 3 {
+            hemoterm.web.write_file(mut w, "file", file)
+            w.field_object("request") { mut w =>
+                if kind == 0 {
+                    w.field_str("op", "write")
+                    let new = if rng.below(3) == 0 { random_bytes(mut rng, 12) } else { random_patch(mut rng, path, Option.Some(content.clone())).1 ?? content.clone() }
+                    w.field_str("content", std.enc.hex_str(new.view_of()))
+                } else {
+                    w.field_str("op", "edit")
+                    w.field_str("old", std.enc.hex_str(random_needle(mut rng, content).view_of()))
+                    w.field_str("new", std.enc.hex_str(random_needle(mut rng, content).view_of()))
+                    w.field_bool("all", rng.below(2) == 0)
+                }
+            }
+        } else {
+            let (patch, post) = random_patch(mut rng, path, file)
+            // A patch from an extension may lie about the file before or after. Its change still fits.
+            let before = file.clone()
+            let after = post.clone()
+            match rng.below(6) {
+                0 => {
+                    before = Option.Some(random_bytes(mut rng, 3))
+                    patch.pre = state_of(before)
+                }
+                1 => {
+                    after = Option.Some(random_bytes(mut rng, 3))
+                    patch.post = state_of(after)
+                }
+                _ => {}
+            }
+            // Someone else changed the file. The splices still fit, so only the digest tells.
+            let found: Option<Vec<u8>> = if rng.below(3) > 0 { file.clone() } else if rng.below(4) == 0 { Option.None } else {
+                let more = content.clone()
+                more.push('x')
+                Option.Some(more)
+            }
+            hemoterm.web.write_file(mut w, "file", found)
+            w.field_object("request") { mut w =>
+                w.field_str("op", "apply")
+                hemoterm.web.write_patch(mut w, "patch", patch, before, after)
+            }
+        }
+    }
+    w.finish()
+}
+
+priv fn random_body(mut rng: std.rand.Rng, path: hemoterm.tx.RelPath, id: u64, intents: Vec<u64>) -> hemoterm.session.Body {
+    let texts = ["", "hi", "say \"é\"\n\t\\", "中\u{1}", "null"]
+    let text = texts[rng.below(5)].clone()
+    let digest = std.crypto.sha256(std.bytes.of_str(text).view_of())
+    // Any earlier or later record, now and then one that cannot be the head.
+    let to = rng.below(id + 2)
+    let intent = if intents.is_empty() || rng.below(8) == 0 { to } else if rng.below(3) == 0 { intents[rng.below(intents.len())] } else { intents[intents.len() - 1] }
+    match rng.below(16) {
+        0 => .User { text },
+        1 => .Assistant { json: "{\"parts\":[1,null,true]}", epoch: digest, interrupted: rng.below(2) == 0 },
+        2 => .ToolCall { call: text, tool: "bash", args_json: "{\"command\":\"ls\"}" },
+        3 => .Approval { call: "c", approved: rng.below(2) == 0, source: text },
+        4 => .ToolResult { call: "c", text, is_error: rng.below(2) == 0, dropped: rng.below(3) },
+        5 => .Ext { name: text, action: "load", manifest: digest, module: digest },
+        6 => .Checkpoint { chain: digest, scheme: "s", key: digest, signature: std.bytes.of_str(text) },
+        7 => .Abort { intent, reason: text },
+        8 => .Head { to },
+        9 => .Fork { at: to, name: text },
+        10 | 11 | 12 => {
+            let file: Option<Vec<u8>> = if rng.below(3) == 0 { Option.None } else { Option.Some(random_bytes(mut rng, 4)) }
+            .Intent { call: "c", patch: random_patch(mut rng, path, file).0, reverts: if rng.below(2) == 0 { Option.Some(intent) } else { Option.None } }
+        }
+        _ => .Commit { intent, post: if rng.below(2) == 0 { hemoterm.tx.FileState.Absent } else { state_of(.Some(random_bytes(mut rng, 2))) }, recovered: rng.below(2) == 0 },
+    }
+}
+
+priv fn session_case(mut rng: std.rand.Rng, path: hemoterm.tx.RelPath) -> str {
+    let intents = Vec.new<u64>()
+    let ops = Vec.new<u8>()
+    for id in 0u64..1 + rng.below(40) {
+        let body = if id == 0 { hemoterm.session.Body.Session { schema: hemoterm.session.SCHEMA, workspace: "/w", prompt: "prompt/1", build: "0" } } else { random_body(mut rng, path, id, intents) }
+        if body is .Intent { .. } { intents.push(id) }
+        let (line, _chain) = hemoterm.session.write_line(hemoterm.session.Record { parent: .None, t_ms: rng.below(2000000000000), body }, 0, hemoterm.session.NO_CHAIN)
+        if id > 0 { ops.push(',') }
+        ops.push('{')
+        // Without the id, the parent, and the chain with the comma before it.
+        ops.push_bytes(line.view_of()["{\"id\":0,\"parent\":null,".len()..line.len() - 77])
+        ops.push('}')
+    }
+    "{\"ops\":[${std.text.from_utf8_lossy(ops.view_of())}]}"
+}
+
+/// The inputs of `case` with their outputs, as one line. Outputs that `case` already has are dropped.
+priv fn with_outputs(kind: str, case: str) -> Option<str> {
+    let line = std.bytes.of_str(case)
+    let .Some(out) = (if kind == "patch" { hemoterm.web.patch_outputs(line.view_of()) } else { hemoterm.web.session_outputs(line.view_of()) }) else { return Option.None }
+    let text = "{"
+    let keys: Vec<str> = if kind == "patch" { ["path", "file", "request"] } else { ["ops"] }
+    for key in keys {
+        let raw: Option<str> = try { std.text.from_utf8_slice(std.json.Cursor.new(line.view_of()).field(key)?.raw()?)? }
+        let .Some(value) = raw else { return Option.None }
+        text = "$text\"$key\":$value,"
+    }
+    Option.Some("$text${out[1..out.len()]}\n")
+}
+
+priv fn run_state(kind: str, seed: u64, cases: u64) -> u8 needs { std.sys.Stdio } {
+    let parsed = try hemoterm.tx.RelPath.parse("src/a.txt")
+    let .Ok(path) = parsed else { return fail_out("the path of the cases is invalid") }
+    let rng = std.rand.seeded(seed)
+    for i in 0u64..cases {
+        let case = if kind == "patch" { patch_case(mut rng, path) } else { session_case(mut rng, path) }
+        let .Some(text) = with_outputs(kind, case) else { return fail_out("case ${i + 1} is invalid: $case") }
+        if !write_out(text) { return 1 }
+    }
+    0
+}
+
+/// Computes the outputs of the golden cases again.
+priv fn run_state_golden(kind: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    let file = "parity/golden/$kind.jsonl"
+    let text = std.sys.Fs.read_text(file) catch {
+        std.sys.IoError { .. } => return fail_out("cannot read $file")
+        std.Malformed { .. } => return fail_out("$file is not UTF-8")
+    }
+    for case in text.lines() {
+        let .Some(line) = with_outputs(kind, case) else { return fail_out("invalid case in $file: $case") }
+        if !write_out(line) { return 1 }
+    }
+    0
+}

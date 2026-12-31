@@ -196,7 +196,8 @@ priv fn write_state(mut w: std.json.Writer, name: str, state: hemoterm.tx.FileSt
     }
 }
 
-priv fn read_record(line: [u8]) -> (u64, Record) fails { LineError, std.json.Bad, std.Malformed, hemoterm.tx.PathError } {
+/// The id and the record of a line. Checks neither the chain nor the exact text.
+pub fn read_record(line: [u8]) -> (u64, Record) fails { LineError, std.json.Bad, std.Malformed, hemoterm.tx.PathError } {
     let c = std.json.Cursor.new(line)
     let kind = c.field("kind")?.as_str()?
     let body = read_body(kind, c.field("body")?)?

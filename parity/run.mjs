@@ -266,7 +266,8 @@ export async function loadWasm() {
   return { module, instance };
 }
 
-export function wasmDiff(instance, line, caseNo) {
+/** Runs one export that reads a case and writes bytes. */
+export function wasmCase(instance, name, line, caseNo) {
   const e = instance.exports;
   const input = Buffer.from(line, "utf8");
   const inPtr = e.blood_alloc(input.length, 16) >>> 0;
@@ -275,7 +276,7 @@ export function wasmDiff(instance, line, caseNo) {
   const outPtr = e.blood_alloc(outCap, 16) >>> 0;
   let n;
   try {
-    n = e.ht_diff(inPtr, input.length, outPtr, outCap) >>> 0;
+    n = e[name](inPtr, input.length, outPtr, outCap) >>> 0;
   } catch (error) {
     console.error(`case ${caseNo}`);
     console.error(`trap ${error.message}`);
@@ -292,7 +293,7 @@ export function wasmDiff(instance, line, caseNo) {
   return bytes;
 }
 
-export async function replayWasm(text, loaded) {
+export async function replayWasm(text, loaded, kind = "diff") {
   const state = loaded ?? (await loadWasm());
   const lines = text.split("\n");
   const out = [];
@@ -302,21 +303,22 @@ export async function replayWasm(text, loaded) {
     caseNo += 1;
     let bytes;
     try {
-      bytes = wasmDiff(state.instance, line, caseNo);
+      bytes = wasmCase(state.instance, `ht_${kind}`, line, caseNo);
     } catch (error) {
       state.instance = null;
       throw error;
     }
     const parsed = JSON.parse(line);
-    parsed.bytes = bytes.toString("hex");
+    if (kind === "diff") parsed.bytes = bytes.toString("hex");
+    else Object.assign(parsed, JSON.parse(bytes.toString("utf8")));
     out.push(JSON.stringify(parsed));
   }
   return `${out.join("\n")}\n`;
 }
 
-async function replayTarget(text) {
+async function replayTarget(text, kind = "diff") {
   try {
-    return await replayWasm(text);
+    return await replayWasm(text, undefined, kind);
   } catch {
     process.exit(1);
   }
@@ -334,10 +336,27 @@ function checkDiff(seed, out, casesLabel) {
   console.log(casesLabel);
 }
 
+/** Patches and sessions. The generator writes the outputs of the native build, and the module computes them again. */
+async function runState(kind, seed, request, target) {
+  let out = bloodGen(`${request}\n`);
+  if (target === "wasm") out = await replayTarget(out, kind);
+  const check = specCheck(kind, out);
+  if (check.status !== 0) {
+    const text = check.stdout + check.stderr;
+    const caseNo = mismatchLine(text);
+    process.stderr.write(text);
+    console.error(`seed ${seed}`);
+    console.error(`case ${caseNo}`);
+    console.error(out.split("\n")[caseNo - 1]);
+    process.exit(check.status ?? 1);
+  }
+  console.log(`${out.split("\n").filter(Boolean).length} ${kind} cases matched`);
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const { kind, cases, seed, plant, target } = parseArgs(argv);
   if (target !== "native" && target !== "wasm") {
-    console.error("usage: node parity/run.mjs --kind golden|diff|terminals [--target native|wasm] [--cases N] [--seed N] [--plant-wrong-byte]");
+    console.error("usage: node parity/run.mjs --kind golden|diff|patch|session|terminals [--target native|wasm] [--cases N] [--seed N] [--plant-wrong-byte]");
     process.exit(2);
   }
   if (kind === "golden") {
@@ -346,6 +365,7 @@ export async function main(argv = process.argv.slice(2)) {
       ? await replayTarget(readFileSync(join(root, "parity/golden/diff.jsonl"), "utf8"))
       : bloodGen("golden\n");
     checkDiff("golden", out, "golden diff cases matched");
+    for (const state of ["patch", "session"]) await runState(state, "golden", `golden ${state}`, target);
     return;
   }
   if (kind === "terminals") {
@@ -361,8 +381,14 @@ export async function main(argv = process.argv.slice(2)) {
     process.stdout.write(result.stdout);
     return;
   }
+  if (kind === "patch" || kind === "session") {
+    const usedSeed = seed === "" ? String(Date.now()) : String(seed);
+    console.log(`seed ${usedSeed}`);
+    await runState(kind, usedSeed, `${kind} ${usedSeed} ${cases}`, target);
+    return;
+  }
   if (kind !== "diff") {
-    console.error("usage: node parity/run.mjs --kind golden|diff|terminals [--target native|wasm] [--cases N] [--seed N] [--plant-wrong-byte]");
+    console.error("usage: node parity/run.mjs --kind golden|diff|patch|session|terminals [--target native|wasm] [--cases N] [--seed N] [--plant-wrong-byte]");
     process.exit(2);
   }
   const usedSeed = seed === "" ? String(Date.now()) : String(seed);

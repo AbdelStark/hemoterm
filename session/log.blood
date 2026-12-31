@@ -1,0 +1,108 @@
+namespace hemoterm.session
+
+@derive(Copy, Eq, Show) pub enum LogError { ReadOnly, Full, Crashed, Io { code: i32 } }
+@derive(Copy, Eq, Show) pub enum Durability { Buffered, Sync }
+
+/// The log of one session. Ids are consecutive.
+pub service SessionLog {
+    /// Appends one record below the head and returns its id. `record.parent` is ignored.
+    /// `Sync` returns after this record and all before it are durable.
+    pub fn append(record: Record, durability: Durability) -> u64 fails { LogError }
+}
+
+/// A patch whose intent record is durable. Only `log_intent` creates one.
+pub linear struct LoggedPatch { priv patch: hemoterm.tx.Patch, priv intent: u64 }
+
+/// Makes the undo record durable. If that fails, the patch is discarded and the disk is untouched.
+pub fn log_intent(move p: hemoterm.tx.PendingPatch, call: str, reverts: Option<u64>, t_ms: u64) -> LoggedPatch needs { SessionLog } fails { LogError } {
+    let patch = p.patch().to_owned()
+    hemoterm.tx.PendingPatch.discard(move p)
+    let record = Record { parent: .None, t_ms, body: .Intent { call: call.clone(), patch: patch.clone(), reverts } }
+    let intent = SessionLog.append(record, .Sync)?
+    LoggedPatch { patch, intent }
+}
+
+pub fn LoggedPatch.intent(p: LoggedPatch) -> u64 {
+    p.intent
+}
+
+/// For `ToolExec` layers only.
+pub fn LoggedPatch.release(move p: LoggedPatch) -> hemoterm.tx.Patch {
+    let LoggedPatch { patch, intent: _intent } = move p
+    patch
+}
+
+/// A log in memory. It outlives the layer, so a test can stop at a crash and open the same bytes again.
+pub linear struct MemoryLog { priv state: std.sync.Shared<std.sync.Mutex<LogState>> }
+priv struct LogState { priv tree: Tree, priv bytes: Vec<u8>, priv synced: u64, priv read_only: bool }
+
+pub fn MemoryLog.new() -> MemoryLog {
+    MemoryLog { state: std.sync.Shared.new_mutex<LogState>(LogState { tree: Tree.new(), bytes: [], synced: 0, read_only: false }) }
+}
+
+pub fn MemoryLog.close(move l: MemoryLog) {
+    let MemoryLog { state } = move l
+    std.sync.Shared.release_mutex(move state)
+}
+
+pub fn MemoryLog.bytes(l: MemoryLog) -> Vec<u8> {
+    std.sync.Shared.with_mutex(l.state) { mut s => s.bytes.clone() }
+}
+
+/// Opens the log again after the process stopped. Of the bytes that were not synced, the first `keep` survive.
+/// A torn tail is cut off. Damage elsewhere makes the log read-only.
+pub fn MemoryLog.reopen(l: MemoryLog, keep: u64) -> LoadState {
+    std.sync.Shared.with_mutex(l.state) { mut s => log_reopen(mut s, keep) }
+}
+
+/// Bytes that a crash could lose.
+pub fn MemoryLog.unsynced(l: MemoryLog) -> u64 {
+    std.sync.Shared.with_mutex(l.state) { mut s => s.bytes.len() - s.synced }
+}
+
+pub layer SessionLog.Memory(log: view MemoryLog): SessionLog {
+    pub fn append(record: Record, durability: Durability) -> u64 fails { LogError } {
+        std.sync.Shared.with_mutex(log.state) { mut s => log_append(mut s, record, durability)? }
+    }
+}
+
+/// Passes each append on, except where `plan` has a fault. A crash also fails every later append.
+/// A crash before the effect leaves the record without a sync, so any part of it may survive.
+pub layer SessionLog.Faulty(plan: view hemoterm.tx.FaultPlan): SessionLog needs { SessionLog } {
+    pub fn append(record: Record, durability: Durability) -> u64 fails { LogError } {
+        let crashed = plan.crashed()
+        match plan.next() {
+            .None => SessionLog.append(record, durability)?,
+            .Error => fail .Io { code: 5 },
+            .Crash { applied } => {
+                if !crashed { let _ = SessionLog.append(record, if applied { durability } else { Durability.Buffered })? }
+                fail .Crashed
+            }
+        }
+    }
+}
+
+priv fn log_append(mut s: LogState, record: Record, durability: Durability) -> u64 fails { LogError } {
+    if s.read_only { fail .ReadOnly }
+    let id = s.tree.len()
+    s.bytes.push_bytes(s.tree.append(record).view_of())
+    if durability is .Sync { s.synced = s.bytes.len() }
+    id
+}
+
+priv fn log_reopen(mut s: LogState, keep: u64) -> LoadState {
+    s.bytes.truncate(std.num.min(s.synced + keep, s.bytes.len()))
+    let (tree, state) = try {
+        let Loaded { tree, state } = load(s.bytes.view_of())?
+        (tree, state)
+    } catch {
+        // Nothing was written yet.
+        LoadError.Empty => (Tree.new(), LoadState.Clean),
+        LoadError.Schema => (Tree.new(), LoadState.ReadOnly { line: 1 }),
+    }
+    if state is .TornTail { at } { s.bytes.truncate(at) }
+    s.tree = tree
+    s.read_only = state is .ReadOnly { .. }
+    s.synced = s.bytes.len()
+    state
+}

@@ -36,6 +36,11 @@ pub fn FaultPlan.seen(p: FaultPlan) -> u64 {
     std.sync.Shared.with_mutex(p.state) { mut s => s.seen }
 }
 
+/// Whether an earlier operation crashed.
+pub fn FaultPlan.crashed(p: FaultPlan) -> bool {
+    std.sync.Shared.with_mutex(p.state) { mut s => s.fault is .Crash { .. } && s.seen > s.at }
+}
+
 pub fn Fault.takes_effect(f: Fault) -> bool {
     f is .None | .Crash { applied: true }
 }

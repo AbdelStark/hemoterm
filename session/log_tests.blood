@@ -1,0 +1,127 @@
+namespace hemoterm.session
+
+fn pending() -> hemoterm.tx.PendingPatch fails { hemoterm.tx.PathError, hemoterm.tx.PatchError } {
+    hemoterm.tx.stage_write(hemoterm.tx.RelPath.parse("a.txt")?, Option.None, b"new")?
+}
+
+/// Logs an intent and returns its id, or the error.
+fn logged(reverts: Option<u64>) -> Result<u64, LogError> needs { SessionLog } fails { hemoterm.tx.PathError, hemoterm.tx.PatchError } {
+    let p = pending()?
+    try {
+        let l = log_intent(move p, "c1", reverts, 5)?
+        let id = l.intent()
+        let _ = l.release()
+        id
+    }
+}
+
+test "log ids are consecutive and the bytes load" {
+    let log = MemoryLog.new()
+    defer MemoryLog.close(move log)
+    provide { SessionLog.Memory(log) } {
+        assert SessionLog.append(opening(), .Sync)? == 0
+        for n in 1u64..20 { assert SessionLog.append(user("u$n"), .Buffered)? == n }
+        assert logged(.Some(3))? == Result.Ok(20)
+    }
+    let loaded = load(log.bytes().view_of())?
+    assert loaded.state == LoadState.Clean && loaded.tree.len() == 21 && loaded.tree.path(20).len() == 21
+}
+
+test "log intent keeps the patch and makes everything before it durable" {
+    let log = MemoryLog.new()
+    defer MemoryLog.close(move log)
+    provide { SessionLog.Memory(log) } {
+        let _ = SessionLog.append(opening(), .Buffered)?
+        assert log.unsynced() == log.bytes().len()
+        let l = log_intent(move pending()?, "c1", .None, 5)?
+        let id = l.intent()
+        let patch = l.release()
+        assert id == 1 && log.unsynced() == 0
+        assert patch.path.text() == "a.txt" && patch.change == hemoterm.tx.Change.Create { bytes: b"new" }
+    }
+}
+
+test "log error on append discards the patch and writes nothing" {
+    let log = MemoryLog.new()
+    defer MemoryLog.close(move log)
+    let plan = hemoterm.tx.FaultPlan.new(1, .Error)
+    defer hemoterm.tx.FaultPlan.close(move plan)
+    provide { SessionLog.Memory(log), SessionLog.Faulty(plan) } {
+        let _ = SessionLog.append(opening(), .Sync)?
+        let before = log.bytes()
+        assert logged(.None)? == Result.Err(LogError.Io { code: 5 })
+        assert log.bytes() == before
+        // The next append works, and gets the id that was not used.
+        assert logged(.None)? == Result.Ok(1)
+    }
+}
+
+test "log crash keeps synced records and may cut the rest at any byte" {
+    let records = [opening(), user("one"), user("two"), user("three")]
+    let cuts: u64 = 0
+    // The first two are synced. The crash is at the last one.
+    for applied in [false, true] {
+        for durability in [Durability.Buffered, Durability.Sync] {
+            let keep: u64 = 0
+            while true {
+                let log = MemoryLog.new()
+                defer MemoryLog.close(move log)
+                let plan = hemoterm.tx.FaultPlan.new(3, .Crash { applied })
+                defer hemoterm.tx.FaultPlan.close(move plan)
+                let synced: u64 = 0
+                provide { SessionLog.Memory(log), SessionLog.Faulty(plan) } {
+                    let _ = SessionLog.append(records[0], .Buffered)?
+                    let _ = SessionLog.append(records[1], .Sync)?
+                    synced = log.bytes().len()
+                    let _ = SessionLog.append(records[2], .Buffered)?
+                    assert (try SessionLog.append(records[3], durability)) is .Err(.Crashed)
+                    // The process is gone.
+                    let after = log.bytes()
+                    assert (try SessionLog.append(records[3], .Sync)) is .Err(.Crashed)
+                    assert log.bytes() == after
+                }
+                let whole = log.bytes()
+                let lost = log.unsynced()
+                assert lost == (if applied && durability is .Sync { 0 } else { whole.len() - synced })
+                let state = log.reopen(keep)
+                let left = log.bytes()
+                assert left.len() >= synced && std.bytes.eq(whole.view_of()[0..left.len()], left.view_of())
+                assert load(left.view_of())?.state == LoadState.Clean
+                if state is .TornTail { at } { assert at == left.len() } else { assert state == LoadState.Clean }
+                // The log goes on after the last good record.
+                provide { SessionLog.Memory(log) } {
+                    let next = load(left.view_of())?.tree.len()
+                    assert next >= 2 && SessionLog.append(user("again"), .Sync)? == next
+                }
+                assert load(log.bytes().view_of())?.state == LoadState.Clean
+                cuts += 1
+                if keep >= lost { break }
+                keep += 1
+            }
+        }
+    }
+    // Three of the four cases have lines to lose, and one has none.
+    assert cuts > 600
+}
+
+test "log with damage opens read-only and is not changed" {
+    let log = MemoryLog.new()
+    defer MemoryLog.close(move log)
+    provide { SessionLog.Memory(log) } {
+        let _ = SessionLog.append(opening(), .Sync)?
+        let _ = SessionLog.append(user("one"), .Sync)?
+        let _ = SessionLog.append(user("two"), .Sync)?
+        std.sync.Shared.with_mutex(log.state) { mut s => s.bytes[9] = 'x' }
+        let before = log.bytes()
+        assert log.reopen(0) == LoadState.ReadOnly { line: 1 }
+        assert (try SessionLog.append(user("three"), .Sync)) is .Err(.ReadOnly)
+        assert logged(.None)? == Result.Err(LogError.ReadOnly)
+        assert log.bytes() == before
+    }
+}
+
+test "log that was never written opens empty" {
+    let log = MemoryLog.new()
+    defer MemoryLog.close(move log)
+    assert log.reopen(0) == LoadState.Clean && log.bytes().is_empty()
+}

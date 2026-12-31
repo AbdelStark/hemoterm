@@ -24,6 +24,7 @@ priv fn fail_open(e_not: bool) -> u8 needs { std.sys.Stdio } {
 priv fn drive(cmd: str) -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.os.ExitCleanup, std.os.Libc, std.tasks.Tasks, std.sys.Fs, std.sys.Env } {
     if cmd == "demo" { return drive_demo() }
     if cmd == "vtcheck" { return vtcheck() }
+    if cmd == "change" || cmd == "recover" { return drive_files(cmd == "change", arg_at(1), arg_at(2), parse_u64(arg_at(3))) }
     let term = hemoterm.host.Terminal.open() catch {
         hemoterm.host.StartError.NotTerminal => return fail_open(true)
         std.sys.IoError { .. } => return fail_open(false)
@@ -87,7 +88,7 @@ priv fn parse_u64(text: str) -> u64 {
     std.num.parse_u64(text) ?? 0
 }
 
-/// Test driver for host/tests/terminal.py and host/tests/loop.py. Not a user command.
+/// Test driver for the programs in host/tests. Not a user command.
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.ExitCleanup, std.os.Libc, std.tasks.PoolTasks } {
         drive(arg0())

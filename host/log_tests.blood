@@ -15,11 +15,11 @@ fn append_all(file: SessionFile, records: Vec<(hemoterm.session.Record, hemoterm
     provide { FileLog(file) } { [try hemoterm.session.SessionLog.append(r.0, r.1) for r in records] }
 }
 
-/// Opens and closes the log: what was loaded, its bytes, and the length of the torn tail.
-fn look(dir: str, id: str) -> (hemoterm.session.Loaded, Vec<u8>, u64) needs { std.sys.Fs } fails { LogOpenError, std.sys.IoError } {
-    let OpenedLog { file, loaded, bytes, torn } = SessionFile.open(dir, id)?
+/// Opens and closes the log.
+fn look(dir: str, id: str) -> LogContent needs { std.sys.Fs } fails { LogOpenError, std.sys.IoError } {
+    let (file, content) = SessionFile.open(dir, id)?
     file.close()?
-    (loaded, bytes, torn)
+    content
 }
 
 test "log keeps its records and continues after a restart" {
@@ -30,13 +30,15 @@ test "log keeps its records and continues after a restart" {
             let first = append_all(file, [(start(), .Sync), (user("one"), .Buffered)])
             file.close()?
             assert first == [.Ok(0), .Ok(1)]
-            let OpenedLog { file, loaded, bytes, torn } = SessionFile.open(dir, "s-1")?
+            let (file, LogContent { loaded, bytes, torn }) = SessionFile.open(dir, "s-1")?
             let second = append_all(file, [(user("two"), .Sync)])
+            let whole = try file.bytes()
             file.close()?
             assert second == [.Ok(2)]
             assert loaded.state == .Clean && loaded.tree.len() == 2 && torn == 0
-            let (again, after, _) = look(dir, "s-1")?
+            let LogContent { loaded: again, bytes: after, .. } = look(dir, "s-1")?
             assert after[..bytes.len()] == bytes.view_of()
+            assert whole == .Ok(after)
             assert again.state == .Clean && again.tree.path(2) == [2, 1, 0]
         }?
     }
@@ -50,7 +52,7 @@ test "log is for this user only" {
             let dir = std.path.join(state, "sessions")
             SessionFile.create(dir, "s")?.close()?
             std.sys.Fs.write(std.path.join(dir, "t.jsonl"), b"torn".to_vec())?
-            assert look(dir, "t")?.2 == 4
+            assert look(dir, "t")?.torn == 4
             assert mode_of(state)? == 0o700
             assert mode_of(dir)? == 0o700
             assert mode_of(std.path.join(dir, "s.jsonl"))? == 0o600
@@ -95,7 +97,7 @@ test "log moves each torn tail to a side file" {
                 let damaged = good.clone()
                 damaged.push_bytes(std.bytes.of_str(tail))
                 std.sys.Fs.write(path, damaged)?
-                let (loaded, bytes, torn) = look(dir, "s")?
+                let LogContent { loaded, bytes, torn } = look(dir, "s")?
                 assert loaded.state == .TornTail { at: good.len() }
                 assert torn == tail.len() && bytes == good
                 assert std.sys.Fs.read(path)? == good
@@ -110,7 +112,7 @@ test "log with other damage is left as it is" {
         std.test.with_temp_dir("hemoterm-log") { dir =>
             let path = std.path.join(dir, "s.jsonl")
             std.sys.Fs.write(path, b"no log\nat all\n".to_vec())?
-            let OpenedLog { file, loaded, torn, .. } = SessionFile.open(dir, "s")?
+            let (file, LogContent { loaded, torn, .. }) = SessionFile.open(dir, "s")?
             let got = append_all(file, [(user("x"), .Sync)])
             file.close()?
             assert got == [.Err(.ReadOnly)]
@@ -137,7 +139,7 @@ test "log takes nothing more after a full disk" {
         let next = append_all(file, [(user("y"), .Sync)])
         file.close()?
         assert first == [.Ok(0)] && full == [.Err(.Full)] && next == [.Err(.ReadOnly)]
-        assert look("/s", "s")?.0.tree.len() == 1
+        assert look("/s", "s")?.loaded.tree.len() == 1
     }
 }
 
@@ -148,7 +150,7 @@ test "log loses only what was not synced when the power fails" (seed: u64) {
         std.sim.Disk.crash(seed)
         let closed = try file.close()
         assert closed is .Err(_)
-        let (loaded, _, _) = look("/a/b", "s")?
+        let loaded = look("/a/b", "s")?.loaded
         assert loaded.tree.len() >= 2
         assert !(loaded.state is .ReadOnly { .. })
     }
@@ -160,7 +162,7 @@ test "log is durable once it is closed" (seed: u64) {
         let _ = append_all(file, [(start(), .Buffered), (user("last"), .Buffered)])
         file.close()?
         std.sim.Disk.crash(seed)
-        assert look("/a", "s")?.0.tree.len() == 2
+        assert look("/a", "s")?.loaded.tree.len() == 2
     }
 }
 

@@ -1,0 +1,122 @@
+namespace hemoterm.termprobe
+
+priv struct Work { tree: hemoterm.session.Tree, bytes: Vec<u8> }
+priv enum FilesError { Failed { what: str } }
+
+priv const PATHS: [str; 3] = ["a", "d/b", "d/e/c"]
+
+/// Opens session `s` in `state` and recovers it. With `change`, changes files below `root` until someone kills it.
+/// Without, checks that the files are what the log says.
+priv fn drive_files(change: bool, root: str, state: str, seed: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let done = try files_session(change, root, state, seed)
+    match done {
+        .Ok(n) => { std.sys.Stdio.eprintln("ok $n"); 0 }
+        .Err(.Failed { what }) => { std.sys.Stdio.eprintln("error: $what"); 1 }
+    }
+}
+
+priv fn files_session(change: bool, root: str, state: str, seed: u64) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { FilesError } {
+    let work = try { hemoterm.host.Workspace.open(root)? } catch { std.sys.IoError { .. } => fail .Failed { what: "root" } }
+    let exists = std.sys.Fs.exists("$state/s.jsonl") ?? false
+    if !exists {
+        let made: Option<bool> = try { hemoterm.host.SessionFile.create(state, "s")?.close()?; true }
+        if made is .None { fail .Failed { what: "create" } }
+    }
+    let opened: Option<(hemoterm.host.SessionFile, hemoterm.host.LogContent)> = try hemoterm.host.SessionFile.open(state, "s")
+    let .Some((file, content)) = move opened else { fail .Failed { what: "open" } }
+    let result = provide { hemoterm.host.FileLog(file), hemoterm.host.DirStore(work, "s") } { try files_run(change, file, content, seed) }
+    let closed = try file.close()
+    if closed is .Err(_) { fail .Failed { what: "close" } }
+    result?
+}
+
+priv fn files_run(change: bool, file: hemoterm.host.SessionFile, content: hemoterm.host.LogContent, seed: u64) -> u64 needs { std.sys.Fs, std.sys.Stdio, hemoterm.session.SessionLog, hemoterm.tx.Store } fails { FilesError } {
+    if content.loaded.state is .ReadOnly { .. } { fail .Failed { what: "log is damaged" } }
+    let w = recovered(file, content.loaded, content.bytes)?
+    if w.tree.len() == 0 { append(mut w, .Session { schema: hemoterm.session.SCHEMA, workspace: "/w", prompt: "1", build: "0" })? }
+    if !change {
+        let again = recovered(file, hemoterm.session.Loaded { tree: w.tree.clone(), state: .Clean }, w.bytes)?
+        if again.bytes != w.bytes { fail .Failed { what: "a second recovery changed the log" } }
+        check_files(w)?
+        return w.tree.len()
+    }
+    std.sys.Stdio.eprintln("ready")
+    let rng = std.rand.seeded(seed)
+    loop { change_file(mut w, mut rng)? }
+}
+
+priv fn recovered(file: hemoterm.host.SessionFile, start: hemoterm.session.Loaded, bytes: Vec<u8>) -> Work needs { std.sys.Fs, hemoterm.session.SessionLog, hemoterm.tx.Store } fails { FilesError } {
+    let loaded = start.clone()
+    let unclear = hemoterm.session.recover(bytes.view_of(), mut loaded, 1) catch { _ => fail .Failed { what: "recover" } }
+    if !unclear.is_empty() { fail .Failed { what: "${unclear.len()} files are neither old nor new" } }
+    let now = file.bytes() catch { std.sys.IoError { .. } => fail .Failed { what: "read" } }
+    Work { tree: loaded.tree, bytes: now }
+}
+
+priv fn append(mut w: Work, body: hemoterm.session.Body) needs { hemoterm.session.SessionLog } fails { FilesError } {
+    let r = hemoterm.session.Record { parent: .None, t_ms: 1, body: body.clone() }
+    let _ = hemoterm.session.SessionLog.append(r, .Sync) catch { _ => fail .Failed { what: "append" } }
+    w.bytes.push_bytes(w.tree.append(r).view_of())
+}
+
+/// Writes, or undoes with a chance of one in three.
+priv fn change_file(mut w: Work, mut rng: std.rand.Rng) needs { hemoterm.session.SessionLog, hemoterm.tx.Store } fails { FilesError } {
+    if rng.below(3) == 0 {
+        let staged = try hemoterm.session.stage_undo(w.bytes.view_of(), w.tree)
+        let .Ok((p, info)) = move staged else { return }
+        return commit(mut w, move p, .Some(info.reverts))?
+    }
+    let staged: Option<hemoterm.tx.PendingPatch> = try {
+        let path = hemoterm.tx.RelPath.parse(PATHS[rng.below(3)])?
+        let image = hemoterm.tx.Store.load(path, hemoterm.tx.MAX_FILE_BYTES)?
+        let content = [0x61u8 + rng.below(26).to_u8() for _ in 0u64..rng.below(200_000)]
+        let made_dirs = hemoterm.tx.Store.missing_parents(path)?
+        let p = match image {
+            .Some(i) => hemoterm.tx.stage_write(path, .Some(i.bytes.view_of()), content.view_of())?,
+            .None => hemoterm.tx.stage_write(path, .None, content.view_of())?,
+        }
+        let patch = hemoterm.tx.Patch { made_dirs, ..p.patch().to_owned() }
+        p.discard()
+        hemoterm.tx.stage_patch(patch)
+    }
+    let .Some(p) = move staged else { fail .Failed { what: "stage" } }
+    commit(mut w, move p, .None)?
+}
+
+priv fn commit(mut w: Work, move p: hemoterm.tx.PendingPatch, reverts: Option<u64>) needs { hemoterm.session.SessionLog, hemoterm.tx.Store } fails { FilesError } {
+    let patch = p.patch().to_owned()
+    let logged = hemoterm.session.log_intent(move p, "c", reverts, 1) catch { _ => fail .Failed { what: "log" } }
+    let intent = logged.intent()
+    w.bytes.push_bytes(w.tree.append(hemoterm.session.Record { parent: .None, t_ms: 1, body: .Intent { call: "c", patch, reverts } }).view_of())
+    let result = try hemoterm.tx.commit_file(hemoterm.session.LoggedPatch.release(move logged), intent)
+    if result is .Err(e) { fail .Failed { what: "commit: $e" } }
+    append(mut w, hemoterm.session.closing_body(intent, result))?
+}
+
+/// Each file is as the last commit left it, no temporary file is there, and a directory exists only for a file.
+priv fn check_files(w: Work) needs { hemoterm.tx.Store } fails { FilesError } {
+    let last = Map.new<str, hemoterm.tx.FileState>()
+    for id in 0u64..w.tree.len() {
+        let .Some(r) = hemoterm.session.record_at(w.bytes.view_of(), w.tree, id) else { continue }
+        let .Commit { intent, post, .. } = r.body else { continue }
+        let .Some(before) = hemoterm.session.record_at(w.bytes.view_of(), w.tree, intent) else { continue }
+        if before.body is .Intent { patch, .. } { last.insert(patch.path.text(), post) }
+    }
+    let checked: Option<str> = try {
+        let bad = ""
+        for name in PATHS {
+            let path = hemoterm.tx.RelPath.parse(name)?
+            let state = hemoterm.tx.image_state(hemoterm.tx.Store.load(path, hemoterm.tx.MAX_FILE_BYTES)?)
+            if state != (last.get(name) ?? hemoterm.tx.FileState.Absent) { bad.push("$name is not what the log says; ") }
+        }
+        if !hemoterm.tx.Store.list_temps()?.is_empty() { bad.push("temporary files; ") }
+        let c = last.get("d/e/c") ?? hemoterm.tx.FileState.Absent
+        let b = last.get("d/b") ?? hemoterm.tx.FileState.Absent
+        let missing = hemoterm.tx.Store.missing_parents(hemoterm.tx.RelPath.parse("d/e/c")?)?
+        let want: u8 = if c != .Absent { 0 } else if b != .Absent { 1 } else { 2 }
+        if missing != want { bad.push("$missing directories are missing, not $want; ") }
+        bad
+    }
+    let .Some(bad) = checked else { fail .Failed { what: "check" } }
+    if !bad.is_empty() { fail .Failed { what: bad } }
+}

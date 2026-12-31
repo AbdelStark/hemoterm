@@ -19,8 +19,8 @@ fn msg_call(n: u64, id: str) -> str { msg_start(n, "{\"type\":\"tool_use\",\"id\
 fn msg_args(n: u64, json: str) -> str { msg_delta(n, "{\"type\":\"input_json_delta\",\"partial_json\":\"$json\"}") }
 
 /// The events of a stream that is cut at `cuts`, with the end of the connection.
-fn msg_parsed(bytes: [u8], cuts: Vec<u64>) -> Vec<StreamEvent> {
-    let p = WireParser.new()
+fn wire_parsed(wire: Wire, bytes: [u8], cuts: Vec<u64>) -> Vec<StreamEvent> {
+    let p = WireParser.new(wire)
     let out: Vec<StreamEvent> = []
     let from: u64 = 0
     for c in cuts {
@@ -32,15 +32,16 @@ fn msg_parsed(bytes: [u8], cuts: Vec<u64>) -> Vec<StreamEvent> {
     out
 }
 
-fn msg_whole(s: str) -> Vec<StreamEvent> { msg_parsed(std.bytes.of_str(s), []) }
+fn wire_whole(wire: Wire, s: str) -> Vec<StreamEvent> { wire_parsed(wire, std.bytes.of_str(s), []) }
+fn msg_whole(s: str) -> Vec<StreamEvent> { wire_whole(.Messages, s) }
 
 fn msg_failed(error: LlmError) -> StreamEvent { StreamEvent.Failed { error, retry_after_ms: .None } }
 
 /// Checks that the events do not depend on how the bytes arrive.
-fn check_stream(s: str, want: Vec<StreamEvent>) {
+fn check_wire(wire: Wire, s: str, want: Vec<StreamEvent>) {
     let bytes = std.bytes.of_str(s)
-    assert msg_whole(s) == want
-    assert msg_parsed(bytes, [i for i in 1u64..bytes.len()]) == want
+    assert wire_whole(wire, s) == want
+    assert wire_parsed(wire, bytes, [i for i in 1u64..bytes.len()]) == want
     for seed in 0u64..100 {
         let cuts: Vec<u64> = []
         let at: u64 = 0
@@ -49,9 +50,11 @@ fn check_stream(s: str, want: Vec<StreamEvent>) {
             if at >= bytes.len() { break }
             cuts.push(at)
         }
-        assert msg_parsed(bytes, cuts) == want
+        assert wire_parsed(wire, bytes, cuts) == want
     }
 }
+
+fn check_stream(s: str, want: Vec<StreamEvent>) { check_wire(.Messages, s, want) }
 
 test "messages: text, two calls and usage" {
     let s = std.text.join([msg_begin(), PING, msg_start(0, TEXT_BLOCK), msg_delta(0, "{\"type\":\"text_delta\",\"text\":\"Okay\"}"), msg_delta(0, "{\"type\":\"text_delta\",\"text\":\", l\u{F6}ok \\ud83d\\ude00\"}"), msg_stop(0), msg_call(1, "a"), msg_args(1, ""), msg_args(1, "{\\\"path\\\":"), msg_args(1, " \\\"a\\\"}"), msg_stop(1), msg_call(2, "b"), msg_stop(2), msg_finish("tool_use")], "")
@@ -136,13 +139,13 @@ test "messages: a broken stream is a Protocol error" {
     ] { check_stream("$s$good", end) }
     // Cut anywhere.
     for n in 0u64..good.len() {
-        let got = msg_parsed(std.bytes.of_str(good)[..n], [])
+        let got = wire_parsed(.Messages, std.bytes.of_str(good)[..n], [])
         assert got[got.len() - 1] == msg_failed(.Protocol)
     }
     let bad = std.bytes.of_str("data: {\"type\":\"ping\",\"a\":\"")
     bad.push(0xFF)
     bad.push_bytes(std.bytes.of_str("\"}\n\n$good"))
-    assert msg_parsed(bad.view_of(), []) == end
+    assert wire_parsed(.Messages, bad.view_of(), []) == end
 }
 
 test "messages: limits of an event and of a reply" {
@@ -151,13 +154,13 @@ test "messages: limits of an event and of a reply" {
     let ping = "data: {\"type\":\"ping\",\"a\":"
     let end: Vec<StreamEvent> = [msg_failed(.Protocol)]
     for long in ["$ping\"$x$x\"}\n\n$good", "$ping[\"$x\"\ndata: ,\"$x\"]}\n\n$good", "$x$x$x"] {
-        let p = WireParser.new()
+        let p = WireParser.new(.Messages)
         let out: Vec<StreamEvent> = []
         p.feed(std.bytes.of_str(long), mut out)
         assert out == end
     }
     let fits = "$ping\"$x${x[40..]}\"}\n\n"
-    let p = WireParser.new()
+    let p = WireParser.new(.Messages)
     let out: Vec<StreamEvent> = []
     for _ in 0u64..16 { p.feed(std.bytes.of_str(fits), mut out) }
     assert out.is_empty()

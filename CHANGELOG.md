@@ -53,6 +53,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Policy files, `hemoterm.policy/1`, that answer approval questions from rules. What no rule allows is denied, and a `deny` always wins. [docs/approval.md](docs/approval.md#policy-files) is the reference. No command reads one yet.
 - `@` opens a list of the files in the workspace, and `/` one of the commands. Typing filters it, and a mark shows the selection. `Store.list_files` leaves out directories such as `.git` and `node_modules`, and stops at 50,000 files.
 - Request builder and stream parser for the `messages` wire format, version 2026-10-21. Signed reasoning goes back unchanged, and text blocks stay apart. Nothing connects to a server yet.
+- The same for the `chat` wire format. Calls that arrive interleaved are put in order.
 
 ### Fixed
 

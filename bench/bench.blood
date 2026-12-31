@@ -1,1 +1,462 @@
 namespace hemoterm.bench
+
+priv const WARMUP: u64 = 200
+priv const FRAMES: u64 = 2000
+priv const RUNS: u64 = 10
+priv const SEED: u64 = 1
+
+priv struct Sample {
+    priv workload: str
+    priv rows: u16
+    priv cols: u16
+    priv per_delta: bool
+    priv bytes: Vec<u64>
+}
+
+@derive(Copy) priv struct Stats {
+    priv median: u64
+    priv p95: u64
+    priv total: u64
+}
+
+priv struct Stage {
+    priv view: hemoterm.tui.View
+    priv cache: hemoterm.tui.LineCache
+    priv tables: hemoterm.tui.Tables
+    priv shown: hemoterm.tui.Grid
+    priv cursor: hemoterm.tui.Cursor
+    priv renderer: hemoterm.tui.Renderer
+    priv size: hemoterm.tui.Size
+    priv caps: hemoterm.tui.TermCaps
+    priv text: str
+    priv seed: u64
+    priv tick: u64
+    priv decoder: hemoterm.tui.Decoder
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_main()
+    }
+}
+
+priv fn run_main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let args = std.os.args()
+    let only = flag_value(args, "--only")
+    let json = has_flag(args, "--json")
+    let out_path = flag_value(args, "--out")
+    if only.len() > 0 && !known_workload(only) {
+        std.sys.Stdio.eprintln("unknown workload")
+        return 2
+    }
+    let results = collect(only)
+    let body = if json { report_json(results) } else { report_text(results) }
+    if out_path.len() > 0 {
+        std.sys.Fs.write(out_path, std.bytes.of_str(body)) catch { std.sys.IoError { .. } => return 1 }
+    } else {
+        std.sys.Stdio.write_out(std.bytes.of_str(body)) catch { std.sys.IoError { .. } => return 1 }
+    }
+    0
+}
+
+priv fn collect(only: str) -> Vec<Sample> {
+    let out = Vec.new<Sample>()
+    let ids = workload_ids()
+    for i in 0u64..ids.len() {
+        let id = ids[i].clone()
+        if only.len() > 0 && id != only { continue }
+        out.push(measure(id, 24, 80))
+        out.push(measure(id, 48, 160))
+    }
+    out
+}
+
+priv fn measure(workload: str, rows: u16, cols: u16) -> Sample {
+    let bytes = Vec.new<u64>()
+    for run in 0u64..RUNS {
+        let stage = Stage.start(workload, rows, cols, SEED + run)
+        for i in 0u64..(WARMUP + FRAMES) {
+            let n = Stage.step(mut stage, workload)
+            if i >= WARMUP { bytes.push(n) }
+        }
+    }
+    Sample {
+        workload: workload.clone(),
+        rows,
+        cols,
+        per_delta: is_stream(workload),
+        bytes
+    }
+}
+
+priv fn Stage.start(workload: str, rows: u16, cols: u16, seed: u64) -> Stage {
+    let size = hemoterm.tui.Size { rows, cols }
+    let text = start_text(workload)
+    Stage {
+        view: make_view(text),
+        cache: hemoterm.tui.LineCache.new(),
+        tables: hemoterm.tui.Tables.empty(),
+        shown: hemoterm.tui.Grid.blank(size),
+        cursor: hemoterm.tui.Cursor { row: 0, col: 0, visible: true },
+        renderer: hemoterm.tui.Renderer.blank(size),
+        size,
+        caps: hemoterm.tui.TermCaps { sync: true },
+        text,
+        seed,
+        tick: 0,
+        decoder: hemoterm.tui.Decoder.new()
+    }
+}
+
+priv fn Stage.step(mut s: Stage, workload: str) -> u64 {
+    if workload == "one-cell" { return step_one_cell(mut s) }
+    if workload == "style-churn" { return step_style(mut s) }
+    if workload == "full-repaint" { hemoterm.tui.Renderer.invalidate(mut s.renderer) }
+    if workload == "type" { step_type(mut s) }
+    if is_stream(workload) || workload == "scroll" { step_stream(mut s, workload) }
+    paint_view(mut s)
+}
+
+priv fn step_one_cell(mut s: Stage) -> u64 {
+    if s.tick == 0 {
+        fill_grid(mut s)
+        let n = emit(mut s, Option.None)
+        s.tick = 1
+        return n
+    }
+    let glyph = if s.tick % 2 == 0 { "a" } else { "b" }
+    let style = plain()
+    let grid = s.shown.clone()
+    let _ = hemoterm.tui.Grid.put(mut grid, mut s.tables, 0, 0, 1, glyph, style)
+    s.shown = grid.clone()
+    let out = Vec.new<u8>()
+    hemoterm.tui.Renderer.frame(mut s.renderer, grid, s.cursor, Option.None, s.caps, mut out)
+    s.tick += 1
+    out.len()
+}
+
+priv fn step_style(mut s: Stage) -> u64 {
+    let style = if s.tick % 2 == 0 {
+        hemoterm.tui.Style { fg: hemoterm.tui.Color.Default, bg: hemoterm.tui.Color.Default, attrs: 1 }
+    } else {
+        plain()
+    }
+    let grid = hemoterm.tui.Grid.blank(s.size)
+    for row in 0u16..s.size.rows {
+        hemoterm.tui.Grid.fill(mut grid, mut s.tables, row, 0, s.size.cols, style)
+    }
+    s.shown = grid.clone()
+    let out = Vec.new<u8>()
+    hemoterm.tui.Renderer.frame(mut s.renderer, grid, s.cursor, Option.None, s.caps, mut out)
+    s.tick += 1
+    out.len()
+}
+
+priv fn step_type(mut s: Stage) {
+    let inputs = Vec.new<hemoterm.tui.Input>()
+    hemoterm.tui.Decoder.feed(mut s.decoder, b"x", s.tick, mut inputs)
+    if inputs.len() > 0 {
+        let item = inputs[0].clone()
+        if item is .Key(key) {
+            hemoterm.tui.Editor.key(mut s.view.editor, key, s.size.cols)
+        }
+    }
+}
+
+priv fn step_stream(mut s: Stage, workload: str) {
+    if workload == "stream-text" { append_ascii(mut s, 5) }
+    if workload == "stream-code" {
+        append_ascii(mut s, 5)
+        s.text.push("\n")
+    }
+    if workload == "stream-cjk" {
+        s.text.push("中")
+        s.text.push("文")
+    }
+    if workload == "scroll" {
+        s.text.push("line ")
+        std.text.push_u64(mut s.text, s.tick)
+        s.text.push("\n")
+    }
+    let last = s.view.blocks.len() - 1
+    s.view.blocks[last] = hemoterm.tui.Block.Assistant { text: s.text.clone(), done: false }
+}
+
+priv fn paint_view(mut s: Stage) -> u64 {
+    let grid = hemoterm.tui.Grid.blank(s.size)
+    let (cursor, hint) = hemoterm.tui.draw(s.view, mut s.cache, mut grid, mut s.tables)
+    s.shown = grid.clone()
+    s.cursor = cursor
+    let out = Vec.new<u8>()
+    hemoterm.tui.Renderer.frame(mut s.renderer, grid, cursor, hint, s.caps, mut out)
+    s.tick += 1
+    out.len()
+}
+
+priv fn emit(mut s: Stage, hint: Option<hemoterm.tui.Scroll>) -> u64 {
+    let out = Vec.new<u8>()
+    hemoterm.tui.Renderer.frame(mut s.renderer, s.shown.clone(), s.cursor, hint, s.caps, mut out)
+    out.len()
+}
+
+priv fn fill_grid(mut s: Stage) {
+    let grid = hemoterm.tui.Grid.blank(s.size)
+    let style = plain()
+    for row in 0u16..s.size.rows {
+        hemoterm.tui.Grid.fill(mut grid, mut s.tables, row, 0, s.size.cols, style)
+        let _ = hemoterm.tui.Grid.put(mut grid, mut s.tables, row, 0, s.size.cols, "hemoterm", style)
+    }
+    s.shown = grid
+    s.cursor = hemoterm.tui.Cursor { row: 0, col: 1, visible: true }
+}
+
+priv fn make_view(text: str) -> hemoterm.tui.View {
+    let blocks = Vec.new<hemoterm.tui.Block>()
+    blocks.push(hemoterm.tui.Block.User { text: "bench" })
+    blocks.push(hemoterm.tui.Block.Assistant { text: text.clone(), done: false })
+    hemoterm.tui.View {
+        blocks,
+        scroll: hemoterm.tui.ScrollPos.Tail,
+        editor: hemoterm.tui.Editor.new(),
+        overlay: hemoterm.tui.Overlay.None,
+        status: hemoterm.tui.Status {
+            model: "bench",
+            tokens_in: 0,
+            tokens_out: 0,
+            branch: "main",
+            fuel_left: Option.None,
+            mode: "idle"
+        }
+    }
+}
+
+priv fn start_text(workload: str) -> str {
+    if workload == "stream-code" { return "```\n" }
+    if workload == "full-repaint" { return filled_lines(60) }
+    ""
+}
+
+priv fn filled_lines(n: u64) -> str {
+    let text = ""
+    for i in 0u64..n {
+        text.push("repaint line ")
+        std.text.push_u64(mut text, i)
+        text.push(" of the frame budget.\n")
+    }
+    text
+}
+
+@overflow(wrap)
+priv fn append_ascii(mut s: Stage, n: u64) {
+    for i in 0u64..n {
+        s.seed = s.seed * 1664525 + 1013904223
+        let cp = 97 + (s.seed % 26)
+        s.text.push(ascii_char(cp))
+    }
+}
+
+priv fn ascii_char(cp: u64) -> str {
+    if cp == 97 { return "a" }
+    if cp == 98 { return "b" }
+    if cp == 99 { return "c" }
+    if cp == 100 { return "d" }
+    if cp == 101 { return "e" }
+    if cp == 102 { return "f" }
+    if cp == 103 { return "g" }
+    if cp == 104 { return "h" }
+    if cp == 105 { return "i" }
+    if cp == 106 { return "j" }
+    if cp == 107 { return "k" }
+    if cp == 108 { return "l" }
+    if cp == 109 { return "m" }
+    if cp == 110 { return "n" }
+    if cp == 111 { return "o" }
+    if cp == 112 { return "p" }
+    if cp == 113 { return "q" }
+    if cp == 114 { return "r" }
+    if cp == 115 { return "s" }
+    if cp == 116 { return "t" }
+    if cp == 117 { return "u" }
+    if cp == 118 { return "v" }
+    if cp == 119 { return "w" }
+    if cp == 120 { return "x" }
+    if cp == 121 { return "y" }
+    "z"
+}
+
+priv fn plain() -> hemoterm.tui.Style {
+    hemoterm.tui.Style { fg: hemoterm.tui.Color.Default, bg: hemoterm.tui.Color.Default, attrs: 0 }
+}
+
+priv fn workload_ids() -> Vec<str> {
+    let ids = Vec.new<str>()
+    ids.push("one-cell")
+    ids.push("stream-text")
+    ids.push("stream-code")
+    ids.push("stream-cjk")
+    ids.push("scroll")
+    ids.push("style-churn")
+    ids.push("full-repaint")
+    ids.push("type")
+    ids
+}
+
+priv fn known_workload(id: str) -> bool {
+    let ids = workload_ids()
+    for i in 0u64..ids.len() {
+        if ids[i] == id { return true }
+    }
+    false
+}
+
+priv fn is_stream(id: str) -> bool {
+    id == "stream-text" || id == "stream-code" || id == "stream-cjk"
+}
+
+priv fn has_flag(args: Vec<str>, name: str) -> bool {
+    for i in 0u64..args.len() {
+        if args[i] == name { return true }
+    }
+    false
+}
+
+priv fn flag_value(args: Vec<str>, name: str) -> str {
+    for i in 0u64..args.len() {
+        if args[i] == name && i + 1 < args.len() { return args[i + 1].clone() }
+    }
+    ""
+}
+
+priv fn stats_of(bytes: Vec<u64>) -> Stats {
+    let sorted = bytes.clone()
+    sorted.sort()
+    let n = sorted.len()
+    if n == 0 { return Stats { median: 0, p95: 0, total: 0 } }
+    let median = sorted[n / 2]
+    let p95_at = if n == 1 { 0 } else { ((n - 1) * 95) / 100 }
+    let total: u64 = 0
+    for i in 0u64..n { total += sorted[i] }
+    Stats { median, p95: sorted[p95_at], total }
+}
+
+priv fn report_text(results: Vec<Sample>) -> str {
+    let out = ""
+    for i in 0u64..results.len() {
+        let item = results[i].clone()
+        let st = stats_of(item.bytes)
+        if i > 0 { out.push("\n") }
+        out.push(item.workload)
+        out.push(" ")
+        std.text.push_u64(mut out, item.rows.to_u64())
+        out.push("x")
+        std.text.push_u64(mut out, item.cols.to_u64())
+        out.push(" median ")
+        std.text.push_u64(mut out, st.median)
+        out.push(" p95 ")
+        std.text.push_u64(mut out, st.p95)
+        out.push(" total ")
+        std.text.push_u64(mut out, st.total)
+    }
+    out.push("\n")
+    out
+}
+
+priv fn report_json(results: Vec<Sample>) -> str needs { std.sys.Env, std.sys.Fs } {
+    let out = "{\"schema\":\"hemoterm.bench/1\",\"commit\":\""
+    out.push(commit_id())
+    out.push("\",\"build\":\"")
+    out.push(build_name())
+    out.push("\",\"target\":\"")
+    out.push(target_name())
+    out.push("\",\"runner\":{\"cpu\":\"unknown\",\"os\":\"")
+    out.push(os_name())
+    out.push("\",\"ci\":")
+    out.push(if is_ci() { "true" } else { "false" })
+    out.push("},\"toolchain\":{\"blood\":\"0.0.28\",\"node\":\"24.x\"},\"results\":[")
+    for i in 0u64..results.len() {
+        if i > 0 { out.push(",") }
+        out.push(result_json(results[i].clone()))
+    }
+    out.push("]}")
+    out
+}
+
+priv fn result_json(item: Sample) -> str {
+    let st = stats_of(item.bytes)
+    let metric = if item.per_delta { "bytes_per_delta" } else { "bytes_per_frame" }
+    let out = "{\"workload\":\""
+    out.push(item.workload)
+    out.push("\",\"rows\":")
+    std.text.push_u64(mut out, item.rows.to_u64())
+    out.push(",\"cols\":")
+    std.text.push_u64(mut out, item.cols.to_u64())
+    out.push(",\"warmup\":")
+    std.text.push_u64(mut out, WARMUP)
+    out.push(",\"frames\":")
+    std.text.push_u64(mut out, FRAMES)
+    out.push(",\"runs\":")
+    std.text.push_u64(mut out, RUNS)
+    out.push(",\"")
+    out.push(metric)
+    out.push("\":{\"median\":")
+    std.text.push_u64(mut out, st.median)
+    out.push(",\"p95\":")
+    std.text.push_u64(mut out, st.p95)
+    out.push(",\"total\":")
+    std.text.push_u64(mut out, st.total)
+    out.push("}}")
+    out
+}
+
+priv fn commit_id() -> str needs { std.sys.Env, std.sys.Fs } {
+    let .Some(sha) = std.sys.Env.var("GITHUB_SHA") else { return git_head() }
+    if sha.len() == 40 { return sha }
+    git_head()
+}
+
+priv fn git_head() -> str needs { std.sys.Fs } {
+    let head = std.sys.Fs.read_text(".git/HEAD") catch {
+        std.sys.IoError { .. } => return zeros()
+        std.Malformed { .. } => return zeros()
+    }
+    let text = head.trim()
+    if text.starts_with("ref: ") {
+        let path = ".git/"
+        path.push(text[5..text.len()].clone())
+        let body = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { .. } => return zeros()
+            std.Malformed { .. } => return zeros()
+        }
+        let sha = body.trim()
+        if sha.len() == 40 { return sha.clone() }
+        return zeros()
+    }
+    if text.len() == 40 { return text.clone() }
+    zeros()
+}
+
+priv fn zeros() -> str {
+    "0000000000000000000000000000000000000000"
+}
+
+priv fn build_name() -> str needs { std.sys.Env } {
+    let .Some(name) = std.sys.Env.var("HEMOTERM_BENCH_BUILD") else { return "dev" }
+    name
+}
+
+priv fn target_name() -> str needs { std.sys.Env } {
+    let os = os_name()
+    if os == "linux" { return "native-linux-x64" }
+    if os == "macos" || os == "darwin" { return "native-macos-arm64" }
+    "native-unknown"
+}
+
+priv fn os_name() -> str needs { std.sys.Env } {
+    let .Some(os) = std.sys.Env.var("HEMOTERM_BENCH_OS") else { return "unknown" }
+    os
+}
+
+priv fn is_ci() -> bool needs { std.sys.Env } {
+    let .Some(v) = std.sys.Env.var("CI") else { return false }
+    v == "true" || v == "1"
+}

@@ -102,7 +102,8 @@ The proofs are about the model. There is no implementation for them to say anyth
 | `spec/` | Lean 4 model and proofs |
 | `parity/` | Golden and random frame comparison, the hostile terminal, programs that must not compile, and the repository gates |
 | `tui/`, `tx/`, `session/`, `agent/` | Core packages: interface, edits, sessions, agent. Empty for now |
-| `host/`, `cli/`, `web/`, `bench/` | Adapters, command, browser build, benchmarks. Empty for now |
+| `host/`, `cli/`, `web/` | Adapters, command, and browser build |
+| `bench/` | Frame byte workloads, result files, and hard budgets |
 | `tools/` | Pinned downloads and checks |
 | `site/` | Website |
 

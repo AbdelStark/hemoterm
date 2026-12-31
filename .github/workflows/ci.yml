@@ -205,6 +205,39 @@ jobs:
       - run: node --test parity/wasm.test.mjs
       - run: node parity/wasm.mjs
 
+  bytes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/blood/*.tar.gz
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/downloads.sha256') }}
+      - run: |
+          tools/install-blood.sh "$HOME/blood"
+          echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
+      - run: node --test bench/bytes.test.mjs
+      - run: blood run --release bench -- --json --out "$RUNNER_TEMP/hemoterm-bench-a.json"
+        env:
+          HEMOTERM_BENCH_BUILD: release
+          HEMOTERM_BENCH_OS: linux
+      - run: blood run --release bench -- --json --out "$RUNNER_TEMP/hemoterm-bench-b.json"
+        env:
+          HEMOTERM_BENCH_BUILD: release
+          HEMOTERM_BENCH_OS: linux
+      - run: cmp "$RUNNER_TEMP/hemoterm-bench-a.json" "$RUNNER_TEMP/hemoterm-bench-b.json"
+      - run: node bench/bytes.mjs --in "$RUNNER_TEMP/hemoterm-bench-a.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hemoterm-bench
+          path: ${{ runner.temp }}/hemoterm-bench-a.json
+
   # Builds the site on pull requests too, and checks its links.
   site:
     runs-on: ubuntu-24.04
@@ -239,7 +272,7 @@ jobs:
   # Builds the release files after every required job. A tag publishes them.
   release:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    needs: [spec, build-test, gates, parity, docs, site]
+    needs: [spec, build-test, gates, parity, docs, wasm, bytes, site]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -275,7 +308,7 @@ jobs:
   # Publishes the site of a commit on main whose other jobs all passed.
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [spec, build-test, gates, parity, docs, site]
+    needs: [spec, build-test, gates, parity, docs, wasm, bytes, site]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

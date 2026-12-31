@@ -76,6 +76,9 @@ node tools/release.mjs --dry-run --out /tmp/hemoterm-release
 blood build hemoterm.web --target wasm32-unknown-unknown --emit cdylib --release -o hemoterm.wasm
 node --test parity/wasm.test.mjs
 node parity/wasm.mjs
+node --test bench/bytes.test.mjs
+blood run --release bench -- --json --out /tmp/hemoterm-bench.json
+node bench/bytes.mjs --in /tmp/hemoterm-bench.json
 ```
 
 ## Change isolation

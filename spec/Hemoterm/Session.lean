@@ -89,9 +89,10 @@ def intentReverts (log : Log) (intent : Nat) : Option (Option Nat) :=
     | .intent id reverts => if id = intent then some reverts else none
     | _ => none
 
+/-- A commit closes an earlier intent. One that names a later record closes nothing. -/
 def commitIntent (log : Log) (i : Nat) : Option Nat :=
   match log[i]? with
-  | some { body := .commit intent _, .. } => some intent
+  | some { body := .commit intent _, .. } => if intent < i then some intent else none
   | _ => none
 
 def revertedOnPath (log : Log) (path : List Nat) (intent : Nat) : Bool :=
@@ -155,5 +156,12 @@ def rootLog : Log :=
       |>.append { parent := none, body := .intent 2 (some 1) }
       |>.append { parent := none, body := .commit 2 false }
   undone.undo_target = none
+#guard
+  let early :=
+    rootLog.append { parent := none, body := .intent 3 none }
+      |>.append { parent := none, body := .commit 3 false }
+      |>.append { parent := none, body := .commit 6 false }
+      |>.append { parent := none, body := .intent 6 (some 3) }
+  early.undo_target = some 4
 
 end Hemoterm

@@ -1,0 +1,168 @@
+namespace hemoterm.agent
+
+pub const POLICY_SCHEMA: str = "hemoterm.policy/1"
+
+/// The rules of a policy file. Their order has no meaning.
+@derive(Eq) pub struct Policy { priv rules: Vec<PolicyRule> }
+@derive(Eq) priv struct PolicyRule { priv allow: bool, priv what: PolicyMatch }
+@derive(Eq) priv enum PolicyMatch {
+    /// A path that ends with `/` stands for all that is below it.
+    Change { paths: Vec<str> }
+    /// The first words of a command without shell syntax.
+    Words { words: Vec<str> }
+    Exact { command: str }
+    /// Without a digest, for every version.
+    Extension { name: str, sha256: Option<str> }
+}
+
+/// `rule` counts from 0. It is `None` if the file as a whole is wrong.
+@derive(Eq, Show) pub struct PolicyError { pub rule: Option<u64>, pub text: str }
+
+/// Denies what no rule allows. A `deny` wins over every `allow`.
+pub layer Approval.Rules(policy: view Policy): Approval {
+    pub fn decide(request: ApprovalRequest) -> Verdict {
+        let allowed: Option<u64> = Option.None
+        for i in 0u64..policy.rules.len() {
+            let rule = policy.rules[i]
+            if !rule.what.applies(request, !rule.allow) { continue }
+            if !rule.allow { return Verdict.Deny { reason: "rule $i of the policy denies this", source: "policy:$i" } }
+            if allowed is .None { allowed = Option.Some(i) }
+        }
+        match allowed {
+            .Some(i) => .Approve { source: "policy:$i" },
+            .None => .Deny { reason: "no rule of the policy allows this", source: "policy" },
+        }
+    }
+}
+
+/// `deny` makes a match wider where a narrow one could be avoided.
+priv fn PolicyMatch.applies(m: PolicyMatch, request: ApprovalRequest, deny: bool) -> bool {
+    match request {
+        .Change { patch, .. } => if m is .Change { paths } { paths.any { p => path_matches(p, patch.path.text(), deny) } } else { false },
+        .Command { command } => match m {
+            .Exact { command: whole } => command == whole,
+            .Words { words } => {
+                if !is_plain(command) { return false }
+                let given = [w.clone() for w in std.text.split(command, " ") if !w.is_empty()]
+                given.len() >= words.len() && given[..words.len()].to_vec() == words
+            }
+            _ => false,
+        },
+        .ExtLoad { name, manifest_sha256, .. } => if m is .Extension { name: n, sha256 } { n == name && (sha256 is .None || sha256 == Option.Some(manifest_sha256.clone())) } else { false },
+        // Only a loaded extension can be called, and the digest was checked then. A denial of one version says nothing about another.
+        .ExtCall { tool, .. } => if m is .Extension { name, sha256 } { tool.starts_with("ext_${name}_") && !(deny && sha256 is .Some(_)) } else { false },
+    }
+}
+
+/// A file system may ignore the case of a name that does not exist yet, so a denial does too.
+priv fn path_matches(rule: str, path: str, deny: bool) -> bool {
+    let below = rule.ends_with("/")
+    let want = std.text.split(if below { rule[..rule.len() - 1].clone() } else { rule.clone() }, "/")
+    let have = std.text.split(path, "/")
+    if if below { have.len() <= want.len() } else { have.len() != want.len() } { return false }
+    for i in 0u64..want.len() {
+        let same = if deny { std.text.eq_fold(want[i], have[i]) } else { want[i] == have[i] }
+        if !same { return false }
+    }
+    true
+}
+
+/// Whether no character of `command` has a special meaning for `bash`. What is not listed counts as special.
+priv fn is_plain(command: str) -> bool {
+    std.bytes.of_str(command).all { b => std.text.is_ascii_alnum(b) || b == ' ' || b == '_' || b == '.' || b == '/' || b == ':' || b == '=' || b == '@' || b == ',' || b == '+' || b == '-' }
+}
+
+/// Reads a policy file. Whatever is not known is an error, because it could have been a denial.
+pub fn Policy.parse(text: str) -> Policy fails { PolicyError } {
+    let bytes = std.bytes.of_str(text)
+    if (try std.json.Doc.parse_bytes(bytes)) is .Err(_) { fail PolicyError { rule: .None, text: "the file is not JSON" } }
+    let top = std.json.Cursor.new(bytes)
+    let schema: Option<str> = try { top.field("schema")?.as_str()? }
+    if schema != Option.Some(POLICY_SCHEMA) { fail PolicyError { rule: .None, text: "`schema` must be \"$POLICY_SCHEMA\"" } }
+    let rules: Option<Vec<PolicyRule>> = Option.None
+    let seen: Vec<str> = []
+    try {
+        while top.next_field()? is .Some(f) {
+            let name = policy_field(f.key_raw, ["schema", "rules"], mut seen, .None)?
+            if name == "schema" { continue }
+            let list = f.value
+            let found: Vec<PolicyRule> = []
+            while list.next_elem()? is .Some(item) { found.push(policy_rule(item, found.len())?) }
+            rules = Option.Some(found)
+        }
+    } catch {
+        std.json.Bad { .. } => fail PolicyError { rule: .None, text: "`rules` must be a list" },
+        PolicyError { rule, text: why } => fail PolicyError { rule, text: why },
+    }
+    let .Some(all) = rules else { fail PolicyError { rule: .None, text: "`rules` is missing" } }
+    Policy { rules: all }
+}
+
+priv fn policy_field(raw: [u8], known: Vec<str>, mut seen: Vec<str>, rule: Option<u64>) -> str fails { PolicyError, std.json.Bad } {
+    let name = std.json.key_str(raw)?
+    if !known.contains(name) { fail PolicyError { rule, text: "there is no field `${shortened(name)}`" } }
+    if seen.contains(name) { fail PolicyError { rule, text: "`$name` is given twice" } }
+    seen.push(name.clone())
+    name
+}
+
+priv fn policy_rule(c: std.json.Cursor, at: u64) -> PolicyRule fails { PolicyError } {
+    let rule = Option.Some(at)
+    let texts = Map.new<str, str>()
+    let lists = Map.new<str, Vec<str>>()
+    let seen: Vec<str> = []
+    try {
+        let fields = c
+        while fields.next_field()? is .Some(f) {
+            let name = policy_field(f.key_raw, ["allow", "deny", "paths", "argv_prefix", "exact", "name", "manifest_sha256"], mut seen, rule)?
+            if name == "paths" || name == "argv_prefix" { lists.insert(name, f.value.decode<Vec<str>>()?) } else { texts.insert(name, f.value.as_str()?) }
+        }
+    } catch {
+        std.json.Bad { .. } => fail PolicyError { rule, text: "a rule is an object. `paths` and `argv_prefix` are lists of strings, and all other fields are strings" },
+        PolicyError { rule, text } => fail PolicyError { rule, text },
+    }
+    let allow = texts.contains("allow")
+    if allow == texts.contains("deny") { fail PolicyError { rule, text: "a rule needs either `allow` or `deny`" } }
+    let verb = if allow { "allow" } else { "deny" }
+    let what = match texts.get_cloned(verb) ?? "" {
+        "change" => {
+            only_fields(seen, [verb, "paths"], [], rule)?
+            let paths = lists.get_cloned("paths") ?? []
+            for p in paths {
+                let file = if p.ends_with("/") { p[..p.len() - 1].clone() } else { p.clone() }
+                if (try hemoterm.tx.RelPath.parse(file)) is .Err(_) { fail PolicyError { rule, text: "`${shortened(p)}` is not a path from the root of the workspace, such as `src/` or `docs/a.md`" } }
+            }
+            if paths.is_empty() { fail PolicyError { rule, text: "`paths` is empty" } }
+            PolicyMatch.Change { paths }
+        }
+        "command" => {
+            if lists.get_cloned("argv_prefix") is .Some(words) {
+                only_fields(seen, [verb, "argv_prefix"], [], rule)?
+                if words.is_empty() { fail PolicyError { rule, text: "`argv_prefix` is empty" } }
+                for w in words { if w.is_empty() || w.contains(" ") || !is_plain(w) { fail PolicyError { rule, text: "`${shortened(w)}` in `argv_prefix` can never match; use `exact` for a command with such characters" } } }
+                PolicyMatch.Words { words }
+            } else {
+                only_fields(seen, [verb, "exact"], [], rule)?
+                PolicyMatch.Exact { command: texts.get_cloned("exact") ?? "" }
+            }
+        }
+        "extension" => {
+            only_fields(seen, [verb, "name"], ["manifest_sha256"], rule)?
+            let sha256 = texts.get_cloned("manifest_sha256")
+            if allow && sha256 is .None { fail PolicyError { rule, text: "`manifest_sha256` is missing" } }
+            if sha256 is .Some(h) { if h.len() != 64 || !(std.bytes.of_str(h).all { b => std.text.is_ascii_digit(b) || b >= 'a' && b <= 'f' }) { fail PolicyError { rule, text: "`manifest_sha256` must be 64 lowercase hex digits" } } }
+            let name = texts.get_cloned("name") ?? ""
+            let bytes = std.bytes.of_str(name)
+            if bytes.is_empty() || bytes.len() > 32 || !std.text.is_ascii_lower(bytes[0]) || !(bytes.all { b => std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == '_' }) { fail PolicyError { rule, text: "`${shortened(name)}` cannot be the name of an extension" } }
+            PolicyMatch.Extension { name, sha256 }
+        }
+        other => fail PolicyError { rule, text: "`$verb` must be \"change\", \"command\" or \"extension\", not \"${shortened(other)}\"" },
+    }
+    PolicyRule { allow, what }
+}
+
+/// Checks that a rule has all fields of `needs`, and otherwise only those of `may`.
+priv fn only_fields(seen: Vec<str>, needs: Vec<str>, may: Vec<str>, rule: Option<u64>) fails { PolicyError } {
+    for n in needs { if !seen.contains(n) { fail PolicyError { rule, text: "`$n` is missing" } } }
+    for s in seen { if !needs.contains(s) && !may.contains(s) { fail PolicyError { rule, text: "`$s` does not belong to this kind of rule" } } }
+}

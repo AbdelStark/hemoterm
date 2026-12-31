@@ -1,0 +1,124 @@
+namespace hemoterm.agent
+
+fn rules(list: str) -> str { "{\"schema\":\"hemoterm.policy/1\",\"rules\":[$list]}" }
+
+fn request_change(path: str) -> str needs { Approval } fails { hemoterm.tx.PathError, hemoterm.tx.PatchError } {
+    let p = hemoterm.tx.stage_write(hemoterm.tx.RelPath.parse(path)?, Option.None, b"x")?
+    let patch = p.patch().to_owned()
+    p.discard()
+    shown(Approval.decide(ApprovalRequest.Change { tool: "write", patch: patch }))
+}
+
+fn request_command(command: str) -> str needs { Approval } { shown(Approval.decide(ApprovalRequest.Command { command: command.clone() })) }
+
+/// The rule that approved, or `no` and the rule that denied.
+fn shown(v: Verdict) -> str {
+    match v { .Approve { source } => source.clone(), .Deny { source, .. } => "no $source", .Ask => "ask" }
+}
+
+test "policy approves no command that only looks like git status" {
+    let p = Policy.parse(rules("{\"allow\":\"command\",\"argv_prefix\":[\"git\",\"status\"]}"))?
+    provide { Approval.Rules(p) } {
+        for fine in ["git status", "git status -s src/a.md", " git  status ", "git status --porcelain=v2"] { assert request_command(fine) == "policy:0" }
+        let after = [";id", "; id", "&& id", "&id", "|| id", "| sh", "`id`", "$$(id)", "$${IFS}", "$$HOME", "$$((1))", ">a", ">> a", "<a", "<(id)", "\nid", "\rid", "\tid", "\u{0}id", "\u{B}id", "\u{C}id", "'a'", "\"a\"", "~", "*", "?", "[a]", "{a,b}", "!!", "#a", "%1", "^a^b", "\\\nid", "\\id", "(id)", "\u{A0}id", "\u{2003}id", "\u{2028}id", "\u{FF1B}id", "\u{E9}", "\u{7F}"]
+        for a in after { for gap in ["", " "] { assert request_command("git status$gap$a") == "no policy" } }
+        let other = ["", "git", "git statusx", "gitstatus", "GIT status", "git Status", "status git", "git -c core.pager=id status", "a=b git status", "./git status", "/tmp/git status", "git\tstatus", "git\u{A0}status", "git\u{3000}status", ";git status", "\ngit status", "g\\it status", "'git' status", "sudo git status", "git/status", "git -status", "\u{FF47}it status"]
+        for o in other { assert request_command(o) == "no policy" }
+        assert after.len() + other.len() >= 40
+        for b in 0u8..128 {
+            let plain = std.text.is_ascii_alnum(b) || std.bytes.of_str(" _./:=@,+-").contains(b)
+            let c = std.text.from_utf8([b])?
+            assert request_command("git status a${c}b") == (if plain { "policy:0" } else { "no policy" })
+        }
+    }
+}
+
+test "policy compares an exact command as a whole" {
+    let p = Policy.parse(rules("{\"allow\":\"command\",\"exact\":\"make test 2>&1 | tail -50\"}"))?
+    provide { Approval.Rules(p) } {
+        assert request_command("make test 2>&1 | tail -50") == "policy:0"
+        for other in ["make test 2>&1 | tail -500", "make test 2>&1 | tail -50 ", " make test 2>&1 | tail -50", "make test", "make test 2>&1 | tail -50\nid", ""] { assert request_command(other) == "no policy" }
+    }
+}
+
+test "policy matches a file, or what is below a directory" {
+    let p = Policy.parse(rules("{\"allow\":\"change\",\"paths\":[\"src/\",\"docs/a.md\",\"x/y/\"]}"))?
+    provide { Approval.Rules(p) } {
+        for fine in ["src/a", "src/b/c", "docs/a.md", "x/y/z"] { assert request_change(fine)? == "policy:0" }
+        for other in ["src2/a", "src", "a/src/b", "Src/a", "docs/a.md2", "docs/b.md", "docs/a.md/b", "docs/A.md", "x/z", "x/y", "xy/z"] { assert request_change(other)? == "no policy" }
+    }
+}
+
+test "policy denies before it allows, in any order" {
+    let list = ["{\"allow\":\"change\",\"paths\":[\"src/\"]}", "{\"deny\":\"change\",\"paths\":[\"src/gen/\",\"src/key\"]}", "{\"allow\":\"command\",\"argv_prefix\":[\"git\"]}", "{\"deny\":\"command\",\"argv_prefix\":[\"git\",\"push\"]}", "{\"allow\":\"change\",\"paths\":[\"src/gen/a\"]}"]
+    let orders = [[0u64, 1, 2, 3, 4], [4, 3, 2, 1, 0], [1, 0, 3, 2, 4], [2, 4, 0, 1, 3]]
+    for o in orders {
+        let p = Policy.parse(rules(std.text.join([list[i].clone() for i in o], ",")))?
+        // Where each rule is in this order.
+        let at = [0u64; 5]
+        for i in 0u64..5 { at[o[i]] = i }
+        provide { Approval.Rules(p) } {
+            assert request_change("src/a")? == "policy:${at[0]}"
+            // A file system can ignore case.
+            for path in ["src/gen/a", "src/gen/b/c", "src/GEN/a", "SRC/key", "src/\u{212A}ey"] { assert request_change(path)? == "no policy:${at[1]}" }
+            assert request_command("git log") == "policy:${at[2]}" && request_command("git push -f") == "no policy:${at[3]}"
+        }
+    }
+}
+
+test "policy holds an extension to the approved digest" {
+    let (good, bad) = ("a1".repeat(32), "b2".repeat(32))
+    let p = Policy.parse(rules("{\"allow\":\"extension\",\"name\":\"fmt\",\"manifest_sha256\":\"$good\"},{\"allow\":\"extension\",\"name\":\"old\",\"manifest_sha256\":\"$good\"},{\"deny\":\"extension\",\"name\":\"old\"},{\"deny\":\"extension\",\"name\":\"fmt\",\"manifest_sha256\":\"$bad\"}"))?
+    provide { Approval.Rules(p) } {
+        for (name, sha, want) in [("fmt", good.clone(), "policy:0"), ("fmt", bad.clone(), "no policy:3"), ("fmt", "", "no policy"), ("fmt2", good.clone(), "no policy"), ("old", good.clone(), "no policy:2")] {
+            assert shown(Approval.decide(ApprovalRequest.ExtLoad { name: name.clone(), manifest_sha256: sha.clone(), grants: [] })) == want
+        }
+        for (tool, want) in [("ext_fmt_run", "policy:0"), ("ext_fmtx_run", "no policy"), ("ext_old_run", "no policy:2"), ("fmt", "no policy")] {
+            assert shown(Approval.decide(ApprovalRequest.ExtCall { tool: tool.clone(), args_json: "{}" })) == want
+        }
+        assert request_command("ls") == "no policy" && request_change("a")? == "no policy"
+    }
+}
+
+test "policy names the first rule that allows" {
+    let p = Policy.parse(rules("{\"allow\":\"command\",\"exact\":\"id\"},{\"allow\":\"command\",\"exact\":\"ls\"},{\"allow\":\"command\",\"argv_prefix\":[\"ls\"]}"))?
+    provide { Approval.Rules(p) } { assert request_command("ls") == "policy:1" && request_command("ls a") == "policy:2" }
+}
+
+test "policy says what the model and the log get" {
+    let p = Policy.parse(rules("{\"deny\":\"command\",\"exact\":\"ls\"}"))?
+    provide { Approval.Rules(p), Approval.Headless } {
+        assert Approval.decide(ApprovalRequest.Command { command: "ls" }) == .Deny { reason: "rule 0 of the policy denies this", source: "policy:0" }
+        assert Approval.decide(ApprovalRequest.Command { command: "id" }) == .Deny { reason: "no rule of the policy allows this", source: "policy" }
+    }
+}
+
+test "policy refuses a file with anything that it does not know" {
+    assert Policy.parse(rules(""))?.rules.is_empty()
+    let whole = "`schema` must be \"hemoterm.policy/1\""
+    for (text, want) in [
+        ("", "the file is not JSON"), ("{} x", "the file is not JSON"), ("{}", whole.clone()), ("[]", whole.clone()), ("{\"schema\":\"hemoterm.policy/2\",\"rules\":[]}", whole.clone()), ("{\"schema\":\"hemoterm.policy/1\"}", "`rules` is missing"),
+        ("{\"schema\":\"hemoterm.policy/1\",\"rules\":{}}", "`rules` must be a list"), ("{\"schema\":\"hemoterm.policy/1\",\"rules\":[],\"mode\":1}", "there is no field `mode`"), ("{\"schema\":\"hemoterm.policy/1\",\"rules\":[],\"rules\":[]}", "`rules` is given twice"),
+    ] { assert parse_error(text) == (Option.None, want.clone()) }
+    let kind = "a rule is an object. `paths` and `argv_prefix` are lists of strings, and all other fields are strings"
+    let sha = "a1".repeat(32)
+    for (rule, want) in [
+        ("1", kind.clone()), ("{\"allow\":1}", kind.clone()), ("{\"allow\":\"change\",\"paths\":\"src/\"}", kind.clone()), ("{\"allow\":\"change\",\"paths\":[1]}", kind.clone()),
+        ("{}", "a rule needs either `allow` or `deny`"), ("{\"allow\":\"change\",\"deny\":\"change\",\"paths\":[\"a\"]}", "a rule needs either `allow` or `deny`"),
+        ("{\"allow\":\"read\"}", "`allow` must be \"change\", \"command\" or \"extension\", not \"read\""), ("{\"deny\":\"change\",\"path\":[\"a\"]}", "there is no field `path`"), ("{\"deny\":\"change\",\"deny\":\"change\"}", "`deny` is given twice"),
+        ("{\"deny\":\"change\"}", "`paths` is missing"), ("{\"deny\":\"change\",\"paths\":[]}", "`paths` is empty"), ("{\"deny\":\"change\",\"paths\":[\"a\"],\"exact\":\"b\"}", "`exact` does not belong to this kind of rule"),
+        ("{\"deny\":\"change\",\"paths\":[\"a\",\"./b\"]}", "`./b` is not a path from the root of the workspace, such as `src/` or `docs/a.md`"), ("{\"deny\":\"change\",\"paths\":[\"/\"]}", "`/` is not a path from the root of the workspace, such as `src/` or `docs/a.md`"), ("{\"deny\":\"change\",\"paths\":[\"a//\"]}", "`a//` is not a path from the root of the workspace, such as `src/` or `docs/a.md`"),
+        ("{\"deny\":\"command\"}", "`exact` is missing"), ("{\"deny\":\"command\",\"exact\":\"a\",\"argv_prefix\":[\"a\"]}", "`exact` does not belong to this kind of rule"), ("{\"allow\":\"command\",\"argv_prefix\":[]}", "`argv_prefix` is empty"),
+        ("{\"deny\":\"command\",\"argv_prefix\":[\"rm\",\"*\"]}", "`*` in `argv_prefix` can never match; use `exact` for a command with such characters"), ("{\"deny\":\"command\",\"argv_prefix\":[\"git push\"]}", "`git push` in `argv_prefix` can never match; use `exact` for a command with such characters"), ("{\"deny\":\"command\",\"argv_prefix\":[\"\"]}", "`` in `argv_prefix` can never match; use `exact` for a command with such characters"),
+        ("{\"allow\":\"extension\",\"name\":\"a\"}", "`manifest_sha256` is missing"), ("{\"allow\":\"extension\",\"manifest_sha256\":\"$sha\"}", "`name` is missing"), ("{\"deny\":\"extension\",\"name\":\"A\"}", "`A` cannot be the name of an extension"), ("{\"deny\":\"extension\",\"name\":\"\"}", "`` cannot be the name of an extension"), ("{\"deny\":\"extension\",\"name\":\"${"a".repeat(33)}\"}", "`${"a".repeat(33)}` cannot be the name of an extension"),
+        ("{\"deny\":\"extension\",\"name\":\"a\",\"manifest_sha256\":\"${sha[1..]}\"}", "`manifest_sha256` must be 64 lowercase hex digits"), ("{\"deny\":\"extension\",\"name\":\"a\",\"manifest_sha256\":\"${sha[1..]}A\"}", "`manifest_sha256` must be 64 lowercase hex digits"),
+    ] {
+        assert parse_error(rules(rule)) == (Option.Some(0), want.clone())
+        assert parse_error(rules("{\"allow\":\"command\",\"exact\":\"a\"},$rule")).0 == Option.Some(1)
+    }
+}
+
+fn parse_error(text: str) -> (Option<u64>, str) {
+    let got = try Policy.parse(text)
+    if got is .Err(e) { (e.rule, e.text.clone()) } else { (Option.None, "accepted") }
+}

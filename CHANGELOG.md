@@ -50,6 +50,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Esc interrupts a turn in every phase. A command is stopped at its timeout and killed 2 seconds later. A model request that failed before its first event is repeated up to four times.
 - Command runner: `bash` in its own process group, without input and without keys in its environment. Background jobs end with the command.
 - Approval modes `ask`, `edits`, `all` and `deny`, an `a` key that allows a tool or one exact command for the session, and an end of the turn after five denials in a row. The panel names the file and says when rows are hidden. [docs/approval.md](docs/approval.md) explains them.
+- Policy files, `hemoterm.policy/1`, that answer approval questions from rules. What no rule allows is denied, and a `deny` always wins. [docs/approval.md](docs/approval.md#policy-files) is the reference. No command reads one yet.
 - `@` opens a list of the files in the workspace, and `/` one of the commands. Typing filters it, and a mark shows the selection. `Store.list_files` leaves out directories such as `.git` and `node_modules`, and stops at 50,000 files.
 
 ### Fixed

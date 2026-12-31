@@ -1,0 +1,147 @@
+namespace hemoterm.agent
+
+/// The arguments of a call, checked.
+@derive(Eq) pub enum ToolArgs { Read { args: ReadArgs }, Change { change: ChangeArgs }, Bash { args: BashArgs } }
+
+/// A sentence for the model about a call that cannot run.
+@derive(Eq, Show) pub struct CallError { pub text: str }
+
+@derive(Copy, Eq) priv enum FieldKind { Text, Count { max: u64 }, Flag }
+priv struct FieldSpec { priv name: str, priv kind: FieldKind, priv required: bool, priv about: str }
+
+priv const DEFAULT_TIMEOUT_MS: u64 = 120000
+priv const MAX_TIMEOUT_MS: u64 = 600000
+priv const MAX_LINE: u64 = 4294967295
+
+/// The four tools, as the model gets them.
+pub fn builtin_tools() -> Vec<ToolSpec> {
+    let about = [
+        ("read", "Shows a text file, without line numbers. At most $READ_LINES lines and 256 KiB are shown. If something is left out, the last line of the result says how to continue."),
+        ("write", "Creates a file with its directories, or replaces a whole file. A file that exists must be read first. For a small change, use edit."),
+        ("edit", "Replaces text in a file. old must match the file exactly, including white space, and must occur once unless all is true."),
+        ("bash", "Runs a command with bash in the workspace and returns its output and its exit status. Each command gets a new shell, without input and without a terminal. Of a long output, only the first and the last 32 KiB are kept."),
+    ]
+    [ToolSpec { name: name.clone(), description: text.clone(), input_schema: schema_of(name) } for (name, text) in about]
+}
+
+/// The arguments of a tool, in the order in which they are checked. Empty if there is no such tool.
+priv fn tool_fields(tool: str) -> Vec<FieldSpec> {
+    let path = FieldSpec { name: "path", kind: FieldKind.Text, required: true, about: "Path of the file, relative to the workspace" }
+    match tool {
+        "read" => [
+            path,
+            FieldSpec { name: "offset", kind: FieldKind.Count { max: MAX_LINE }, required: false, about: "First line, from 1" },
+            FieldSpec { name: "limit", kind: FieldKind.Count { max: MAX_LINE }, required: false, about: "Number of lines, by default $READ_LINES" },
+        ],
+        "write" => [path, FieldSpec { name: "content", kind: FieldKind.Text, required: true, about: "The whole new content" }],
+        "edit" => [
+            path,
+            FieldSpec { name: "old", kind: FieldKind.Text, required: true, about: "The text to replace" },
+            FieldSpec { name: "new", kind: FieldKind.Text, required: true, about: "The text to put there" },
+            FieldSpec { name: "all", kind: FieldKind.Flag, required: false, about: "Replace every occurrence, by default false" },
+        ],
+        "bash" => [
+            FieldSpec { name: "command", kind: FieldKind.Text, required: true, about: "The command" },
+            FieldSpec { name: "timeout_ms", kind: FieldKind.Count { max: MAX_TIMEOUT_MS }, required: false, about: "Milliseconds until it is stopped, by default $DEFAULT_TIMEOUT_MS" },
+        ],
+        _ => [],
+    }
+}
+
+priv fn schema_of(tool: str) -> str {
+    let w = std.json.Writer.new()
+    let fields = tool_fields(tool)
+    w.object { mut w =>
+        w.field_str("type", "object")
+        w.field_object("properties") { mut w =>
+            for f in fields {
+                w.field_object(f.name) { mut w =>
+                    w.field_str("type", match f.kind { .Text => "string", .Count { .. } => "integer", .Flag => "boolean" })
+                    if f.kind is .Count { max } {
+                        w.field_u64("minimum", 1)
+                        w.field_u64("maximum", max)
+                    }
+                    w.field_str("description", f.about)
+                }
+            }
+        }
+        w.field_array("required") { mut w => for f in fields { if f.required { w.str(f.name) } } }
+        w.field_bool("additionalProperties", false)
+    }
+    w.finish()
+}
+
+/// Checks a call of one of the four tools. `root` is the workspace. The error names the first field that is wrong.
+pub fn parse_call(root: str, tool: str, args_json: str) -> ToolArgs fails { CallError } {
+    let fields = tool_fields(tool)
+    if fields.is_empty() { fail CallError { text: "there is no tool `${shortened(tool)}`" } }
+    let given = try { check_fields(fields, args_json)? } catch { e => fail CallError { text: "$tool: ${e.text}" } }
+    match tool {
+        "read" => ToolArgs.Read { args: ReadArgs { path: given.path(root)?, offset: given.count("offset") ?? 1, limit: given.count("limit") ?? READ_LINES } },
+        "write" => ToolArgs.Change { change: .Write { path: given.path(root)?, content: given.text("content") } },
+        "edit" => ToolArgs.Change { change: .Edit { path: given.path(root)?, old: given.text("old"), new: given.text("new"), all: given.flag("all") } },
+        _ => ToolArgs.Bash { args: BashArgs { command: given.text("command"), timeout_ms: (given.count("timeout_ms") ?? DEFAULT_TIMEOUT_MS).to_u32() } },
+    }
+}
+
+/// Values that fit the fields of the tool.
+priv struct Given { priv texts: Map<str, str>, priv counts: Map<str, u64>, priv flags: Map<str, bool> }
+
+priv fn Given.text(g: Given, name: str) -> str { g.texts.get_cloned(name) ?? "" }
+priv fn Given.count(g: Given, name: str) -> Option<u64> { g.counts.get_cloned(name) }
+priv fn Given.flag(g: Given, name: str) -> bool { g.flags.get_cloned(name) ?? false }
+priv fn Given.path(g: Given, root: str) -> hemoterm.tx.RelPath fails { CallError } {
+    let text = g.text("path")
+    try { hemoterm.tx.RelPath.parse_in(root, text)? } catch { e => fail CallError { text: path_error_text(e) } }
+}
+
+priv fn check_fields(fields: Vec<FieldSpec>, args_json: str) -> Given fails { CallError } {
+    let bytes = std.bytes.of_str(args_json)
+    let whole = try std.json.Doc.parse_bytes(bytes)
+    let c = std.json.Cursor.new(bytes)
+    let kind = try c.kind()
+    if whole.is_err() || kind != Result.Ok(std.json.Kind.Object) { fail CallError { text: "the arguments are not a JSON object" } }
+    let g = Given { texts: Map.new<str, str>(), counts: Map.new<str, u64>(), flags: Map.new<str, bool>() }
+    for f in fields {
+        let found: Option<std.json.Cursor> = try { c.field(f.name)? }
+        let .Some(v) = found else {
+            if f.required { fail CallError { text: "`${f.name}` is missing" } }
+            continue
+        }
+        let fits = match f.kind {
+            .Text => {
+                let x: Option<str> = try { v.as_str()? }
+                if x is .Some(t) { g.texts.insert(f.name.clone(), t.clone()) }
+                x is .Some(_)
+            }
+            .Count { max } => {
+                let x: Option<u64> = try { v.as_u64()? }
+                let n = x ?? 0
+                g.counts.insert(f.name.clone(), n)
+                n >= 1 && n <= max
+            }
+            .Flag => {
+                let x: Option<bool> = try { v.as_bool()? }
+                g.flags.insert(f.name.clone(), x ?? false)
+                x is .Some(_)
+            }
+        }
+        if !fits { fail CallError { text: "`${f.name}` must be ${match f.kind { .Text => "a string", .Count { max } => "a whole number from 1 to $max", .Flag => "true or false" }}" } }
+    }
+    let names: Vec<str> = []
+    try {
+        while c.next_field()? is .Some(entry) {
+            let name = std.json.key_str(entry.key_raw)?
+            if names.contains(name) { fail CallError { text: "`${shortened(name)}` is given twice" } }
+            if !(fields.any { f => f.name == name }) { fail CallError { text: "`${shortened(name)}` is not one of its arguments" } }
+            names.push(name)
+        }
+    } catch {
+        std.json.Bad { .. } => fail CallError { text: "the arguments are not a JSON object" },
+        CallError { text } => fail CallError { text },
+    }
+    g
+}
+
+/// The model chose this text, so it can be long.
+priv fn shortened(name: str) -> str { if name.len() > 60 { "${name[..name.floor_char_boundary(60)]}.." } else { name.clone() } }

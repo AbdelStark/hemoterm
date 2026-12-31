@@ -39,7 +39,7 @@ node --test parity/*.test.mjs tools/fetch.test.mjs
 node parity/wasm.mjs
 node bench/bytes.mjs
 node tools/workflow-lint.mjs
-node tools/keys.mjs                         # docs/keys.md matches the tables
+node tools/keys.mjs                         # docs/keys.md and docs/tools.md match the code
 (cd docs/spec/evidence && blood test)       # the prototypes
 ```
 

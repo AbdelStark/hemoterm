@@ -1,0 +1,126 @@
+namespace hemoterm.host
+
+@derive(Eq, Show) pub enum Event {
+    Input { input: hemoterm.tui.Input }
+    Resize { size: hemoterm.tui.Size }
+    Tick
+    Quit
+}
+
+@derive(Copy, Eq, Show) pub enum Wake { OnInput, Within { ms: u32 }, Exit { code: u8 } }
+
+pub struct Demo {
+    priv view: hemoterm.tui.View
+    priv cache: hemoterm.tui.LineCache
+    priv tables: hemoterm.tui.Tables
+    priv shown: hemoterm.tui.Grid
+    priv cursor: hemoterm.tui.Cursor
+    priv fresh: bool
+    priv size: hemoterm.tui.Size
+    priv caps: hemoterm.tui.TermCaps
+    priv stream: str
+    priv ticks: u64
+    priv quit: bool
+}
+
+priv const STREAM_KEEP: u64 = 1200
+priv const TICK_MS: u32 = 8
+
+pub fn Demo.new(size: hemoterm.tui.Size, caps: hemoterm.tui.TermCaps) -> Demo {
+    let blocks = Vec.new<hemoterm.tui.Block>()
+    blocks.push(hemoterm.tui.Block.User { text: "Show the renderer." })
+    blocks.push(hemoterm.tui.Block.Assistant { text: "", done: false })
+    Demo {
+        view: hemoterm.tui.View {
+            blocks,
+            scroll: hemoterm.tui.ScrollPos.Tail,
+            editor: hemoterm.tui.Editor.new(),
+            overlay: hemoterm.tui.Overlay.None,
+            status: hemoterm.tui.Status {
+                model: "demo",
+                tokens_in: 0,
+                tokens_out: 0,
+                branch: "main",
+                fuel_left: Option.None,
+                mode: "streaming"
+            }
+        },
+        cache: hemoterm.tui.LineCache.new(),
+        tables: hemoterm.tui.Tables.empty(),
+        shown: hemoterm.tui.Grid.blank(size),
+        cursor: hemoterm.tui.Cursor { row: 0, col: 0, visible: true },
+        fresh: true,
+        size,
+        caps,
+        stream: "",
+        ticks: 0,
+        quit: false
+    }
+}
+
+pub fn Demo.step(mut d: Demo, now_ms: u64, event: Event) -> Wake {
+    let _ = now_ms
+    if d.quit { return .Exit { code: 0 } }
+    if event is .Quit {
+        d.quit = true
+        return .Exit { code: 0 }
+    }
+    if event is .Resize(size) {
+        d.size = size
+        d.shown = hemoterm.tui.Grid.blank(size)
+        d.fresh = true
+        return .Within { ms: TICK_MS }
+    }
+    if event is .Input(input) {
+        demo_input(mut d, input)
+        if d.quit { return .Exit { code: 0 } }
+        return .Within { ms: TICK_MS }
+    }
+    demo_tick(mut d)
+    .Within { ms: TICK_MS }
+}
+
+pub fn Demo.frame(mut d: Demo) -> Vec<u8> {
+    let grid = hemoterm.tui.Grid.blank(d.size)
+    let (cursor, hint) = hemoterm.tui.draw(d.view, mut d.cache, mut grid, mut d.tables)
+    let renderer = hemoterm.tui.Renderer.ready(d.shown.clone(), d.tables.clone(), d.cursor, d.fresh)
+    let out = Vec.new<u8>()
+    hemoterm.tui.Renderer.frame(mut renderer, grid.clone(), cursor, hint, d.caps, mut out)
+    d.shown = grid
+    d.cursor = cursor
+    d.fresh = false
+    out
+}
+
+pub fn Demo.size(d: Demo) -> hemoterm.tui.Size {
+    d.size
+}
+
+priv fn demo_input(mut d: Demo, input: hemoterm.tui.Input) {
+    if input is .Key(key) {
+        if key is .Ctrl(c) {
+            if c == 3 {
+                d.quit = true
+                return
+            }
+        }
+        hemoterm.tui.Editor.key(mut d.view.editor, key, d.size.cols)
+    }
+    if input is .Paste(text) {
+        hemoterm.tui.Editor.insert(mut d.view.editor, text)
+    }
+}
+
+priv fn demo_tick(mut d: Demo) {
+    d.ticks += 1
+    d.stream.push(" word")
+    std.text.push_u64(mut d.stream, d.ticks)
+    if d.stream.len() > STREAM_KEEP {
+        let drop = d.stream.len() - STREAM_KEEP
+        let at = d.stream.floor_char_boundary(drop)
+        d.stream = d.stream[at..d.stream.len()].clone()
+    }
+    let last = d.view.blocks.len() - 1
+    d.view.blocks[last] = hemoterm.tui.Block.Assistant { text: d.stream.clone(), done: false }
+    d.view.status.tokens_out = d.ticks
+}

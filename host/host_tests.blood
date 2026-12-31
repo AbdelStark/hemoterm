@@ -25,3 +25,54 @@ test "ht703 names run" {
     assert text.starts_with("error[HT703]:")
     assert text.contains("run")
 }
+
+test "demo first frame is a fresh paint" {
+    let demo = Demo.new(hemoterm.tui.Size { rows: 24, cols: 80 }, hemoterm.tui.TermCaps { sync: false })
+    let bytes = Demo.frame(mut demo)
+    assert bytes.len() > 0
+    assert frame_has(bytes.view_of(), b"\x1b[2J")
+    assert frame_has(bytes.view_of(), b"demo")
+    assert frame_has(bytes.view_of(), b"streaming")
+    assert frame_has(bytes.view_of(), b"Show")
+    assert frame_has(bytes.view_of(), b"renderer")
+}
+
+test "demo tick streams and a key stays in the editor" {
+    let demo = Demo.new(hemoterm.tui.Size { rows: 24, cols: 80 }, hemoterm.tui.TermCaps { sync: false })
+    let wake = Demo.step(mut demo, 0, Event.Tick)
+    assert wake is .Within(_)
+    let key = hemoterm.tui.Input.Key { key: hemoterm.tui.Key.Char { c: 120 } }
+    let _ = Demo.step(mut demo, 1, Event.Input { input: key })
+    let bytes = Demo.frame(mut demo)
+    assert bytes.len() > 0
+    assert frame_has(bytes.view_of(), b"word1")
+    assert frame_has(bytes.view_of(), b"x")
+}
+
+priv fn frame_has(bytes: [u8], needle: [u8]) -> bool {
+    if needle.len() == 0 || bytes.len() < needle.len() { return false }
+    let last = bytes.len() - needle.len()
+    for i in 0u64..=last {
+        let hit = true
+        for j in 0u64..needle.len() {
+            if bytes[i + j] != needle[j] { hit = false }
+        }
+        if hit { return true }
+    }
+    false
+}
+
+test "demo quit on ctrl+c" {
+    let demo = Demo.new(hemoterm.tui.Size { rows: 24, cols: 80 }, hemoterm.tui.TermCaps { sync: false })
+    let key = hemoterm.tui.Input.Key { key: hemoterm.tui.Key.Ctrl { c: 3 } }
+    let wake = Demo.step(mut demo, 0, Event.Input { input: key })
+    assert wake is .Exit(_)
+}
+
+test "demo resize changes the frame size" {
+    let demo = Demo.new(hemoterm.tui.Size { rows: 24, cols: 80 }, hemoterm.tui.TermCaps { sync: false })
+    let _ = Demo.step(mut demo, 0, Event.Resize { size: hemoterm.tui.Size { rows: 30, cols: 100 } })
+    let size = Demo.size(demo)
+    assert size.rows == 30
+    assert size.cols == 100
+}

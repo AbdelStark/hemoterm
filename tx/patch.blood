@@ -1,0 +1,199 @@
+namespace hemoterm.tx
+
+@derive(Copy, Eq, Show) pub enum PatchError { BaseMismatch, NoMatch { near: bool }, Ambiguous { count: u64 }, NoChange, Binary, TooLarge }
+
+@derive(Copy, Eq, Show) pub enum FileState { Absent, Present { sha256: [u8; 32], len: u64 } }
+/// `skip` counts unchanged bytes since the end of the previous splice.
+@derive(Eq) pub struct Splice { pub skip: u64, pub old: Vec<u8>, pub new: Vec<u8> }
+@derive(Eq) pub enum Change { Create { bytes: Vec<u8> }, Remove { bytes: Vec<u8> }, Edit { splices: Vec<Splice> } }
+@derive(Eq) pub struct Patch { pub path: RelPath, pub pre: FileState, pub post: FileState, pub change: Change, pub made_dirs: u8 }
+
+/// A computed change that is not applied. Nothing on disk has changed while one exists.
+pub linear struct PendingPatch { priv patch: Patch }
+@derive(Copy, Eq, Show) pub struct Receipt { pub intent: u64, pub post: FileState }
+
+/// The largest file that a patch reads or writes.
+pub const MAX_FILE_BYTES: u64 = 8388608
+
+pub fn FileState.of(bytes: Option<[u8]>) -> FileState {
+    let .Some(data) = bytes else { return FileState.Absent }
+    let hash = std.crypto.Sha256.new()
+    hash.update(data)
+    FileState.Present { sha256: hash.finish(), len: data.len() }
+}
+
+/// Returns the new bytes, or `None` if the file is removed.
+/// Fails with `BaseMismatch` if `base` does not match, or if a splice does not match byte for byte.
+pub fn apply(p: Patch, base: Option<[u8]>) -> Option<Vec<u8>> fails { PatchError } {
+    if FileState.of(base) != p.pre { fail .BaseMismatch }
+    let next = apply_change(p.change, base)?
+    let post = if next is .Some(bytes) { FileState.of(Option.Some(bytes.view_of())) } else { FileState.Absent }
+    if post != p.post { fail .BaseMismatch }
+    next
+}
+
+/// The patch that undoes `p`.
+pub fn inverse(p: Patch) -> Patch {
+    let change = match p.change {
+        .Create { bytes } => Change.Remove { bytes: bytes.clone() },
+        .Remove { bytes } => Change.Create { bytes: bytes.clone() },
+        .Edit { splices } => Change.Edit { splices: [Splice { skip: s.skip, old: s.new.clone(), new: s.old.clone() } for s in splices] },
+    }
+    Patch { path: p.path.clone(), pre: p.post, post: p.pre, change, made_dirs: p.made_dirs }
+}
+
+/// Replaces the whole file, or creates it if `base` is `None`. Fails with `TooLarge` or `NoChange`.
+pub fn stage_write(path: RelPath, base: Option<[u8]>, content: [u8]) -> PendingPatch fails { PatchError } {
+    if content.len() > MAX_FILE_BYTES { fail .TooLarge }
+    let .Some(old) = base else {
+        return pending(path, base, content, Change.Create { bytes: content.to_vec() })
+    }
+    if old.len() > MAX_FILE_BYTES { fail .TooLarge }
+    if std.bytes.eq(old, content) { fail .NoChange }
+    let head = std.bytes.common_prefix_len(old, content)
+    let tail = common_suffix_len(old[head..old.len()], content[head..content.len()])
+    let splice = Splice { skip: head, old: old[head..old.len() - tail].to_vec(), new: content[head..content.len() - tail].to_vec() }
+    pending(path, base, content, Change.Edit { splices: [splice] })
+}
+
+/// Replaces `old` by `new`. Without `all`, `old` must occur exactly once, and overlapping occurrences count separately.
+/// With `all`, replacement goes from left to right without overlap. An empty `old` is `NoMatch`.
+pub fn stage_edit(path: RelPath, base: [u8], old: [u8], new: [u8], all: bool) -> PendingPatch fails { PatchError } {
+    if std.bytes.eq(old, new) { fail .NoChange }
+    if base.len() > MAX_FILE_BYTES { fail .TooLarge }
+    if !is_text(base) || !is_text(old) || !is_text(new) { fail .Binary }
+    let found = find_matches(base, old)
+    if found.count == 0 { fail .NoMatch { near: matches_nearly(base, old) } }
+    if !all && found.count > 1 { fail .Ambiguous { count: found.count } }
+    let n = found.starts.len()
+    if base.len() - n * old.len() + n * new.len() > MAX_FILE_BYTES { fail .TooLarge }
+    let content = Vec.new<u8>()
+    let splices = Vec.with_capacity<Splice>(n)
+    let at: u64 = 0
+    for start in found.starts {
+        content.push_bytes(base[at..start])
+        content.push_bytes(new)
+        splices.push(Splice { skip: start - at, old: old.to_vec(), new: new.to_vec() })
+        at = start + old.len()
+    }
+    content.push_bytes(base[at..base.len()])
+    pending(path, Option.Some(base), content.view_of(), Change.Edit { splices })
+}
+
+/// Wraps a complete patch, such as an inverse or an extension's change.
+pub fn stage_patch(p: Patch) -> PendingPatch {
+    PendingPatch { patch: p.clone() }
+}
+
+pub fn PendingPatch.patch(p: PendingPatch) -> view Patch {
+    p.patch
+}
+
+/// Drops the change. Nothing was written.
+pub fn PendingPatch.discard(move p: PendingPatch) {
+    let PendingPatch { patch: _patch } = move p
+}
+
+priv fn pending(path: RelPath, base: Option<[u8]>, content: [u8], move change: Change) -> PendingPatch {
+    PendingPatch {
+        patch: Patch { path: path.clone(), pre: FileState.of(base), post: FileState.of(Option.Some(content)), change, made_dirs: 0 }
+    }
+}
+
+priv fn apply_change(change: Change, base: Option<[u8]>) -> Option<Vec<u8>> fails { PatchError } {
+    match change {
+        .Create { bytes } => {
+            if base is .Some(_) { fail .BaseMismatch }
+            Option.Some(bytes.clone())
+        }
+        .Remove { bytes } => {
+            let .Some(data) = base else { fail .BaseMismatch }
+            if !std.bytes.eq(bytes.view_of(), data) { fail .BaseMismatch }
+            Option.None
+        }
+        .Edit { splices } => {
+            let .Some(data) = base else { fail .BaseMismatch }
+            Option.Some(apply_splices(splices, data)?)
+        }
+    }
+}
+
+priv fn apply_splices(splices: Vec<Splice>, base: [u8]) -> Vec<u8> fails { PatchError } {
+    let out = Vec.new<u8>()
+    let at: u64 = 0
+    for s in splices {
+        // Compare with what is left, so that a large `skip` cannot overflow.
+        if s.skip > base.len() - at || s.old.len() > base.len() - at - s.skip { fail .BaseMismatch }
+        let start = at + s.skip
+        let end = start + s.old.len()
+        if !std.bytes.eq(base[start..end], s.old.view_of()) { fail .BaseMismatch }
+        out.push_bytes(base[at..start])
+        out.push_bytes(s.new.view_of())
+        at = end
+    }
+    out.push_bytes(base[at..base.len()])
+    out
+}
+
+priv fn common_suffix_len(a: [u8], b: [u8]) -> u64 {
+    let n: u64 = 0
+    while n < a.len() && n < b.len() && a[a.len() - 1 - n] == b[b.len() - 1 - n] { n = n + 1 }
+    n
+}
+
+priv fn is_text(bytes: [u8]) -> bool {
+    if std.bytes.find_byte_opt(bytes, 0) is .Some(_) { return false }
+    let checked = try std.bytes.validate_utf8(bytes)
+    checked.is_ok()
+}
+
+/// `count` includes overlapping matches. `starts` holds those that do not overlap, from the left.
+priv struct Matches { priv count: u64, priv starts: Vec<u64> }
+
+/// Knuth-Morris-Pratt. A plain scan takes hours on a large file of one repeated byte.
+priv fn find_matches(text: [u8], pattern: [u8]) -> Matches {
+    let out = Matches { count: 0, starts: [] }
+    if pattern.is_empty() || pattern.len() > text.len() { return out }
+    // border[i] is the length of the longest proper prefix of pattern[..=i] that is also its suffix.
+    let border = Vec.filled<u32>(pattern.len(), 0)
+    let k: u64 = 0
+    for i in 1u64..pattern.len() {
+        while k > 0 && pattern[i] != pattern[k] { k = border[k - 1].to_u64() }
+        if pattern[i] == pattern[k] { k = k + 1 }
+        border[i] = k.to_u32()
+    }
+    k = 0
+    let free: u64 = 0
+    for i in 0u64..text.len() {
+        while k > 0 && text[i] != pattern[k] { k = border[k - 1].to_u64() }
+        if text[i] == pattern[k] { k = k + 1 }
+        if k == pattern.len() {
+            let start = i + 1 - k
+            out.count = out.count + 1
+            if start >= free {
+                out.starts.push(start)
+                free = i + 1
+            }
+            k = border[k - 1].to_u64()
+        }
+    }
+    out
+}
+
+/// Whether `old` matches once spaces, tabs and carriage returns at line ends are ignored.
+priv fn matches_nearly(base: [u8], old: [u8]) -> bool {
+    find_matches(trim_line_ends(base).view_of(), trim_line_ends(old).view_of()).count > 0
+}
+
+priv fn trim_line_ends(bytes: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(bytes.len())
+    // The length of `out` after its last byte that is not blank in this line.
+    let keep: u64 = 0
+    for b in bytes {
+        if b == '\n' { out.truncate(keep) }
+        out.push(b)
+        if b != ' ' && b != '\t' && b != '\r' { keep = out.len() }
+    }
+    out.truncate(keep)
+    out
+}

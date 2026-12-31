@@ -48,6 +48,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Schemas, argument checks and error texts for the four tools, and the system prompt `prompt/1`. `docs/tools.md` shows what a model gets.
 - The turn loop: `App.step` sends a message to the model, runs the calls of its reply one by one, asks before a change or a command, and draws the frames. If the session log fails, nothing more is done. Only tests run it so far.
 - Esc interrupts a turn in every phase. A command is stopped at its timeout and killed 2 seconds later. A model request that failed before its first event is repeated up to four times.
+- Command runner: `bash` in its own process group, without input and without keys in its environment. Background jobs end with the command.
 
 ### Fixed
 

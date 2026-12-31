@@ -79,6 +79,12 @@ priv fn tools_page() -> str {
         out.push("\n### `${t.name}`\n\n${t.description}\n\n```json\n${t.input_schema}\n```\n")
     }
     out.push("\nA path is relative to the workspace, or absolute and inside it. A missing, unknown or wrong argument is an error, and the result names the first one.\n")
+    out.push("\n## Limits of bash\n\n")
+    out.push("This is not a sandbox. A command can do what the user can: change files outside the workspace, read keys from files, and use the network.\n\n")
+    out.push("- A command ends after `timeout_ms`, or when the person interrupts it. Its processes get SIGTERM, and SIGKILL 2 seconds later.\n")
+    out.push("- When a command ends, its background jobs end too. A process that starts its own session is not found, and stays.\n")
+    out.push("- The environment is that of hemoterm, without the variables that hold provider keys, and without names that end in `_API_KEY`, `_TOKEN` or `_SECRET`. `bash.env_allow` in the configuration keeps names of the second kind.\n")
+    out.push("- `TERM=dumb`, `NO_COLOR=1`, `PAGER=cat` and `GIT_TERMINAL_PROMPT=0` are set, so programs do not expect a terminal.\n")
     out.push("\n## System prompt\n\nVersion `${hemoterm.agent.PROMPT_VERSION}`. `/workspace` stands for the path of the workspace. The `system_append` text of the configuration comes after an empty line.\n\n```text\n${hemoterm.agent.system_prompt("/workspace", "")}\n```\n")
     out
 }

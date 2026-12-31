@@ -1,0 +1,134 @@
+namespace hemoterm.host
+
+/// The running commands of `Shell`, with what each needs. It outlives the layer, so that nothing is left running after `close`.
+pub linear struct Commands { priv root: str, priv env: Vec<str>, priv state: std.sync.Shared<std.sync.Mutex<Running>> }
+
+/// At most one command runs at a time. `id` is that of the last one.
+priv linear struct Running { id: u64, child: Option<std.sys.IoChild>, exit: Option<std.sys.Exit>, late: u64 }
+
+/// More than a pipe holds.
+priv const MAX_LATE_BYTES: u64 = 1048576
+
+/// Commands in `work`. Their environment is that of this process without provider keys, taken once.
+/// `key_vars` are the names that providers use, and are always removed. `allow` keeps names that only look like keys.
+pub fn Commands.open(work: Workspace, key_vars: Vec<str>, allow: Vec<str>) -> Commands needs { std.sys.Env } {
+    Commands { root: work.root(), env: command_env(std.sys.Env.vars_bytes(), key_vars, allow), state: std.sync.Shared.new_mutex<Running>(Running { id: 0, child: .None, exit: .None, late: 0 }) }
+}
+
+/// Kills what still runs.
+pub fn Commands.close(move c: Commands) needs { std.sys.Process } {
+    let Commands { state, .. } = move c
+    std.sync.Shared.release_mutex_with(move state) { move r =>
+        let Running { child, .. } = move r
+        if move child is .Some(left) { std.sys.IoChild.abort(move left) }
+    }
+}
+
+/// Runs commands with `bash`, each in its own process group and without input. This is not a sandbox.
+pub layer Shell(commands: view Commands): hemoterm.tx.Proc needs { std.sys.Process } {
+    pub fn spawn(command: str) -> hemoterm.tx.ChildHandle fails { hemoterm.tx.ProcError } {
+        let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }
+        let child = std.sys.spawn_io(bash(command, commands.root, commands.env), options) catch {
+            std.sys.IoError { kind, path } => fail spawn_error(kind, path)
+        }
+        hemoterm.tx.ChildHandle.adopt(std.sync.Shared.with_mutex(commands.state) { mut r => running_put(mut r, move child) })
+    }
+    pub fn poll(h: hemoterm.tx.ChildHandle, mut out: Vec<u8>) -> hemoterm.tx.ChildPoll {
+        std.sync.Shared.with_mutex(commands.state) { mut r => running_poll(mut r, mut out) }
+    }
+    pub fn stop(h: hemoterm.tx.ChildHandle) {
+        let group = std.sync.Shared.with_mutex(commands.state) { mut r => running_group(r) }
+        // `std.sys.Process.kill` refuses groups, and `host` declares no C symbol for it.
+        if group > 1 {
+            // If this fails, the App kills the command later. Without variables, so that no `BASH_ENV` runs.
+            let _ = std.sys.Process.run_status(bash("kill -TERM -- -$group", "/", [])) catch { std.sys.IoError { .. } => return }
+        }
+    }
+    pub fn reap(move h: hemoterm.tx.ChildHandle, how: hemoterm.tx.Reap) -> hemoterm.tx.ChildExit {
+        let _ = hemoterm.tx.ChildHandle.retire(move h)
+        std.sync.Shared.with_mutex(commands.state) { mut r => running_end(mut r) }
+    }
+}
+
+priv fn bash(command: str, dir: str, env: Vec<str>) -> std.sys.Command {
+    std.sys.Command { program: "bash", args: ["--noprofile", "--norc", "-c", command.clone()], cwd: dir.clone(), env: Option.Some(env.clone()), stdout: .Capture, stderr: .MergeStdout, timeout_ns: 0 }
+}
+
+priv fn spawn_error(kind: std.sys.IoKind, path: str) -> hemoterm.tx.ProcError {
+    match kind {
+        // Otherwise the workspace is gone.
+        .NotFound if path == "bash" => .NoShell,
+        .Denied | .NotPermitted => .Denied,
+        .NotFound => .Io { code: std.os.ENOENT },
+        .Other { code } => .Io { code },
+        _ => .Io { code: std.os.EIO },
+    }
+}
+
+priv fn running_put(mut r: Running, move child: std.sys.IoChild) -> u64 needs { std.sys.Process } {
+    running_keep(mut r, move child)
+    r.exit = Option.None
+    r.late = 0
+    r.id += 1
+    r.id
+}
+
+priv fn running_keep(mut r: Running, move child: std.sys.IoChild) needs { std.sys.Process } {
+    let old = std.mem.replace(mut r.child, Option.Some(move child))
+    // There is none, because `ChildHandle` is linear and the App runs one command at a time.
+    if move old is .Some(c) { std.sys.IoChild.abort(move c) }
+}
+
+/// The process group, or 0 when its leader is reaped. After that, its number can be used again.
+priv fn running_group(r: Running) -> u32 {
+    if r.child is .Some(c) && r.exit is .None { std.sys.IoChild.pid(c) } else { 0 }
+}
+
+/// What the command printed, up to `MAX_POLL_BYTES`. The exit is looked at first, so that all output from before it is seen.
+priv fn running_poll(mut r: Running, mut out: Vec<u8>) -> hemoterm.tx.ChildPoll needs { std.sys.Process } {
+    let taken = r.child.take()
+    match move taken {
+        .None => .Exited,
+        .Some(child) => {
+            if r.exit is .None { r.exit = std.sys.IoChild.try_wait(mut child) catch { std.sys.IoError { .. } => Option<std.sys.Exit>.None } }
+            let got = std.bytes.Bytes.with_capacity(hemoterm.tx.MAX_POLL_BYTES)
+            // A read fills the buffer, and only grows it when less than `READ_SPARE` is free.
+            // A background job can print for ever, so there is a limit after the exit.
+            while r.late <= MAX_LATE_BYTES && got.len() + std.sys.READ_SPARE <= hemoterm.tx.MAX_POLL_BYTES {
+                // `TimedOut` means that nothing is there yet.
+                let n = std.sys.IoChild.read_stdout_within(mut child, mut got, 0) catch { std.sys.IoError { .. } => 0 }
+                if n == 0 { break }
+            }
+            running_keep(mut r, move child)
+            let bytes = got.len()
+            if r.exit is .Some(_) {
+                if bytes == 0 { return .Exited }
+                r.late += bytes
+            }
+            out.push_bytes(got.view_of())
+            if bytes == 0 { .Pending } else { .Output { bytes } }
+        }
+    }
+}
+
+/// Kills what is left of the group, so background jobs end with the command.
+priv fn running_end(mut r: Running) -> hemoterm.tx.ChildExit needs { std.sys.Process } {
+    let left = r.child.take()
+    if move left is .Some(child) { std.sys.IoChild.abort(move child) }
+    match r.exit { .Some(.Code { code }) => .Code { n: code }, .Some(.Signal { number }) => .Signal { n: number }, _ => .Killed }
+}
+
+/// The variables of this process without keys, and four that stop programs from expecting a terminal.
+/// shortcut: a variable whose value is not UTF-8 is left out, because `std.sys.Command` takes text. If someone needs one, that needs a change there.
+priv fn command_env(vars: Vec<std.sys.EnvEntryBytes>, key_vars: Vec<str>, allow: Vec<str>) -> Vec<str> {
+    let fixed = [("TERM", "dumb"), ("NO_COLOR", "1"), ("PAGER", "cat"), ("GIT_TERMINAL_PROMPT", "0")]
+    let out = ["$name=$value" for (name, value) in fixed]
+    for v in vars {
+        let name = std.text.from_utf8_slice(v.key.view_of()) catch { std.Malformed { .. } => continue }
+        let value = std.text.from_utf8_slice(v.value.view_of()) catch { std.Malformed { .. } => continue }
+        let looks_like_key = name.ends_with("_API_KEY") || name.ends_with("_TOKEN") || name.ends_with("_SECRET")
+        let is_fixed = fixed.any { f => f.0 == name }
+        if !is_fixed && !key_vars.contains(name) && (!looks_like_key || allow.contains(name)) { out.push("$name=$value") }
+    }
+    out
+}

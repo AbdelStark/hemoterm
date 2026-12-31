@@ -223,3 +223,63 @@ test "workspace is a directory" {
         }?
     }
 }
+
+test "store list has the order of paths and only what can be read" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        std.test.with_temp_dir("hemoterm-list") { base =>
+            let w = sample(base)?
+            for name in ["d-e", "d.f", "node_modules/m/i", "x/target/o", "x/target2", "x/y/z", "e"] {
+                std.sys.Fs.make_dir_all(std.path.join(w.root(), std.path.parent(name) ?? ""))?
+                std.sys.Fs.write(std.path.join(w.root(), name), Vec.new<u8>())?
+            }
+            std.sys.Fs.make_dir_all(std.path.join(w.root(), "empty/dir"))?
+            // No tool takes this path.
+            std.sys.Fs.write(std.path.join(w.root(), "back\\slash"), Vec.new<u8>())?
+            let skip: Vec<str> = [".git", "node_modules", "target"]
+            // The same workspace in memory. Not all that `sample` has is there: a link can only lead to a file.
+            let memory = hemoterm.tx.MemoryFiles.new()
+            defer hemoterm.tx.MemoryFiles.close(move memory)
+            for name in ["a", "d/b", ".git/config", "d-e", "d.f", "node_modules/m/i", "x/target/o", "x/target2", "x/y/z", "e"] { memory.put_file(at(name)?, b"", 0o644)? }
+            memory.put_link(at("in")?, Option.Some(at("d/b")?))?
+            memory.put_link(at("out")?, Option.None)?
+            for max in [0u64, 1, 3, 100] {
+                let want = provide { hemoterm.tx.Store.Memory(memory) } { hemoterm.tx.Store.list_files(skip, max)? }
+                assert (provide { DirStore(w, "s") } { hemoterm.tx.Store.list_files(skip, max)? }) == want
+                assert max < 100 || want == ["a", "d-e", "d.f", "d/b", "e", "in", "x/target2", "x/y/z"]
+            }
+        }?
+    }
+}
+
+test "store list leaves out names that are not UTF-8" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        std.test.with_temp_dir("hemoterm-list") { base =>
+            std.sys.Fs.write(std.path.join(base, "good"), Vec.new<u8>())?
+            let bad = std.bytes.of_str("$base/bad")
+            bad.push(0xFF)
+            // macOS refuses such a name.
+            let made = try std.sys.Fs.write_os(std.path.OsPath.from_bytes(bad.view_of()), Vec.new<u8>())
+            assert made is .Ok(_) || std.os.target() is .MacOs
+            provide { DirStore(Workspace.open(base)?, "s") } { assert hemoterm.tx.Store.list_files([], 9)? == ["good"] }
+        }?
+    }
+}
+
+test "store list stops at the limit in a tree of 60,000 files" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        std.test.with_temp_dir("hemoterm-list") { base =>
+            for d in 0u64..60 {
+                let dir = std.path.join(base, "d$d")
+                std.sys.Fs.make_dir_all(dir)?
+                for f in 0u64..1000 { std.sys.Fs.write_atomic("$dir/f$f", Vec.new<u8>())? }
+            }
+            provide { DirStore(Workspace.open(base)?, "s"), hemoterm.tx.Proc.None, hemoterm.agent.ExtHost.None, hemoterm.agent.Tools([]) } {
+                let start = std.perf.now_ns()
+                let listed = hemoterm.agent.ToolExec.list_files()?
+                dbg((std.perf.now_ns() - start) / 1000000)
+                assert listed.paths.len() == 50000 && listed.truncated
+                assert listed.paths[0] == "d0/f0" && listed.paths[49999] < "d59"
+            }
+        }?
+    }
+}

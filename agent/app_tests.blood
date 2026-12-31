@@ -45,7 +45,7 @@ fn close_in(kind: u64, log: hemoterm.session.MemoryLog, script: hemoterm.tx.Proc
     let bytes = log.bytes()
     let tree = hemoterm.session.load(bytes.view_of())?.tree
     let before = tree.len()
-    provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(script), ExtHost.None, Tools, LlmStream.Count(streams) } {
+    provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(script), ExtHost.None, Tools(default_ignore_dirs()), LlmStream.Count(streams) } {
         let phase = match kind {
             0 => Phase.Idle,
             1 => Phase.Streaming { stream: LlmStream.open(ModelRequest { model: ModelRef { provider: "p", model: "m" }, system: "", messages: [], tools: [], max_output: 1 }) ?? 0 },
@@ -86,4 +86,32 @@ test "app without extensions has no tools and refuses" {
         let listed = try ExtHost.admin(.List)
         assert listed is .Err(.UnknownTool)
     }
+}
+
+/// What is in the editor, and what was said, after these keys. `>` is Down, `!` Enter, `<` Backspace, `^` Esc and `&` a paste of `zz`.
+fn after_keys(keys: str) -> (str, Vec<str>) fails { hemoterm.session.LogError, hemoterm.session.LoadError, hemoterm.tx.PathError, hemoterm.tx.StoreError } {
+    let inputs: Vec<(u64, Event)> = []
+    for b in std.bytes.of_str(keys) {
+        if b == '&' {
+            inputs.push((inputs.len(), Event.Input { input: hemoterm.tui.Input.Paste { text: "zz" } }))
+            continue
+        }
+        inputs.push((inputs.len(), key(match b { '>' => .Down, '!' => .Enter, '<' => .Backspace, '^' => .Escape, _ => .Char { c: b.to_u32() } })))
+    }
+    let e = play_scene(Scene { replies: [], inputs })?
+    (e.editor, e.notices)
+}
+
+test "app picks a file after @ and a command after /" {
+    assert after_keys("see @!")?.0 == "see a"
+    // No picker is open here, so Enter sends the text.
+    for sent in ["me@!", "a/!", "@!!"] { assert after_keys(sent)?.0 == "" }
+    assert after_keys("see @q!")?.0 == "see @q" && after_keys("@&!")?.0 == "@zz"
+    // Esc, a deleted @ and a space close the picker.
+    assert after_keys("@^b")?.0 == "@b" && after_keys("@<b")?.0 == "b" && after_keys("@a b")?.0 == "@a b"
+    assert after_keys("/he!")?.0 == "/help" && after_keys("/>!")?.0 != after_keys("/!")?.0 && after_keys("/>!")?.0.starts_with("/")
+    // A whole command runs with one Enter.
+    let (text, said) = after_keys("/model!")?
+    assert text == "" && said == ["models: p/m, p/n"]
+    assert after_keys("/zzz!")?.1.len() == 1
 }

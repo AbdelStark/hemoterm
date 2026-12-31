@@ -30,6 +30,8 @@ pub service Store {
     /// Removes the nearest `count` parents, each only if it is empty.
     pub fn remove_parents(path: RelPath, count: u8)
     pub fn list_temps() -> Vec<TempName> fails { StoreError }
+    /// Paths that `load` can read, in the order of their bytes, without those below a directory named in `skip`. If there are more than `max`, gives the first `max + 1`, so that the caller sees it.
+    pub fn list_files(skip: Vec<str>, max: u64) -> Vec<str> fails { StoreError }
 }
 
 /// Passes each operation on, except where `plan` has a fault. A crash also fails every later operation.
@@ -79,6 +81,12 @@ pub layer Store.Faulty(plan: view FaultPlan): Store needs { Store } {
     pub fn list_temps() -> Vec<TempName> fails { StoreError } {
         let fault = store_fault(plan)?
         let out = try Store.list_temps()
+        store_crash(fault)?
+        out?
+    }
+    pub fn list_files(skip: Vec<str>, max: u64) -> Vec<str> fails { StoreError } {
+        let fault = store_fault(plan)?
+        let out = try Store.list_files(skip, max)
         store_crash(fault)?
         out?
     }

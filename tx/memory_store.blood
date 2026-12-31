@@ -70,6 +70,9 @@ pub layer Store.Memory(files: view MemoryFiles): Store {
     pub fn list_temps() -> Vec<TempName> fails { StoreError } {
         std.sync.Shared.with_mutex(files.state) { mut t => [TempName { text: e.path.clone() } for e in t.entries if is_temp(e.path)] }
     }
+    pub fn list_files(skip: Vec<str>, max: u64) -> Vec<str> fails { StoreError } {
+        std.sync.Shared.with_mutex(files.state) { mut t => tree_list(t, skip, max) }
+    }
 }
 
 priv fn tree_find(t: MemoryTree, path: str) -> Option<u64> {
@@ -152,6 +155,19 @@ priv fn tree_load(t: MemoryTree, path: RelPath, max: u64) -> Option<FileImage> f
         }
     }
     fail .Symlink
+}
+
+priv fn tree_list(t: MemoryTree, skip: Vec<str>, max: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in t.entries {
+        let path = RelPath { text: e.path.clone() }
+        let found = try tree_load(t, path, 0)
+        let skipped = parents(path).any { dir => skip.contains(std.path.file_name(dir) ?? dir) }
+        if found is .Ok(.Some(_)) && !skipped { out.push(e.path.clone()) }
+    }
+    out.sort()
+    out.truncate(max + 1)
+    out
 }
 
 /// Checks that a file at `path` can be replaced or created. Returns whether it exists.

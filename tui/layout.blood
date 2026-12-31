@@ -128,8 +128,7 @@ priv fn layout_clear(mut g: Grid, mut t: Tables) {
 priv fn layout_overlay_want(overlay: Overlay, cols: u16) -> u16 {
     if overlay is .None { return 0 }
     if overlay is .Picker(p) {
-        let n = if p.ranked.len() > 0 { p.ranked.len() } else { p.items.len() }
-        return layout_cap_u16(1 + n)
+        return layout_cap_u16(1 + std.num.max(p.ranked.len(), 1))
     }
     if overlay is .Tree(p) { return layout_cap_u16(1 + p.lines.len()) }
     if overlay is .Approve(a) { return layout_cap_u16(card_approve_rows(a, cols).len()) }
@@ -163,14 +162,8 @@ priv fn layout_regions(rows: u16, editor_want: u16, overlay_want: u16) -> Layout
 priv fn layout_overlay(overlay: Overlay, mut g: Grid, mut t: Tables, top: u16, height: u16, cols: u16) {
     if height == 0 { return }
     if overlay is .Picker(p) {
-        layout_overlay_line(mut g, mut t, top, cols, p.query)
-        let n = if p.ranked.len() > 0 { p.ranked.len() } else { p.items.len() }
-        let i: u64 = 0
-        while i < n && i + 1 < height.to_u64() {
-            let text = layout_picker_item(p, i)
-            layout_overlay_line(mut g, mut t, top + (i + 1).to_u16(), cols, text)
-            i = i + 1
-        }
+        let rows = picker_rows(p, height)
+        for i in 0u64..rows.len() { layout_overlay_line(mut g, mut t, top + i.to_u16(), cols, rows[i]) }
         return
     }
     if overlay is .Tree(p) {
@@ -184,16 +177,6 @@ priv fn layout_overlay(overlay: Overlay, mut g: Grid, mut t: Tables, top: u16, h
         for i in 0u64..shown { layout_overlay_line(mut g, mut t, top + i.to_u16(), cols, rows[first + i]) }
         if shown < rows.len() { layout_overlay_line(mut g, mut t, top + shown.to_u16(), cols, "[${first + 1} to ${first + shown} of ${rows.len()} rows. Up, Down, PageUp, PageDown]") }
     }
-}
-
-priv fn layout_picker_item(p: Picker, i: u64) -> str {
-    if p.ranked.len() > 0 {
-        let .Some(ix) = p.ranked.get_cloned(i) else { return "" }
-        let .Some(item) = p.items.get_cloned(ix) else { return "" }
-        return item
-    }
-    let .Some(item) = p.items.get_cloned(i) else { return "" }
-    item
 }
 
 priv fn layout_overlay_line(mut g: Grid, mut t: Tables, row: u16, cols: u16, text: str) {

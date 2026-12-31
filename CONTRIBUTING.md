@@ -58,7 +58,7 @@ python3 host/tests/terminal.py
 python3 host/tests/loop.py
 node --test tools/fetch.test.mjs
 node --test parity/gates.test.mjs parity/isolation.test.mjs parity/refused.test.mjs tools/release.test.mjs
-node --test parity/run.test.mjs parity/mutants.test.mjs
+node --test parity/run.test.mjs parity/mutants.test.mjs parity/nightly.test.mjs
 node parity/gates.mjs
 node parity/refused.mjs
 node parity/isolation.mjs
@@ -108,6 +108,19 @@ Add a twin `parity/refused/<case>.ok.blood` that fixes the mistake and compiles.
 ## Add a mutant
 
 A mutant is a patch in `parity/mutants/` that plants one bug. CI fails if no gate finds it. [parity/README.md](parity/README.md#mutants) has the steps.
+
+## Read a nightly failure
+
+The `nightly` workflow compares 200,000 random frames per target with Lean and with both terminals, and runs every mutant. On a failure it opens the issue "Nightly parity failed", or adds a comment if that issue is open. Each entry names the commit and the command:
+
+```sh
+git checkout COMMIT
+node parity/run.mjs --kind diff --cases 10000 --seed SEED --target native
+```
+
+The seed gives the same cases on every machine. Add the failing case to a test before you fix the bug. Close the issue when the fix is on `main`.
+
+To run it by hand, use `gh workflow run nightly.yml`. With `-f plant=true` it plants a wrong byte, which shows that a failure is reported.
 
 ## Release
 

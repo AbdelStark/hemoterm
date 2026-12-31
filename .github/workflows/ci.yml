@@ -92,7 +92,7 @@ jobs:
       - run: |
           tools/install-blood.sh "$HOME/blood"
           echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
-      - run: node --test parity/gates.test.mjs parity/isolation.test.mjs parity/refused.test.mjs tools/release.test.mjs
+      - run: node --test parity/gates.test.mjs parity/isolation.test.mjs parity/refused.test.mjs tools/release.test.mjs parity/nightly.test.mjs
       - run: node parity/gates.mjs
       - run: node parity/refused.mjs
       - run: node parity/isolation.mjs

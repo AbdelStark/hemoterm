@@ -31,7 +31,7 @@ namespace hemoterm.agent
 pub enum ApprovalRequest {
     Change { tool: str, patch: view hemoterm.tx.Patch }
     Command { command: str }
-    ExtLoad { name: str, grants: Vec<str> }
+    ExtLoad { name: str, manifest_sha256: str, grants: Vec<str> }
     ExtCall { tool: str, args_json: str }
 }
 pub enum Verdict { Approve { source: str }, Deny { reason: str, source: str }, Ask }
@@ -67,10 +67,13 @@ In headless mode there is nobody to ask, so `Ask` becomes `Deny` with reason `no
 ```
 
 - A matching `deny` wins over any `allow`. Without a match, the verdict is denial.
-- `paths` entries match a file exactly, or a directory when they end in `/`.
+- `paths` entries match a file exactly, or everything below a directory when they end in `/`. In a `deny` they also match in other letter case, because the file system may ignore it.
 - `argv_prefix` applies only if the command consists of `A-Z a-z 0-9`, space and `_ . / : = @ , + -`. The command is split at spaces and compared word by word. Any other character means that this rule does not match.
+- A word in `argv_prefix` that could never match, because it is empty or has another character, is an error.
 - `exact` compares the whole command string.
-- Unknown fields and unknown schemas are errors at start.
+- `extension` matches a load by name and digest, and a call by the name in `ext_<name>_`. `manifest_sha256` is required in an `allow`. A `deny` without it covers every version, and a `deny` with it covers only the load.
+- The verdict source is `policy:<rule index>`, counted from 0, or `policy` if no rule matched.
+- Unknown fields, repeated fields and unknown schemas are errors at start.
 
 `argv_prefix` limits the shape of a command, not its effect. `["git"]` also allows `git -c core.pager=...` forms. The documentation recommends the longest prefix that works.
 

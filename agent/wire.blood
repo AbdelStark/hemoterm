@@ -35,11 +35,19 @@ priv fn EventSplitter.next(mut s: EventSplitter, b: u8) -> Option<Vec<u8>> fails
     .None
 }
 
-/// Reads a reply from the bytes of its stream.
-pub struct WireParser { priv events: EventSplitter, priv block: OpenBlock, priv input: u64, priv output: u64, priv stop: Option<StopReason>, priv ended: bool }
+/// The formats that hemoterm speaks.
+@derive(Copy, Eq, Show) pub enum Wire { Messages, Chat }
 
-pub fn WireParser.new() -> WireParser {
-    WireParser { events: EventSplitter.new(), block: .None, input: 0, output: 0, stop: .None, ended: false }
+/// The body of a request.
+pub fn Wire.body(w: Wire, r: ModelRequest) -> str fails { std.json.Bad } {
+    match w { .Messages => messages_body(r)?, .Chat => chat_body(r)? }
+}
+
+/// Reads a reply from the bytes of its stream.
+pub struct WireParser { priv wire: Wire, priv events: EventSplitter, priv block: OpenBlock, priv waiting: ChatWaiting, priv input: u64, priv output: u64, priv stop: Option<StopReason>, priv ended: bool }
+
+pub fn WireParser.new(wire: Wire) -> WireParser {
+    WireParser { wire, events: EventSplitter.new(), block: .None, waiting: ChatWaiting { first: .None, later: [], text: "" }, input: 0, output: 0, stop: .None, ended: false }
 }
 
 /// Adds the events of `bytes` to `out`. After `Done` or `Failed`, nothing more is added.
@@ -47,7 +55,12 @@ pub fn WireParser.feed(mut p: WireParser, bytes: [u8], mut out: Vec<StreamEvent>
     for b in bytes {
         if p.ended { return }
         try {
-            if p.events.next(b)? is .Some(data) { messages_event(mut p, data.view_of(), mut out)? }
+            if p.events.next(b)? is .Some(data) {
+                match p.wire {
+                    .Messages => messages_event(mut p, data.view_of(), mut out)?,
+                    .Chat => chat_event(mut p, data.view_of(), mut out)?,
+                }
+            }
         } catch {
             std.json.Bad { .. } => wire_fail(mut p, .Protocol, mut out),
             e => wire_fail(mut p, e, mut out),
@@ -66,7 +79,9 @@ priv fn wire_fail(mut p: WireParser, error: LlmError, mut out: Vec<StreamEvent>)
 /// The meaning of an `error` object. Its message is for people, so nothing here depends on it.
 priv fn wire_error(c: std.json.Cursor) -> LlmError fails { std.json.Bad } {
     let kind = c.str_or("type", "")?
-    let code = if c.opt_field("details")? is .Some(d) { d.str_or("error_code", "")? } else { c.str_or("code", "")? }
+    // Some servers put a number here.
+    let plain: Option<str> = try { c.str_or("code", "")? }
+    let code = if c.opt_field("details")? is .Some(d) { d.str_or("error_code", "")? } else { plain ?? "" }
     if kind == "insufficient_quota" || code.contains("spend_limit") || code.contains("usage_limit") || code.contains("credit_balance") { return .Quota }
     match code {
         "context_length_exceeded" => return .ContextTooLong,

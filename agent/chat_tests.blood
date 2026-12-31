@@ -1,0 +1,72 @@
+namespace hemoterm.agent
+
+/// One chunk with a choice.
+fn chunk(delta: str, reason: str) -> str { "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":$delta,\"logprobs\":null,\"finish_reason\":$reason}],\"usage\":null,\"obfuscation\":\"x\"}\n\n" }
+fn piece(delta: str) -> str { chunk(delta, "null") }
+fn first_piece(i: u64, id: str, args: str) -> str { piece("{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"index\":$i,\"id\":\"$id\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"$args\"}}]}") }
+fn next_piece(i: u64, args: str) -> str { piece("{\"tool_calls\":[{\"index\":$i,\"function\":{\"arguments\":\"$args\"}}]}") }
+const CHAT_USAGE: str = "data: {\"id\":\"c\",\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":12,\"total_tokens\":21}}\n\n"
+const CHAT_DONE: str = "data: [DONE]\n\n"
+
+fn check_chat(s: str, want: Vec<StreamEvent>) { check_wire(.Chat, s, want) }
+
+test "chat: text, usage in the last chunk and the end" {
+    let s = "${piece("{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null,\"tool_calls\":null}")}${piece("{\"content\":\"Hel\"}")}${piece("{\"content\":\"lo\"}")}${chunk("{}", "\"stop\"")}$CHAT_USAGE$CHAT_DONE${piece("{\"content\":\"late\"}")}"
+    let want: Vec<StreamEvent> = [.Text { delta: "Hel" }, .Text { delta: "lo" }, .Usage { input: 9, output: 12 }, .Done { stop: .EndTurn }]
+    check_chat(s, want)
+    check_chat(s.replace("data: ", "data:").replace("\n", "\r\n"), want)
+    // A server that says nothing about usage.
+    check_chat(s.replace(CHAT_USAGE, ""), [.Text { delta: "Hel" }, .Text { delta: "lo" }, .Done { stop: .EndTurn }])
+}
+
+test "chat: two calls with interleaved arguments, and text after them" {
+    let s = "${piece("{\"content\":\"I look\"}")}${first_piece(0, "a", "")}${first_piece(1, "b", "{")}${next_piece(0, "{\\\"p\\\":")}${next_piece(1, "\\\"q\\\":")}${piece("{\"content\":\"\\n\"}")}${next_piece(0, "")}${next_piece(0, "1}")}${next_piece(1, "2}")}${first_piece(5, "c", "")}${chunk("{}", "\"tool_calls\"")}$CHAT_USAGE$CHAT_DONE"
+    check_chat(s, [
+        .Text { delta: "I look" }, .ToolStart { id: "a", name: "read" }, .ToolArgs { delta: "{\"p\":" }, .ToolArgs { delta: "1}" }, .Usage { input: 9, output: 12 }, .PartEnd,
+        .ToolStart { id: "b", name: "read" }, .ToolArgs { delta: "{\"q\":2}" }, .PartEnd, .ToolStart { id: "c", name: "read" }, .PartEnd, .Text { delta: "\n" }, .Done { stop: .ToolUse },
+    ])
+    let r = collect(wire_whole(.Chat, s).view_of())?
+    assert r.parts.len() == 5 && r.stop == .Some(.ToolUse)
+    // Both pieces in one chunk, and arguments in the first piece.
+    let both = "${piece("{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}},{\"index\":1,\"id\":\"b\",\"function\":{\"name\":\"read\"}}]}")}${chunk("{}", "\"tool_calls\"")}$CHAT_DONE"
+    check_chat(both, [.ToolStart { id: "a", name: "read" }, .ToolArgs { delta: "{}" }, .PartEnd, .ToolStart { id: "b", name: "read" }, .PartEnd, .Done { stop: .ToolUse }])
+}
+
+test "chat: every stop reason, and a refusal" {
+    for (reason, want) in [("stop", StopReason.EndTurn), ("tool_calls", StopReason.ToolUse), ("length", StopReason.MaxTokens), ("content_filter", StopReason.Refused), ("function_call", StopReason.Other), ("new", StopReason.Other)] {
+        check_chat("${chunk("{\"refusal\":\"No\"}", "\"$reason\"")}$CHAT_DONE", [.Text { delta: "No" }, .Done { stop: want }])
+    }
+}
+
+test "chat: errors and broken streams" {
+    let good = "${piece("{\"content\":\"a\"}")}${chunk("{}", "\"stop\"")}$CHAT_DONE"
+    for (error, want) in [
+        ("{\"message\":\"m\",\"type\":\"server_error\",\"code\":null}", LlmError.Overloaded), ("{\"message\":\"m\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}", LlmError.ContextTooLong),
+        ("{\"message\":\"m\",\"type\":\"insufficient_quota\",\"code\":\"credit_balance_exhausted\"}", LlmError.Quota), ("{\"message\":\"m\",\"code\":429}", LlmError.BadRequest), ("{\"message\":\"m\",\"type\":null}", LlmError.BadRequest),
+    ] { check_chat("data: {\"error\":$error}\n\n$good", [msg_failed(want)]) }
+    for s in ["data: [DONE]\n\n", "data: x\n\n", "data: {\"choices\":[]} x\n\n", "data: {\"choices\":1}\n\n", piece("{\"content\":1}"), piece("{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\"}}]}"), piece("{\"tool_calls\":[{\"index\":0,\"id\":\"a\"}]}"), piece("{\"tool_calls\":[{\"id\":\"a\",\"function\":{\"name\":\"read\"}}]}")] {
+        check_chat("$s$good", [msg_failed(.Protocol)])
+    }
+    for n in 0u64..good.len() {
+        let got = wire_parsed(.Chat, std.bytes.of_str(good)[..n], [])
+        assert got[got.len() - 1] == msg_failed(.Protocol)
+    }
+}
+
+test "chat: the request" {
+    let r = ModelRequest { model: ModelRef { provider: "p", model: "m-1" }, system: "Be brief", messages: [], tools: [], max_output: 16000 }
+    let head = "{\"model\":\"m-1\",\"max_completion_tokens\":16000,\"stream\":true,\"stream_options\":{\"include_usage\":true},"
+    let first = "\"messages\":[{\"role\":\"system\",\"content\":\"Be brief\"}"
+    assert Wire.Chat.body(r)? == "$head$first]}"
+    r.tools.push(ToolSpec { name: "read", description: "Reads", input_schema: "{\"type\":\"object\"}" })
+    r.messages.push(Message { role: Role.User, parts: [Part.Text { text: "hi" }] })
+    r.messages.push(Message { role: Role.Assistant, parts: [Part.Opaque { wire: "messages", json: "{\"secret\":1}" }] })
+    r.messages.push(Message { role: Role.Assistant, parts: [Part.Text { text: "a" }, Part.ToolCall { id: "x", name: "read", args_json: "{\"path\": \"b\"}" }, Part.Text { text: "b" }] })
+    r.messages.push(Message { role: Role.User, parts: [Part.ToolResult { id: "x", text: "ok", is_error: false }] })
+    r.messages.push(Message { role: Role.Assistant, parts: [Part.ToolCall { id: "y", name: "read", args_json: "{\"pa" }, Part.ToolCall { id: "z", name: "read", args_json: "{}" }] })
+    r.messages.push(Message { role: Role.User, parts: [Part.ToolResult { id: "y", text: "no", is_error: true }, Part.ToolResult { id: "z", text: "", is_error: false }] })
+    let tools = "\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"read\",\"description\":\"Reads\",\"parameters\":{\"type\":\"object\"}}}],"
+    let one = "{\"role\":\"assistant\",\"content\":\"ab\",\"tool_calls\":[{\"id\":\"x\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\": \\\"b\\\"}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"x\",\"content\":\"ok\"}"
+    let two = "{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"y\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}},{\"id\":\"z\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"y\",\"content\":\"error: no\"},{\"role\":\"tool\",\"tool_call_id\":\"z\",\"content\":\"\"}"
+    assert Wire.Chat.body(r)? == "$head$tools$first,{\"role\":\"user\",\"content\":\"hi\"},$one,$two]}"
+}

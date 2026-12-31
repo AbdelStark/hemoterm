@@ -1,0 +1,153 @@
+namespace hemoterm.agent
+
+/// The body of a request in the `chat` format. The same request always gives the same bytes.
+pub fn chat_body(r: ModelRequest) -> str fails { std.json.Bad } {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("model", r.model.model)
+        w.field_u64("max_completion_tokens", r.max_output.to_u64())
+        w.field_bool("stream", true)
+        w.field_object("stream_options") { mut w => w.field_bool("include_usage", true) }
+        // An empty list is an error.
+        if !r.tools.is_empty() {
+            w.field_array("tools") { mut w =>
+                for t in r.tools {
+                    w.object { mut w =>
+                        w.field_str("type", "function")
+                        w.field_object("function") { mut w =>
+                            w.field_str("name", t.name)
+                            w.field_str("description", t.description)
+                            w.field_raw("parameters", t.input_schema)?
+                        }
+                    }
+                }
+            }
+        }
+        w.field_array("messages") { mut w =>
+            w.object { mut w =>
+                w.field_str("role", "system")
+                w.field_str("content", r.system)
+            }
+            for m in r.messages { chat_message(mut w, m) }
+        }
+    }
+    w.finish()
+}
+
+/// Each tool result is a message of its own.
+priv fn chat_message(mut w: std.json.Writer, m: Message) {
+    let text = ""
+    for p in m.parts {
+        if p is .Text { text: t } { text.push(t) }
+        if p is .ToolResult { id, text: t, is_error } {
+            w.object { mut w =>
+                w.field_str("role", "tool")
+                w.field_str("tool_call_id", id)
+                w.field_str("content", if is_error { "error: $t" } else { t.clone() })
+            }
+        }
+    }
+    let calls = m.parts.any { p => p is .ToolCall { .. } }
+    if text.is_empty() && !calls { return }
+    w.object { mut w =>
+        w.field_str("role", match m.role { .User => "user", .Assistant => "assistant" })
+        if text.is_empty() { w.field_null("content") } else { w.field_str("content", text) }
+        if calls {
+            w.field_array("tool_calls") { mut w =>
+                for p in m.parts {
+                    if p is .ToolCall { id, name, args_json } {
+                        w.object { mut w =>
+                            w.field_str("id", id)
+                            w.field_str("type", "function")
+                            w.field_object("function") { mut w =>
+                                w.field_str("name", name)
+                                w.field_str("arguments", if is_object(args_json) { args_json } else { "{}" })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What a `chat` reply has to keep until its end. The format does not say when a call ends, and calls can interleave.
+priv struct ChatWaiting {
+    /// The index of the call whose events go out as they arrive.
+    priv first: Option<u64>
+    priv later: Vec<ChatCall>
+    /// Text after a call.
+    priv text: str
+}
+priv struct ChatCall { priv index: u64, priv id: str, priv name: str, priv args: str }
+
+priv fn chat_event(mut p: WireParser, data: [u8], mut out: Vec<StreamEvent>) fails { std.json.Bad, LlmError } {
+    if data == b"[DONE]" { return chat_end(mut p, mut out)? }
+    let _ = std.json.Doc.parse_bytes(data)?
+    let c = std.json.Cursor.new(data)
+    if c.opt_field("error")? is .Some(e) { return wire_fail(mut p, wire_error(e)?, mut out) }
+    if c.opt_field("usage")? is .Some(u) {
+        p.input = u.u64_or("prompt_tokens", 0)?
+        p.output = u.u64_or("completion_tokens", 0)?
+        out.push(StreamEvent.Usage { input: p.input, output: p.output })
+    }
+    let .Some(choices) = c.opt_field("choices")? else { return }
+    let .Some(choice) = choices.next_elem()? else { return }
+    if choice.opt_field("delta")? is .Some(d) {
+        for key in ["content", "refusal"] {
+            let delta = d.str_or(key, "")?
+            if delta.is_empty() { continue }
+            if p.waiting.first is .Some(_) { p.waiting.text.push(delta) } else { out.push(StreamEvent.Text { delta }) }
+        }
+        if d.opt_field("tool_calls")? is .Some(calls) {
+            let list = calls
+            while list.next_elem()? is .Some(call) { chat_call(mut p.waiting, call, mut out)? }
+        }
+    }
+    if choice.opt_str("finish_reason")? is .Some(reason) { p.stop = Option.Some(chat_stop(reason)) }
+}
+
+/// A piece of a call. The first one has the id and the name.
+priv fn chat_call(mut s: ChatWaiting, c: std.json.Cursor, mut out: Vec<StreamEvent>) fails { std.json.Bad } {
+    let index = c.field("index")?.as_u64()?
+    let f = c.opt_field("function")?
+    let args = if f is .Some(x) { x.str_or("arguments", "")? } else { "" }
+    if s.first == Option.Some(index) {
+        if !args.is_empty() { out.push(StreamEvent.ToolArgs { delta: args }) }
+        return
+    }
+    for i in 0u64..s.later.len() {
+        if s.later[i].index == index {
+            s.later[i].args.push(args)
+            return
+        }
+    }
+    let (id, name) = (c.field("id")?.as_str()?, c.field("function")?.field("name")?.as_str()?)
+    if s.first is .Some(_) { return s.later.push(ChatCall { index, id, name, args }) }
+    s.first = Option.Some(index)
+    out.push(StreamEvent.ToolStart { id, name })
+    if !args.is_empty() { out.push(StreamEvent.ToolArgs { delta: args }) }
+}
+
+priv fn chat_end(mut p: WireParser, mut out: Vec<StreamEvent>) fails { LlmError } {
+    let .Some(stop) = p.stop else { fail .Protocol }
+    if p.waiting.first is .Some(_) { out.push(StreamEvent.PartEnd) }
+    for c in p.waiting.later {
+        out.push(StreamEvent.ToolStart { id: c.id.clone(), name: c.name.clone() })
+        if !c.args.is_empty() { out.push(StreamEvent.ToolArgs { delta: c.args.clone() }) }
+        out.push(StreamEvent.PartEnd)
+    }
+    if !p.waiting.text.is_empty() { out.push(StreamEvent.Text { delta: p.waiting.text.clone() }) }
+    p.ended = true
+    out.push(StreamEvent.Done { stop })
+}
+
+priv fn chat_stop(reason: str) -> StopReason {
+    match reason {
+        "stop" => .EndTurn,
+        "tool_calls" => .ToolUse,
+        "length" => .MaxTokens,
+        "content_filter" => .Refused,
+        _ => .Other,
+    }
+}

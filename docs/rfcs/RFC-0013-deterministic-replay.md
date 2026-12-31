@@ -44,9 +44,24 @@ PRD section 1 names bugs that are "hard to reproduce deterministically" as a pro
 
 `input` times are virtual milliseconds. A command that is not listed exits with 127 and says that commands are simulated. In the browser, `input` is a demonstration that the visitor can take over by typing.
 
+| Field | Rule |
+|---|---|
+| `schema`, `id`, `title`, `size`, `start_ms` | Required. Everything else may be left out and is then empty or 0 |
+| `id` | 1 to 32 characters of `a-z`, `0-9` and `-` |
+| `size` | 1 to 1000 rows and columns |
+| `start_ms` | The wall clock at the start |
+| `workspace` | Files by their path in the workspace. A path is given once, and is not a directory of another path |
+| `replies[].parts` | Each part is either `text`, or `tool` with `args`, which is any object. Calls get the ids `c1`, `c2` and so on, in the order of the file |
+| `replies[].stop` | `end_turn`, `tool_use`, `max_tokens` or `refused` |
+| `replies[].expect_last_tool` | Optional, see [RFC-0011](RFC-0011-model-providers.md#llmreplay) |
+| `commands[].ms`, `input[].at_ms` | At most one hour. `at_ms` counts from the start and never decreases |
+| `extensions` | Must be empty until [RFC-0012](RFC-0012-sandboxed-extensions.md) is implemented |
+
+A scenario runs with the approval mode `ask`. It ends when the App waits for input and none is left, or when the App quits.
+
 ### Layers
 
-`LlmReplay`, `Store.Memory`, `Proc.Script`, `SessionLog.Memory` and `Render.Capture` implement the services. They live in the core with `caps: []`, so all targets run the same code. The virtual clock advances to the time requested by `Wake`, or to the next input.
+`LlmReplay`, `Store.Memory`, `Proc.Script`, `SessionLog.Memory` and `Render.Capture` implement the services. They live in the core with `caps: []`, so all targets run the same code. The virtual clock advances to the time requested by `Wake`, or to the next input, whichever comes first.
 
 ### Seeded decisions
 
@@ -68,6 +83,8 @@ The layers `Store.Faulty` and `SessionLog.Faulty` wrap any other layer and act a
 
 - `crash`: the operation does or does not take effect, chosen by lane 1; everything afterwards fails; unsynced log bytes are cut at a point chosen by lane 2. An append that does not take effect leaves its line unsynced, so part of it may remain. The operation ordinals go on after a restart, so that the same crash does not come again. The harness then drops the App's state through `App.close` with failing services, reopens the session, and runs recovery.
 - `error`: the operation fails and has no effect.
+
+In a scenario, `store_error_ppm` counts for the store and for the session log, because both write to the same disk. `crash_ppm` and `store_error_ppm` together are at most 1,000,000. After a crash, recovery itself meets no fault, and the run goes on with the next input at the same virtual time. With `llm_error_ppm`, a request fails with `Overloaded` before its first event. The scripted reply is not used up, so the repeated request gets it.
 
 An exhaustive mode ignores probabilities and faults operation `k` for a given `k`. The crash test of [RFC-0007](RFC-0007-linear-patches-and-commit.md#testing-strategy) uses it and needs no sibling project.
 

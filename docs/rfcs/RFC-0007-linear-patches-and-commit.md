@@ -82,7 +82,9 @@ pub service Store {
     fn publish(temp: TempName, path: RelPath) fails { StoreError }                                 // rename, sync directory
     fn unlink(path: RelPath) fails { StoreError }                                                  // unlink, sync directory
     fn drop_temp(temp: TempName)
-    fn make_parents(path: RelPath) -> u8 fails { StoreError }
+    fn missing_parents(path: RelPath) -> u8 fails { StoreError }                                   // how many make_parents would create
+    fn make_parents(path: RelPath) -> u8 fails { StoreError }                                      // how many it created
+    fn remove_parents(path: RelPath, count: u8)                                                    // the nearest `count`, each only if empty
     fn list_temps() -> Vec<TempName> fails { StoreError }
 }
 pub fn commit_file(p: Patch, intent: u64) -> Receipt needs { Store } fails { CommitError }
@@ -96,6 +98,10 @@ pub fn commit_file(p: Patch, intent: u64) -> Receipt needs { Store } fails { Com
 | 4 | `load` and compare with `pre` again | Same |
 | 5 | `publish`, or `unlink` for `Remove` | New bytes, open intent |
 | 6 | The App appends `commit` and syncs | New bytes, closed intent |
+
+The intent is logged before any directory exists, so the number of new directories is counted when the change is staged. For a new file, `ToolExec.stage` asks `missing_parents` and stores the answer in `made_dirs`. If step 3 then creates another number, someone else changed the directories, and the commit stops with `Conflict`. A path that needs more than 255 new directories fails with `Denied`.
+
+After `unlink`, and after a failure that leaves no file at the path, `remove_parents` removes the directories that the change made, as long as they are empty. It ignores directories that are already gone, so it can be repeated.
 
 A failure in steps 2 to 5 drops the temporary file, and the App appends `abort` with the reason. An error from step 5 leaves the result unknown, so the file is loaded once more and the outcome recorded from its digest.
 
@@ -111,7 +117,7 @@ On opening a session, for each `intent` without `commit` or `abort`:
 | Digest equals `pre` | Append `abort` with reason `crash` |
 | Anything else | Append `abort` with reason `unknown`; keep the inverse; show a notice naming the file |
 
-If `pre` equals `post`, no patch is staged in the first place. Then all temporary files with this session's prefix are removed. Running recovery twice changes nothing further.
+If `pre` equals `post`, no patch is staged in the first place. If the file is absent afterwards, `remove_parents` runs with the `made_dirs` of the patch. Then all temporary files with this session's prefix are removed. Running recovery twice changes nothing further.
 
 ### Undo
 
@@ -161,6 +167,7 @@ The Lean model lands in M1. The Blood code lands in M3, first over the in-memory
 - The same protocol under `bloodline` schedules ([RFC-0013](RFC-0013-deterministic-replay.md#bloodline-adapter)).
 - Random sequences of edit, write, deny, external change and undo against a reference map of file contents.
 - Native: kill the process with SIGKILL at random points in 200 runs, then check the same properties.
+- A new file in two new directories: undo removes the file and both directories, but keeps a directory that has other content.
 - Permission bits 0755 survive an edit; a new file gets 0644 under umask 022.
 - `apply` and `inverse` agree with Lean on golden and random patches.
 

@@ -133,7 +133,7 @@ priv fn card_sign_char(sign: LineSign) -> str {
 }
 
 priv fn card_diff_text(line: DiffLine, num_w: u64) -> str {
-    if line.sign is .Gap { return "..." }
+    if line.sign is .Gap { return if line.text.is_empty() { "..." } else { line.text.clone() } }
     let out = card_sign_char(line.sign)
     out.push(" ")
     if line.sign is .Add {

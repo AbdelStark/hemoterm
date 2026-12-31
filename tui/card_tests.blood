@@ -208,3 +208,8 @@ test "card pending approval expands a collapsed diff" {
     assert card_row(g, t, 0).contains("[waiting]")
     assert card_row(g, t, 13).contains("row 13")
 }
+
+test "card gap shows its text" {
+    assert card_diff_text(card_diff_line(LineSign.Gap, 0, 0, ""), 1) == "..."
+    assert card_diff_text(card_diff_line(LineSign.Gap, 0, 0, "no newline at end of file"), 1) == "no newline at end of file"
+}

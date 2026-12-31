@@ -1,0 +1,12 @@
+diff --git a/tx/patch.blood b/tx/patch.blood
+index 587f527..3b68b45 100644
+--- a/tx/patch.blood
++++ b/tx/patch.blood
+@@ -28,7 +28,6 @@ pub fn apply(p: Patch, base: Option<[u8]>) -> Option<Vec<u8>> fails { PatchError
+     if FileState.of(base) != p.pre { fail .BaseMismatch }
+     let next = apply_change(p.change, base)?
+     let post = if next is .Some(bytes) { FileState.of(Option.Some(bytes.view_of())) } else { FileState.Absent }
+-    if post != p.post { fail .BaseMismatch }
+     next
+ }
+ 

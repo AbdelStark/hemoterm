@@ -1,0 +1,13 @@
+diff --git a/tx/patch.blood b/tx/patch.blood
+index 587f527..fb05f48 100644
+--- a/tx/patch.blood
++++ b/tx/patch.blood
+@@ -73,7 +73,7 @@ pub fn stage_edit(path: RelPath, base: [u8], old: [u8], new: [u8], all: bool) ->
+     for start in found.starts {
+         content.push_bytes(base[at..start])
+         content.push_bytes(new)
+-        splices.push(Splice { skip: start - at, old: old.to_vec(), new: new.to_vec() })
++        splices.push(Splice { skip: start, old: old.to_vec(), new: new.to_vec() })
+         at = start + old.len()
+     }
+     content.push_bytes(base[at..base.len()])

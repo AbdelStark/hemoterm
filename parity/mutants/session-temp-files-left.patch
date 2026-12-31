@@ -1,0 +1,13 @@
+diff --git a/session/recover.blood b/session/recover.blood
+index 547170f..3d31ae3 100644
+--- a/session/recover.blood
++++ b/session/recover.blood
+@@ -24,7 +24,7 @@ pub fn recover(bytes: [u8], mut loaded: Loaded, t_ms: u64) -> Vec<UnclearFile> n
+     let good = bytes[0..loaded.tree.bytes]
+     // First, because one may be in a directory that a change made.
+     let temps = try { hemoterm.tx.Store.list_temps()? } catch { e => fail .Store { error: e } }
+-    for temp in temps { hemoterm.tx.Store.drop_temp(temp) }
++    let _t = temps
+     for intent in open_intents(loaded.tree) {
+         let .Some(record) = record_at(good, loaded.tree, intent) else { continue }
+         let .Intent { patch, .. } = record.body else { continue }

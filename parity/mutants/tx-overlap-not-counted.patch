@@ -1,0 +1,13 @@
+diff --git a/tx/patch.blood b/tx/patch.blood
+index 587f527..d8d2d39 100644
+--- a/tx/patch.blood
++++ b/tx/patch.blood
+@@ -64,7 +64,7 @@ pub fn stage_edit(path: RelPath, base: [u8], old: [u8], new: [u8], all: bool) ->
+     if !is_text(base) || !is_text(old) || !is_text(new) { fail .Binary }
+     let found = find_matches(base, old)
+     if found.count == 0 { fail .NoMatch { near: matches_nearly(base, old) } }
+-    if !all && found.count > 1 { fail .Ambiguous { count: found.count } }
++    if !all && found.starts.len() > 1 { fail .Ambiguous { count: found.count } }
+     let n = found.starts.len()
+     if base.len() - n * old.len() + n * new.len() > MAX_FILE_BYTES { fail .TooLarge }
+     let content = Vec.new<u8>()

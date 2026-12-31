@@ -1,0 +1,13 @@
+diff --git a/session/log.blood b/session/log.blood
+index 63f5d05..4c3e2a2 100644
+--- a/session/log.blood
++++ b/session/log.blood
+@@ -18,7 +18,7 @@ pub fn log_intent(move p: hemoterm.tx.PendingPatch, call: str, reverts: Option<u
+     let patch = p.patch().to_owned()
+     hemoterm.tx.PendingPatch.discard(move p)
+     let record = Record { parent: .None, t_ms, body: .Intent { call: call.clone(), patch: patch.clone(), reverts } }
+-    let intent = SessionLog.append(record, .Sync)?
++    let intent = SessionLog.append(record, .Buffered)?
+     LoggedPatch { patch, intent }
+ }
+ 

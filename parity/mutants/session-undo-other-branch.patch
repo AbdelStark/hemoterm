@@ -1,0 +1,13 @@
+diff --git a/session/tree.blood b/session/tree.blood
+index 5f813df..5d527ea 100644
+--- a/session/tree.blood
++++ b/session/tree.blood
+@@ -130,7 +130,7 @@ pub fn Tree.next_branch_name(t: Tree) -> str {
+ /// The nearest `commit` on the path of the head that is not a revert and is not reverted.
+ pub fn Tree.undo_target(t: Tree) -> Option<u64> {
+     let .Some(head) = t.head else { return Option.None }
+-    let path = t.path(head)
++    let path = [t.nodes.len() - 1 - k for k in 0..t.nodes.len()]
+     let reverted = Vec.filled<bool>(t.nodes.len(), false)
+     for i in path {
+         if commit_reverts(t, i) is .Some(target) && target < reverted.len() { reverted[target] = true }

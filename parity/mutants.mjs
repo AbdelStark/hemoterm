@@ -13,6 +13,16 @@ export const GATES = {
     ["node", "parity/run.mjs", "--kind", "terminals", "--cases", "2000"],
     ["blood", "test", "hemoterm.tui"],
   ],
+  tx: [
+    ["node", "parity/run.mjs", "--kind", "patch", "--cases", "1000"],
+    ["blood", "test", "hemoterm.parity", "-k", "crash"],
+    ["blood", "test", "hemoterm.tx", "hemoterm.session"],
+  ],
+  session: [
+    ["node", "parity/run.mjs", "--kind", "session", "--cases", "200"],
+    ["blood", "test", "hemoterm.parity", "-k", "crash"],
+    ["blood", "test", "hemoterm.session"],
+  ],
 };
 // A change here can blind a gate, so it runs the mutants of every area.
 const SHARED = ["parity", "spec", ".github"];

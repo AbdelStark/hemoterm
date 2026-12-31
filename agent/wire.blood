@@ -96,3 +96,25 @@ priv fn wire_error(c: std.json.Cursor) -> LlmError fails { std.json.Bad } {
         _ => .BadRequest,
     }
 }
+
+/// The meaning of a reply whose status is not 200. `body` can be cut, and then only the status counts.
+/// `should_retry` is the header `x-should-retry`.
+pub fn status_error(status: u16, body: [u8], should_retry: Option<str>) -> LlmError {
+    let said: Option<LlmError> = try { wire_error(std.json.Cursor.new(checked_json(body)?).field("error")?)? }
+    let mapped = match status {
+        401 | 403 => return .Auth,
+        402 => return .Quota,
+        429 => if said is .Some(.Quota) { return .Quota } else { LlmError.RateLimited },
+        408 | 409 => LlmError.Overloaded,
+        s if s >= 500 => LlmError.Overloaded,
+        _ => return if said is .Some(.ContextTooLong) { .ContextTooLong } else { .BadRequest },
+    }
+    if should_retry != Option.Some("false") { return mapped }
+    if status == 429 { .Quota } else { .BadRequest }
+}
+
+/// The bytes, if they are JSON.
+priv fn checked_json(bytes: [u8]) -> [u8] from { bytes } fails { std.json.Bad } {
+    let _ = std.json.Doc.parse_bytes(bytes)?
+    bytes
+}

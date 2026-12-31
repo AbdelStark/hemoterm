@@ -1,0 +1,331 @@
+namespace hemoterm.host
+
+/// What the test server does with one connection, after it has read the request.
+enum Act {
+    Say { text: str }
+    /// Says it, and then waits until the client closes.
+    Hold { text: str }
+    /// Sends events until the client closes.
+    Flood
+}
+
+/// What the server saw. `closed_at` is when the last client closed.
+struct Seen { requests: Vec<str>, sent: u64, closed_at: u64 }
+
+const LOCAL: std.sys.Ipv4Addr = std.sys.Ipv4Addr.from_bits(0x7f000001)
+const OPEN_HEAD: str = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n"
+const KEY: str = "sk-test-0123456789"
+
+/// A `messages` reply with one text.
+fn events(text: str) -> str { "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n${text_event(text)}data: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\ndata: {\"type\":\"message_stop\"}\n\n" }
+fn text_event(text: str) -> str { "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"$text\"}}\n\n" }
+/// A chunk. Its length needs four hexadecimal digits at most.
+fn piece(s: str) -> str {
+    let n = s.len()
+    "${std.text.join(["0123456789abcdef"[d..d + 1].clone() for d in [n / 4096, n / 256 % 16, n / 16 % 16, n % 16]], "")}\r\n$s\r\n"
+}
+fn full(s: str) -> str { "$OPEN_HEAD${piece(s)}0\r\n\r\n" }
+fn status(line: str, headers: str, body: str) -> str { "HTTP/1.1 $line\r\n${headers}content-length: ${body.len()}\r\n\r\n$body" }
+
+fn act_out(act: Act, peer: std.os.Fd, seen: std.sync.Shared<std.sync.Mutex<Seen>>) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        if std.sys.Net.recv_upto(peer, mut buf, 65536)? == 0 { break }
+        let text = std.text.from_utf8_lossy(buf.view_of())
+        let end = text.find("\r\n\r\n") catch { std.NotFound => continue }
+        let head = text[..end].lower()
+        let at = head.find("content-length: ") catch { std.NotFound => break }
+        let rest = head[at + 16..].clone()
+        let length = std.num.parse_u64(rest[..rest.find("\r\n") ?? rest.len()]) catch { std.Malformed { .. } | std.Overflow { .. } => break }
+        if text.len() >= end + 4 + length { break }
+    }
+    let request = std.text.from_utf8_lossy(buf.view_of())
+    std.sync.Shared.with_mutex(seen) { mut s => s.requests.push(request.clone()) }
+    match act {
+        .Say { text } => std.sys.Net.send(peer, std.bytes.of_str(text))?,
+        .Hold { text } => {
+            std.sys.Net.send(peer, std.bytes.of_str(text))?
+            let _ = std.sys.Net.recv_upto(peer, mut buf, 16) catch { std.sys.IoError { .. } => 0 }
+        }
+        .Flood => {
+            std.sys.Net.send(peer, std.bytes.of_str("$OPEN_HEAD${piece(events("a")[..200])}"))?
+            let some = std.bytes.of_str(piece(text_event("x".repeat(16000))))
+            loop {
+                std.sys.Net.send(peer, some) catch { std.sys.IoError { .. } => break }
+                std.sync.Shared.with_mutex(seen) { mut s => s.sent += some.len() }
+            }
+        }
+    }
+    let now = std.sys.Clock.now()
+    std.sync.Shared.with_mutex(seen) { mut s => s.closed_at = now }
+}
+
+fn serve_acts(listener: std.os.Fd, acts: Vec<Act>, seen: std.sync.Shared<std.sync.Mutex<Seen>>) needs { std.sys.Net, std.sys.Clock } {
+    for act in acts {
+        let peer = std.sys.Net.accept(listener) catch { std.sys.IoError { .. } => return }
+        let _ = try act_out(act, peer, seen)
+        std.sys.Net.close_quiet(move peer)
+    }
+}
+
+/// Runs `body` with connections to provider `p`, a server that performs `acts`.
+@inline
+fn with_server<R>(acts: Vec<Act>, wire: hemoterm.agent.Wire, timeout: http.ClientTimeout, body: (Connections, std.sys.Waker, std.sync.Shared<std.sync.Mutex<Seen>>) -> R) -> R needs { std.tasks.Tasks, std.sys.Net, std.sys.Clock, std.sys.Poll } fails { std.sys.IoError, std.Malformed, BaseUrlError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(LOCAL, 0), std.sys.ListenOptions { backlog: 8 })?
+    defer std.sys.Net.close_quiet(move listener)
+    let base = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/"
+    let provider = provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("P_KEY", KEY)])?) } { Provider.new("p", wire, base, Option.Some("P_KEY"))? }
+    let poller = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poller) ?? () }
+    let waker = std.sys.Poller.waker(mut poller, std.sys.Token { raw: 9 })?
+    defer waker.release()
+    let c = Connections.open([provider], timeout, "")
+    defer Connections.close(move c)
+    let seen = std.sync.Shared.new_mutex<Seen>(Seen { requests: [], sent: 0, closed_at: 0 })
+    defer std.sync.Shared.release_mutex(move seen)
+    scope {
+        let server = fork { serve_acts(listener, acts, seen) }
+        let r = body(c, waker, seen)
+        std.tasks.scope_token().cancel()
+        std.tasks.Task.join_ok(move server)
+        r
+    }
+}
+
+fn hello(provider: str) -> hemoterm.agent.ModelRequest {
+    hemoterm.agent.ModelRequest { model: hemoterm.agent.ModelRef { provider: provider.clone(), model: "m" }, system: "s", messages: [hemoterm.agent.Message { role: .User, parts: [.Text { text: "hi" }] }], tools: [], max_output: 10 }
+}
+
+/// Ends early when the scope is cancelled.
+fn pause(ms: u64) needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(ms.to_i64())) ?? () }
+
+/// All events until the end, without `Pending`.
+fn all_events(id: u64) -> Vec<hemoterm.agent.StreamEvent> needs { hemoterm.agent.LlmStream, std.tasks.Tasks } {
+    let out: Vec<hemoterm.agent.StreamEvent> = []
+    for _ in 0u64..20000 {
+        let e = hemoterm.agent.LlmStream.poll(id)
+        if e is .Pending {
+            pause(1)
+            continue
+        }
+        let last = e is .Done { .. } | .Failed { .. }
+        out.push(e)
+        if last { break }
+    }
+    out
+}
+
+/// The events of one request. If it is refused at once, that is the only event.
+fn ask() -> Vec<hemoterm.agent.StreamEvent> needs { hemoterm.agent.LlmStream, std.tasks.Tasks } {
+    all_events(hemoterm.agent.LlmStream.open(hello("p")) catch { error => return [.Failed { error, retry_after_ms: .None }] })
+}
+
+fn saw(seen: std.sync.Shared<std.sync.Mutex<Seen>>) -> Seen { std.sync.Shared.with_mutex(seen) { mut s => s.clone() } }
+
+/// Waits up to 5 seconds until the server saw the client close.
+fn wait_closed(seen: std.sync.Shared<std.sync.Mutex<Seen>>) -> u64 needs { std.tasks.Tasks } {
+    for _ in 0u64..5000 {
+        if saw(seen).closed_at > 0 { break }
+        pause(1)
+    }
+    saw(seen).closed_at
+}
+
+test "http: replies arrive in both formats, and the request has the key" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.DnsLookup } {
+        let want: Vec<hemoterm.agent.StreamEvent> = [.Usage { input: 3, output: 1 }, .Text { delta: "Hi" }, .PartEnd, .Usage { input: 3, output: 2 }, .Done { stop: .EndTurn }]
+        with_server([.Say { text: full(events("Hi")) }, .Say { text: full(events("Hi")) }], .Messages, HTTP_TIMEOUT) { c, waker, seen =>
+            c.run(waker) { provide { Http(c) } {
+                for _ in 0u64..2 { assert ask() == want }
+                assert hemoterm.agent.LlmStream.poll(1) == .Failed { error: .Cancelled, retry_after_ms: .None }
+                hemoterm.agent.LlmStream.cancel(1)
+            } }
+            assert c.take_note() is .None
+            let first = saw(seen).requests[0].clone()
+            assert first.starts_with("POST /v1/messages HTTP/1.1\r\n") && first.contains("x-api-key: $KEY\r\n") && first.contains("anthropic-version: ${hemoterm.agent.MESSAGES_VERSION}\r\n") && !first.contains("Bearer")
+            assert first.ends_with("\r\n\r\n${hemoterm.agent.Wire.Messages.body(hello("p")) catch { std.json.Bad { .. } => "?" }}")
+        }?
+        let chat = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+        with_server([.Say { text: full(chat) }], .Chat, HTTP_TIMEOUT) { c, waker, seen =>
+            c.run(waker) { provide { Http(c) } { assert ask() == [.Text { delta: "Hi" }, .Done { stop: .EndTurn }] } }
+            let first = saw(seen).requests[0].clone()
+            assert first.starts_with("POST /chat/completions HTTP/1.1\r\n") && first.contains("authorization: Bearer $KEY\r\n") && !first.contains("x-api-key")
+        }?
+    }
+}
+
+test "http: what each status means" {
+    let limit = "{\"error\":{\"type\":\"rate_limit_error\",\"details\":{\"error_code\":\"spend_limit_reached\"}}}"
+    let cases: Vec<(str, str, str, hemoterm.agent.LlmError, Option<u32>)> = [
+        ("401 Unauthorized", "", "{\"error\":{\"message\":\"bad key $KEY\"}}", .Auth, .None), ("403 Forbidden", "x-should-retry: true\r\n", "", .Auth, .None), ("402 Payment Required", "", "", .Quota, .None),
+        ("408 Request Timeout", "", "", .Overloaded, .None), ("409 Conflict", "", "", .Overloaded, .None), ("429 Too Many Requests", "", "", .RateLimited, .None),
+        ("429 Too Many Requests", "retry-after: 7\r\n", "", .RateLimited, Option.Some(7000)), ("429 Too Many Requests", "Retry-After: 99999999999\r\n", "x", .RateLimited, Option.Some(3600000)),
+        ("429 Too Many Requests", "retry-after: Fri, 31 Dec 2027 23:59:59 GMT\r\n", "", .RateLimited, .None), ("429 Too Many Requests", "", limit, .Quota, .None), ("429 Too Many Requests", "x-should-retry: false\r\n", "", .Quota, .None),
+        ("529 Overloaded", "", "", .Overloaded, .None), ("500 Error", "x-should-retry: true\r\n", "", .Overloaded, .None), ("503 Unavailable", "x-should-retry: false\r\n", "", .BadRequest, .None),
+        ("302 Found", "location: http://127.0.0.1:1/\r\n", "", .BadRequest, .None), ("400 Bad Request", "", "{\"error\":{\"code\":\"context_length_exceeded\"}}", .ContextTooLong, .None), ("404 Not Found", "", "{\"error\":{\"type\":\"overloaded_error\"}}", .BadRequest, .None),
+        ("201 Created", "", "", .BadRequest, .None), ("500 Error", "", "é".repeat(2000), .Overloaded, .None),
+    ]
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.DnsLookup } {
+        let acts: Vec<Act> = [.Say { text: status(c.0, c.1, c.2) } for c in cases]
+        with_server(acts, .Messages, HTTP_TIMEOUT) { c, waker, seen =>
+            c.run(waker) { provide { Http(c) } {
+                for x in cases {
+                    assert ask() == [.Failed { error: x.3, retry_after_ms: x.4 }]
+                    let note = c.take_note() ?? ""
+                    assert note.starts_with("The server answered with status ${x.0[..3]}.") && !note.contains(KEY) && note.len() <= MAX_NOTE_BYTES
+                    assert x.0 != "401 Unauthorized" || note.contains("bad key [key]")
+                }
+            } }
+            assert saw(seen).requests.len() == cases.len()
+        }?
+    }
+}
+
+test "http: a stall, a cut reply and a server that is gone" {
+    let short = http.ClientTimeout { connect_ms: 300, headers_ms: 300, total_ms: 0, idle_ms: 300 }
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.DnsLookup } {
+        with_server([.Hold { text: "" }, .Hold { text: OPEN_HEAD }, .Say { text: OPEN_HEAD }, .Say { text: "$OPEN_HEAD${piece(events("a")[..300])}" }, .Say { text: full("data: x\n\n") }, .Say { text: full(text_event("a")) }, .Say { text: full("") }, .Say { text: "SSH-2.0\r\n\r\n" }], .Messages, short) { c, waker, seen =>
+            c.run(waker) { provide { Http(c) } {
+                for want in [hemoterm.agent.LlmError.Timeout, hemoterm.agent.LlmError.Timeout, hemoterm.agent.LlmError.Transport, hemoterm.agent.LlmError.Transport, hemoterm.agent.LlmError.Protocol, hemoterm.agent.LlmError.Protocol, hemoterm.agent.LlmError.Protocol, hemoterm.agent.LlmError.Protocol] {
+                    let got = ask()
+                    assert got[got.len() - 1] == .Failed { error: want, retry_after_ms: .None }
+                }
+                // The server has ended.
+                assert ask() == [.Failed { error: .Timeout, retry_after_ms: .None }]
+            } }
+            assert saw(seen).requests.len() == 8
+        }?
+    }
+}
+
+test "http: cancel closes the connection within a second" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.DnsLookup } {
+        for text in ["", OPEN_HEAD] {
+            with_server([.Hold { text: text.clone() }], .Messages, HTTP_TIMEOUT) { c, waker, seen =>
+                c.run(waker) { provide { Http(c) } {
+                    let id = hemoterm.agent.LlmStream.open(hello("p")) ?? 0
+                    while saw(seen).requests.is_empty() { assert hemoterm.agent.LlmStream.poll(id) is .Pending }
+                    pause(20)
+                    let from = std.sys.Clock.now()
+                    hemoterm.agent.LlmStream.cancel(id)
+                    let closed = wait_closed(seen)
+                    assert closed > from && closed - from < 1000000000
+                    assert hemoterm.agent.LlmStream.poll(id) == .Failed { error: .Cancelled, retry_after_ms: .None }
+                } }
+            }?
+        }
+    }
+}
+
+test "http: a slow reader stops the server, and cancel frees both" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.DnsLookup } {
+        with_server([.Flood], .Messages, HTTP_TIMEOUT) { c, waker, seen =>
+            c.run(waker) { provide { Http(c) } {
+                let id = hemoterm.agent.LlmStream.open(hello("p")) ?? 0
+                let before: u64 = 1
+                // Until nothing was sent for 200 ms.
+                while saw(seen).sent != before {
+                    before = saw(seen).sent
+                    pause(200)
+                }
+                assert before > 0 && before < 32 * 1024 * 1024
+                hemoterm.agent.LlmStream.cancel(id)
+                assert wait_closed(seen) > 0
+            } }
+        }?
+    }
+}
+
+/// `late` counts lookups that gave up after 5 seconds.
+@derive(Copy)
+struct GateState { calls: u64, open: bool, late: u64 }
+
+shareable service Gate {
+    fn state() -> GateState
+    fn open()
+}
+
+fn gate_drop(move gate: std.sync.Shared<std.sync.Mutex<GateState>>) { std.sync.Shared.release_mutex(move gate) }
+
+/// The first name lookup waits until the gate is open. The others do not wait.
+layer GatedLookup: http.HostLookup, Gate needs { std.tasks.Tasks } {
+    let gate: std.sync.Shared<std.sync.Mutex<GateState>> = std.sync.Shared.new_mutex<GateState>(GateState { calls: 0, open: false, late: 0 })
+    defer gate_drop(move gate)
+
+    fn state() -> GateState { std.sync.Shared.with_mutex(gate) { mut g => g } }
+    fn open() { std.sync.Shared.with_mutex(gate) { mut g => g.open = true } }
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        let call = std.sync.Shared.with_mutex(gate) { mut g => {
+            g.calls += 1
+            g.calls
+        } }
+        for _ in 0u64..5000 {
+            let open = std.sync.Shared.with_mutex(gate) { mut g => g.open }
+            if open || call > 1 { return [host.clone()] }
+            pause(1)
+        }
+        std.sync.Shared.with_mutex(gate) { mut g => g.late += 1 }
+        [host.clone()]
+    }
+}
+
+test "http: the main loop goes on during a slow connect, and a new stream does not wait" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        provide { GatedLookup, http.TlsNone } {
+            with_server([.Say { text: full(events("a")) }], .Messages, HTTP_TIMEOUT) { c, waker, seen =>
+                c.run(waker) { provide { Http(c) } {
+                    let first = hemoterm.agent.LlmStream.open(hello("p")) ?? 0
+                    while Gate.state().calls == 0 { assert hemoterm.agent.LlmStream.poll(first) is .Pending }
+                    for _ in 0u64..1000 { assert hemoterm.agent.LlmStream.poll(first) is .Pending }
+                    hemoterm.agent.LlmStream.cancel(first)
+                    assert ask().len() == 5
+                    Gate.open()
+                } }
+                assert saw(seen).requests.len() == 1
+            }?
+            assert Gate.state().late == 0
+        }
+    }
+}
+
+test "http: what is refused before a connection" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, http.TlsNone } {
+        std.test.with_temp_dir("hemoterm-http") { base =>
+            let poller = std.sys.Poll.open()?
+            defer { std.sys.Poll.close(mut poller) ?? () }
+            let waker = std.sys.Poller.waker(mut poller, std.sys.Token { raw: 9 })?
+            defer waker.release()
+            let mark = "$base/noted"
+            for (url, want) in [("http://example.com", BaseUrlError.NotSecure), ("http://10.0.0.1", BaseUrlError.NotSecure), ("http://127.evil.example", BaseUrlError.NotSecure), ("http://localhost.example", BaseUrlError.NotSecure), ("http://localhost@example.com", BaseUrlError.NotUrl), ("ftp://127.0.0.1", BaseUrlError.NotUrl), ("example.com", BaseUrlError.NotUrl), ("", BaseUrlError.NotUrl)] {
+                let made = try Provider.new("p", .Chat, url, .None)
+                assert made is .Err(e) && e == want
+            }
+            for url in ["http://localhost:1", "http://127.0.0.2/v1", "http://[::1]:8080", "https://10.0.0.1"] { let _ = Provider.new("p", .Chat, url, .None)? }
+            let env = std.sys.EnvMap.from([("EMPTY_KEY", ""), ("LINE_KEY", "a\nb: c")])?
+            let vars = ["NO_KEY", "EMPTY_KEY", "LINE_KEY"]
+            let providers = provide { std.sys.Env.Fixed(move env) } { [Provider.new("p", .Chat, "https://127.0.0.1:1", Option.Some(v.clone()))? for v in vars] }
+            for i in 0u64..vars.len() {
+                let c = Connections.open([providers[i].clone()], HTTP_TIMEOUT, mark)
+                c.run(waker) { provide { Http(c) } { assert ask() == [.Failed { error: .Config, retry_after_ms: .None }] } }
+                let note = c.take_note() ?? ""
+                assert note.contains(vars[i]) && !note.contains("b: c") && c.take_note() is .None
+                Connections.close(move c)
+            }
+            assert !std.sys.Fs.exists(mark)?
+            // The notice about TLS comes once, also in the next session.
+            for first in [true, false] {
+                let p = Provider.new("p", .Chat, "https://127.0.0.1:1", .None)?
+                let c = Connections.open([p], HTTP_TIMEOUT, mark)
+                c.run(waker) {
+                    provide { Http(c) } {
+                        for _ in 0u64..2 { assert ask() == [.Failed { error: .Transport, retry_after_ms: .None }] }
+                        let other = try hemoterm.agent.LlmStream.open(hello("q"))
+                        assert other == .Err(.Config)
+                    }
+                }
+                assert (c.take_note() == Option.Some(TLS_NOTE)) == first
+                Connections.close(move c)
+            }
+        }?
+    }
+}

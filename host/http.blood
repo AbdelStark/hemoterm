@@ -1,0 +1,264 @@
+namespace hemoterm.host
+
+/// How many streams can run at once. A cancelled one can still wait for a name lookup, which cannot be interrupted.
+priv const MAX_STREAMS: u64 = 4
+/// How many pieces of a reply can wait for `poll`. After that, the task stops reading.
+priv const MAX_WAITING: u64 = 16
+/// An error body longer than this is cut.
+priv const MAX_ERROR_BYTES: u64 = 65536
+priv const MAX_NOTE_BYTES: u64 = 500
+
+/// 10 seconds to connect, and 120 seconds without a byte. A reply as a whole has no limit.
+pub const HTTP_TIMEOUT: http.ClientTimeout = http.ClientTimeout { connect_ms: 10000, headers_ms: 120000, total_ms: 0, idle_ms: 120000 }
+
+pub const TLS_NOTE: str = "The TLS library of this build has not been audited, and its authors advise against production use. base_url can point to a local proxy that does TLS instead."
+
+/// A provider key. It has no `Show`, so that it does not get into a text by accident.
+pub struct ApiKey { priv value: str }
+
+/// Where a model runs. `key_env` is the variable with the key, or `None` for a server without keys. `clear` means `http` to this machine.
+pub struct Provider { priv name: str, priv wire: hemoterm.agent.Wire, priv base_url: str, priv clear: bool, priv key_env: Option<str>, priv key: Option<ApiKey> }
+
+/// `NotSecure` is `http` to another machine.
+@derive(Copy, Eq, Show) pub enum BaseUrlError { NotUrl, NotSecure }
+
+/// Reads the key from the environment. If it is not set, `open` says so.
+pub fn Provider.new(name: str, wire: hemoterm.agent.Wire, base_url: str, key_env: Option<str>) -> Provider needs { std.sys.Env } fails { BaseUrlError } {
+    let url = http.parse_url(base_url) catch { http.BadUrl { .. } => fail .NotUrl }
+    let clear = url.scheme is .Http
+    if clear && !is_loopback(url.host) { fail .NotSecure }
+    let key: Option<ApiKey> = .None
+    if key_env is .Some(var) {
+        if std.sys.Env.var(var) is .Some(value) { if !value.is_empty() { key = Option.Some(ApiKey { value }) } }
+    }
+    Provider { name: name.clone(), wire, base_url: base_url.clone(), clear, key_env: key_env.clone(), key }
+}
+
+/// The streams of `Http`, with the tasks' work.
+pub linear struct Connections { priv providers: Vec<Provider>, priv timeout: http.ClientTimeout, priv note_file: str, priv jobs: std.sync.Channel<Job>, priv state: std.sync.Shared<std.sync.Mutex<Streams>> }
+
+priv linear struct Streams { last: u64, open: Vec<Stream>, notes: Vec<str> }
+
+/// `ready` holds events that are parsed but not taken, from `next` on.
+priv linear struct Stream { id: u64, steps: std.sync.Channel<Step>, stop: std.tasks.CancelSource, parser: hemoterm.agent.WireParser, ready: Vec<hemoterm.agent.StreamEvent>, next: u64 }
+
+/// What a task needs for one stream.
+priv linear struct Job { request: http.ClientRequest, config: http.StreamConfig, key: str, steps: std.sync.Sink<Step>, stop: std.tasks.CancelSource }
+
+/// What a task tells `poll`. The channel is closed after the last one.
+priv enum Step { Bytes { bytes: Vec<u8> }, Failed { error: hemoterm.agent.LlmError, retry_after_ms: Option<u32>, note: str } }
+
+/// `note_file` is created when the notice about TLS was given, so that an installation gives it once.
+pub fn Connections.open(move providers: Vec<Provider>, timeout: http.ClientTimeout, note_file: str) -> Connections {
+    Connections { providers, timeout, note_file: note_file.clone(), jobs: std.sync.Channel.unbounded<Job>(), state: std.sync.Shared.new_mutex<Streams>(Streams { last: 0, open: [], notes: [] }) }
+}
+
+/// Ends every stream.
+pub fn Connections.close(move c: Connections) {
+    let Connections { jobs, state, .. } = move c
+    std.sync.Channel.close_drain(move jobs) { move job => job_drop(move job) }
+    std.sync.Shared.release_mutex_with(move state) { move s =>
+        let Streams { open, .. } = move s
+        std.Vec.drain_with(move open) { move stream => stream_drop(move stream) }
+    }
+}
+
+/// The oldest text for the user that was not taken yet: the notice about TLS, or what a server said about an error.
+pub fn Connections.take_note(c: Connections) -> Option<str> {
+    std.sync.Shared.with_mutex(c.state) { mut s => try { s.notes.remove(0)? } }
+}
+
+/// Runs `body`, with tasks that serve the streams of `c`. Each new piece of a reply wakes `waker`.
+/// At the end, a task that waits for a name lookup or a connection is waited for.
+/// Inline, because otherwise `body` could use only services that tasks can share.
+@inline
+pub fn Connections.run<R>(c: Connections, waker: std.sys.Waker, body: () -> R) -> R needs { std.tasks.Tasks, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let jobs = std.sync.Channel.with_receiver(c.jobs) { r => r.share() }
+    let result = scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for _ in 0u64..MAX_STREAMS { tasks.push(fork { serve(jobs, waker) }) }
+        let r = body()
+        std.tasks.scope_token().cancel()
+        std.Vec.drain_with(move tasks) { move t => std.tasks.Task.join_ok(move t) }
+        r
+    }
+    std.sync.Receiver.release(move jobs)
+    result
+}
+
+/// Streams from the providers of `c`.
+pub layer Http(c: view Connections): hemoterm.agent.LlmStream needs { std.sys.Fs } {
+    pub fn open(request: hemoterm.agent.ModelRequest) -> u64 fails { hemoterm.agent.LlmError } { stream_open(c, request)? }
+    pub fn poll(stream: u64) -> hemoterm.agent.StreamEvent { std.sync.Shared.with_mutex(c.state) { mut s => stream_poll(mut s, stream) } }
+    pub fn cancel(stream: u64) { std.sync.Shared.with_mutex(c.state) { mut s => stream_end(mut s, stream) } }
+}
+
+priv fn stream_open(c: Connections, r: hemoterm.agent.ModelRequest) -> u64 needs { std.sys.Fs } fails { hemoterm.agent.LlmError } {
+    let .Some(p) = c.providers.find { p => p.name == r.model.provider } else {
+        note(c, "There is no provider ${r.model.provider} in the configuration.")
+        fail .Config
+    }
+    if p.key_env is .Some(var) && p.key is .None {
+        note(c, "The variable $var is not set. Provider ${p.name} needs it for its key.")
+        fail .Config
+    }
+    let request = provider_request(p, r) catch {
+        std.json.Bad { .. } => fail .Protocol,
+        _ => {
+            note(c, "The key in ${p.key_env ?? ""} has characters that a header cannot have.")
+            fail .Config
+        }
+    }
+    if !p.clear { tls_note(c) }
+    let steps = std.sync.Channel.new<Step>(MAX_WAITING)
+    let stop = std.tasks.CancelSource.new()
+    let key = if p.key is .Some(k) { k.value.clone() } else { "" }
+    let config = http.StreamConfig { allow_http: p.clear, allow_private_ips: true }
+    let job = Job { request: request.with_timeout(c.timeout), config, key, steps: steps.sink(), stop: stop.share() }
+    let parser = hemoterm.agent.WireParser.new(p.wire)
+    let id = std.sync.Shared.with_mutex(c.state) { mut s =>
+        s.last += 1
+        s.open.push(Stream { id: s.last, steps: move steps, stop: move stop, parser, ready: [], next: 0 })
+        s.last
+    }
+    let sent = std.sync.Channel.send(c.jobs, move job)
+    // Not taken after `run` has ended. Then the stream ends too.
+    if move sent is .Err(back) { match move back { .Full { item } | .Closed { item } => job_drop(move item) } }
+    id
+}
+
+priv fn provider_request(p: Provider, r: hemoterm.agent.ModelRequest) -> http.ClientRequest fails { std.json.Bad, http.InvalidHeader } {
+    let base = p.base_url.strip_suffix("/") ?? p.base_url.clone()
+    let path = match p.wire { .Messages => "/v1/messages", .Chat => "/chat/completions" }
+    let q = http.ClientRequest.post("$base$path").with_json_body(p.wire.body(r)?).with_header("accept", "text/event-stream")?
+    if p.wire is .Messages { q = q.with_header("anthropic-version", hemoterm.agent.MESSAGES_VERSION)? }
+    if p.key is .Some(k) {
+        q = match p.wire { .Messages => q.with_header("x-api-key", k.value)?, .Chat => q.with_header("authorization", "Bearer ${k.value}")? }
+    }
+    q
+}
+
+priv fn is_loopback(host: str) -> bool { host == "localhost" || host == "[::1]" || host == "::1" || (host.starts_with("127.") && http.parse_ip(host) is .Some(_)) }
+
+priv fn note(c: Connections, text: str) { std.sync.Shared.with_mutex(c.state) { mut s => s.notes.push(text.clone()) } }
+
+priv fn tls_note(c: Connections) needs { std.sys.Fs } {
+    // If the file cannot be written, the notice comes again. That is better than none.
+    if std.sys.Fs.exists(c.note_file) ?? false { return }
+    if !c.providers.is_empty() { note(c, TLS_NOTE) }
+    std.sys.Fs.write(c.note_file, []) ?? ()
+}
+
+/// The next event. Parses at most one piece of the reply, so it never takes long.
+priv fn stream_poll(mut s: Streams, id: u64) -> hemoterm.agent.StreamEvent {
+    let .Some(i) = s.open.find_index { x => x.id == id } else { return .Failed { error: .Cancelled, retry_after_ms: .None } }
+    if s.open[i].next == s.open[i].ready.len() {
+        let events: Vec<hemoterm.agent.StreamEvent> = []
+        match s.open[i].steps.try_recv() {
+            .Ok(.Bytes { bytes }) => s.open[i].parser.feed(bytes, mut events),
+            .Ok(.Failed { error, retry_after_ms, note }) => {
+                if !note.is_empty() { s.notes.push(note) }
+                events.push(.Failed { error, retry_after_ms })
+            }
+            .Err(.Empty) => return .Pending,
+            .Err(.Closed) => s.open[i].parser.end(mut events),
+        }
+        s.open[i].ready = events
+        s.open[i].next = 0
+        if s.open[i].ready.is_empty() { return .Pending }
+    }
+    let e = s.open[i].ready[s.open[i].next].clone()
+    s.open[i].next += 1
+    if e is .Done { .. } | .Failed { .. } { stream_end(mut s, id) }
+    e
+}
+
+priv fn stream_end(mut s: Streams, id: u64) {
+    let .Some(i) = s.open.find_index { x => x.id == id } else { return }
+    stream_drop(s.open.swap_remove(i) catch { std.NotFound => return })
+}
+
+/// Stops the task of the stream, also if it waits for room in the channel.
+priv fn stream_drop(move x: Stream) {
+    let Stream { steps, stop, .. } = move x
+    stop.cancel()
+    std.sync.Channel.release(move steps)
+    std.tasks.CancelSource.close(move stop)
+}
+
+priv fn job_drop(move job: Job) {
+    let Job { steps, stop, .. } = move job
+    std.sync.Sink.release(move steps)
+    std.tasks.CancelSource.close(move stop)
+}
+
+/// A task. Serves one stream after the other until the scope is cancelled.
+priv fn serve(jobs: std.sync.Receiver<Job>, waker: std.sys.Waker) needs { std.tasks.Tasks, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => return }
+        read_reply(job, waker) catch { e => {
+            let (error, said) = client_error(e)
+            let _ = job.steps.send(Step.Failed { error, retry_after_ms: .None, note: clean_note(said, job.key) })
+        } }
+        // Closes the channel, which `poll` sees as the end.
+        job_drop(move job)
+        waker.wake()
+    }
+}
+
+/// Sends the reply to `poll`, piece by piece. Returns early if nobody wants it any more.
+priv fn read_reply(job: Job, waker: std.sys.Waker) needs { std.tasks.Tasks, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { http.ClientError } {
+    let stop = job.stop.token()
+    let s = http.HttpStream.open_with_cancel(job.request, job.config, stop)?
+    let result = try {
+        if s.status() == 200 {
+            while s.next_chunk_with_cancel(stop)? is .Some(bytes) {
+                // Fails only after `cancel`, which the next read sees.
+                let _ = job.steps.send(Step.Bytes { bytes })
+                waker.wake()
+            }
+        } else {
+            let _ = job.steps.send(error_reply(mut s, job, stop))
+        }
+    }
+    http.HttpStream.close(move s)
+    result?
+}
+
+/// What a reply that is not 200 means. A redirect is not followed, because the key could go elsewhere.
+priv fn error_reply(mut s: http.HttpStream, job: Job, stop: std.tasks.CancelToken) -> Step needs { std.tasks.Tasks, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let body: Vec<u8> = []
+    while body.len() < MAX_ERROR_BYTES {
+        // What came so far is enough.
+        let more = s.next_chunk_with_cancel(stop) catch { http.ClientError.Request { .. } | http.ClientError.Response { .. } => break }
+        if more is .Some(bytes) { body.append_move(move bytes) } else { break }
+    }
+    let seconds: Option<u64> = if s.header("retry-after") is .Some(v) { try { std.num.parse_u64(v)? } } else { .None }
+    Step.Failed {
+        error: hemoterm.agent.status_error(s.status(), body, s.header("x-should-retry")),
+        retry_after_ms: seconds.map { move n => (std.num.min(n, 3600) * 1000).to_u32() },
+        note: clean_note("The server answered with status ${s.status()}. ${std.text.from_utf8_lossy(body)}", job.key),
+    }
+}
+
+/// Text from outside, for the user: without the key, and short.
+priv fn clean_note(text: str, key: str) -> str {
+    let safe = if key.is_empty() { text.clone() } else { text.replace(key, "[key]") }
+    safe[..safe.floor_char_boundary(MAX_NOTE_BYTES)].clone()
+}
+
+/// The error, and a text for the user.
+priv fn client_error(e: http.ClientError) -> (hemoterm.agent.LlmError, str) {
+    match e {
+        .Request { kind, .. } => {
+            let error = match kind {
+                .Timeout { .. } => hemoterm.agent.LlmError.Timeout,
+                .Cancelled => hemoterm.agent.LlmError.Cancelled,
+                .InvalidUrl { .. } | .InvalidHeader { .. } | .Insecure => hemoterm.agent.LlmError.Config,
+                _ => hemoterm.agent.LlmError.Transport,
+            }
+            (error, "No answer from the server: $kind")
+        }
+        .Response { kind, .. } => (.Protocol, "The answer of the server cannot be read: $kind"),
+    }
+}

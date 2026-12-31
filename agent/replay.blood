@@ -51,8 +51,10 @@ priv fn replay_open(mut s: ScriptedModel, request: ModelRequest) -> u64 fails { 
         if last_tool(request) != Option.Some(tool.clone()) { fail .Protocol }
     }
     let events: Vec<StreamEvent> = []
-    for p in s.replies[n].parts.clone() {
-        match p {
+    let parts = s.replies[n].parts.clone()
+    for i in 0u64..parts.len() {
+        if i > 0 && parts[i] is .Text { .. } && parts[i - 1] is .Text { .. } { events.push(StreamEvent.PartEnd) }
+        match parts[i] {
             .Text { text } => for (delta, pending) in cut(mut s, text) {
                 for _ in 0u64..pending { events.push(StreamEvent.Pending) }
                 events.push(StreamEvent.Text { delta: delta.clone() })

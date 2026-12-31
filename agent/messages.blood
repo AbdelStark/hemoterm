@@ -1,0 +1,204 @@
+namespace hemoterm.agent
+
+/// The version of the format that this file reads and writes. Raise it only together with the fixtures.
+pub const MESSAGES_VERSION: str = "2026-10-21"
+priv const MESSAGES: str = "messages"
+
+/// The body of a request in the `messages` format. The same request always gives the same bytes.
+pub fn messages_body(r: ModelRequest) -> str fails { std.json.Bad } {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("model", r.model.model)
+        w.field_u64("max_tokens", r.max_output.to_u64())
+        w.field_bool("stream", true)
+        w.field_str("system", r.system)
+        w.field_array("tools") { mut w =>
+            for t in r.tools {
+                w.object { mut w =>
+                    w.field_str("name", t.name)
+                    w.field_str("description", t.description)
+                    w.field_raw("input_schema", t.input_schema)?
+                }
+            }
+        }
+        w.field_array("messages") { mut w =>
+            for m in r.messages {
+                // Without the parts of another format, nothing may be left.
+                if (m.parts.all { p => p is .Opaque { wire, .. } && wire != MESSAGES }) { continue }
+                w.object { mut w =>
+                    w.field_str("role", match m.role { .User => "user", .Assistant => "assistant" })
+                    w.field_array("content") { mut w => for p in m.parts { messages_part(mut w, p)? } }
+                }
+            }
+        }
+    }
+    w.finish()
+}
+
+priv fn messages_part(mut w: std.json.Writer, p: Part) fails { std.json.Bad } {
+    match p {
+        .Opaque { wire, json } => if wire == MESSAGES { w.raw(json)? },
+        .Text { text } => w.object { mut w =>
+            w.field_str("type", "text")
+            w.field_str("text", text)
+        },
+        .ToolCall { id, name, args_json } => w.object { mut w =>
+            w.field_str("type", "tool_use")
+            w.field_str("id", id)
+            w.field_str("name", name)
+            w.field_raw("input", if is_object(args_json) { args_json } else { "{}" })?
+        },
+        .ToolResult { id, text, is_error } => w.object { mut w =>
+            w.field_str("type", "tool_result")
+            w.field_str("tool_use_id", id)
+            w.field_str("content", text)
+            w.field_bool("is_error", is_error)
+        },
+    }
+}
+
+/// The arguments of a call that was cut off are no object.
+priv fn is_object(json: str) -> bool {
+    let bytes = std.bytes.of_str(json)
+    let whole = try std.json.Doc.parse_bytes(bytes)
+    whole is .Ok(_) && (try std.json.Cursor.new(bytes).kind()) == Result.Ok(std.json.Kind.Object)
+}
+
+/// The content block of a `messages` reply that is open.
+priv enum OpenBlock {
+    None
+    Text { index: u64, any: bool }
+    Call { index: u64 }
+    /// `start` is the block as it was opened.
+    Thinking { index: u64, start: str, text: str, signature: str }
+    /// Arrives whole.
+    Redacted { index: u64, json: str }
+    /// A kind that hemoterm does not know.
+    Other { index: u64 }
+}
+
+priv fn messages_event(mut p: WireParser, data: [u8], mut out: Vec<StreamEvent>) fails { std.json.Bad, LlmError } {
+    let _ = std.json.Doc.parse_bytes(data)?
+    let c = std.json.Cursor.new(data)
+    match c.field("type")?.as_str()? {
+        "message_start" => messages_usage(mut p, c.field("message")?, mut out)?,
+        "content_block_start" => {
+            // A block that is still open is the last one.
+            if !(p.block is .None) { fail .Protocol }
+            p.block = messages_open(c.field("index")?.as_u64()?, c.field("content_block")?, mut out)?
+        }
+        "content_block_delta" => messages_delta(mut p, c.field("index")?.as_u64()?, c.field("delta")?, mut out)?,
+        "content_block_stop" => {
+            let index = c.field("index")?.as_u64()?
+            if p.block.index() != Option.Some(index) { fail .Protocol }
+            messages_close(std.mem.replace(mut p.block, OpenBlock.None), mut out)?
+        }
+        "message_delta" => {
+            if c.field("delta")?.opt_str("stop_reason")? is .Some(reason) { p.stop = Option.Some(messages_stop(reason)) }
+            messages_usage(mut p, c, mut out)?
+        }
+        "message_stop" => {
+            let .Some(stop) = p.stop else { fail .Protocol }
+            // Only a call can stay open. Reasoning without its end is worth nothing.
+            if p.block is .Call { .. } { out.push(StreamEvent.PartEnd) }
+            p.ended = true
+            out.push(StreamEvent.Done { stop })
+        }
+        "error" => wire_fail(mut p, wire_error(c.field("error")?)?, mut out),
+        // Also `ping`.
+        _ => {}
+    }
+}
+
+priv fn OpenBlock.index(b: OpenBlock) -> Option<u64> {
+    match b {
+        .None => .None,
+        .Text { index, .. } | .Call { index } | .Thinking { index, .. } | .Redacted { index, .. } | .Other { index } => Option.Some(index),
+    }
+}
+
+priv fn messages_open(index: u64, c: std.json.Cursor, mut out: Vec<StreamEvent>) -> OpenBlock fails { std.json.Bad } {
+    match c.field("type")?.as_str()? {
+        "text" => {
+            let text = c.str_or("text", "")?
+            let any = !text.is_empty()
+            if any { out.push(StreamEvent.Text { delta: text }) }
+            OpenBlock.Text { index, any }
+        }
+        "tool_use" => {
+            out.push(StreamEvent.ToolStart { id: c.field("id")?.as_str()?, name: c.field("name")?.as_str()? })
+            OpenBlock.Call { index }
+        }
+        "thinking" => OpenBlock.Thinking { index, start: std.text.from_utf8_lossy(c.raw()?), text: c.str_or("thinking", "")?, signature: c.str_or("signature", "")? },
+        "redacted_thinking" => OpenBlock.Redacted { index, json: std.text.from_utf8_lossy(c.raw()?) },
+        _ => OpenBlock.Other { index },
+    }
+}
+
+priv fn messages_delta(mut p: WireParser, at: u64, c: std.json.Cursor, mut out: Vec<StreamEvent>) fails { std.json.Bad, LlmError } {
+    if p.block.index() != Option.Some(at) { fail .Protocol }
+    let kind = c.field("type")?.as_str()?
+    p.block = match std.mem.replace(mut p.block, OpenBlock.None) {
+        .Text { index, any } => if kind == "text_delta" {
+            let delta = c.field("text")?.as_str()?
+            let more = !delta.is_empty()
+            if more { out.push(StreamEvent.Text { delta }) }
+            OpenBlock.Text { index, any: any || more }
+        } else { OpenBlock.Text { index, any } },
+        .Call { index } => {
+            if kind == "input_json_delta" { out.push(StreamEvent.ToolArgs { delta: c.field("partial_json")?.as_str()? }) }
+            OpenBlock.Call { index }
+        }
+        .Thinking { index, start, text, signature } => {
+            if kind == "thinking_delta" { text.push(c.field("thinking")?.as_str()?) }
+            if kind == "signature_delta" { signature = c.field("signature")?.as_str()? }
+            OpenBlock.Thinking { index, start, text, signature }
+        }
+        other => other,
+    }
+}
+
+priv fn messages_close(move b: OpenBlock, mut out: Vec<StreamEvent>) fails { std.json.Bad } {
+    match move b {
+        .Text { any, .. } => if any { out.push(StreamEvent.PartEnd) },
+        .Call { .. } => out.push(StreamEvent.PartEnd),
+        .Thinking { start, text, signature, .. } => {
+            let w = std.json.Writer.new()
+            w.object { mut w =>
+                let c = std.json.Cursor.new(std.bytes.of_str(start))
+                while c.next_field()? is .Some(f) {
+                    let name = std.json.key_str(f.key_raw)?
+                    if name != "thinking" && name != "signature" { w.field_raw(name, std.text.from_utf8_lossy(f.value.raw()?))? }
+                }
+                w.field_str("thinking", text)
+                w.field_str("signature", signature)
+            }
+            out.push(StreamEvent.Opaque { wire: MESSAGES, json: w.finish() })
+        }
+        .Redacted { json, .. } => out.push(StreamEvent.Opaque { wire: MESSAGES, json }),
+        .Other { .. } | .None => {}
+    }
+}
+
+/// Totals so far. A field that is missing keeps its last value.
+priv fn messages_usage(mut p: WireParser, c: std.json.Cursor, mut out: Vec<StreamEvent>) fails { std.json.Bad } {
+    let .Some(u) = c.opt_field("usage")? else { return }
+    if u.opt_u64("input_tokens")? is .Some(n) {
+        p.input = 0
+        // A hostile number must not overflow the sum.
+        for part in [n, u.u64_or("cache_creation_input_tokens", 0)?, u.u64_or("cache_read_input_tokens", 0)?] { p.input += std.num.min(part, 1 << 40) }
+    }
+    if u.opt_u64("output_tokens")? is .Some(n) { p.output = n }
+    out.push(StreamEvent.Usage { input: p.input, output: p.output })
+}
+
+priv fn messages_stop(reason: str) -> StopReason {
+    match reason {
+        "end_turn" | "stop_sequence" => .EndTurn,
+        "tool_use" => .ToolUse,
+        "max_tokens" => .MaxTokens,
+        "model_context_window_exceeded" => .ContextFull,
+        "refusal" => .Refused,
+        _ => .Other,
+    }
+}

@@ -1,0 +1,216 @@
+namespace hemoterm.agent
+
+/// One event as the documentation shows it.
+fn sse(name: str, data: str) -> str { "event: $name\ndata: $data\n\n" }
+
+fn msg_start(n: u64, block: str) -> str { sse("content_block_start", "{\"type\":\"content_block_start\",\"index\":$n,\"content_block\":$block}") }
+fn msg_delta(n: u64, d: str) -> str { sse("content_block_delta", "{\"type\":\"content_block_delta\",\"index\":$n,\"delta\":$d}") }
+fn msg_stop(n: u64) -> str { sse("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":$n}") }
+fn msg_begin() -> str { sse("message_start", "{\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"m\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":25,\"cache_creation_input_tokens\":4,\"cache_read_input_tokens\":300,\"output_tokens\":1}}}") }
+fn msg_finish(reason: str) -> str { std.text.join([sse("message_delta", "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"$reason\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":15}}"), sse("message_stop", "{\"type\":\"message_stop\"}")], "") }
+fn msg_failure(error: str) -> str { sse("error", "{\"type\":\"error\",\"error\":$error}") }
+
+const TEXT_BLOCK: str = "{\"type\":\"text\",\"text\":\"\"}"
+const PING: str = "event: ping\ndata: {\"type\": \"ping\"}\n\n"
+const THINKING: str = "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}"
+
+fn msg_text(n: u64, s: str) -> str { std.text.join([msg_start(n, TEXT_BLOCK), msg_delta(n, "{\"type\":\"text_delta\",\"text\":\"$s\"}"), msg_stop(n)], "") }
+fn msg_call(n: u64, id: str) -> str { msg_start(n, "{\"type\":\"tool_use\",\"id\":\"$id\",\"name\":\"read\",\"input\":{}}") }
+fn msg_args(n: u64, json: str) -> str { msg_delta(n, "{\"type\":\"input_json_delta\",\"partial_json\":\"$json\"}") }
+
+/// The events of a stream that is cut at `cuts`, with the end of the connection.
+fn msg_parsed(bytes: [u8], cuts: Vec<u64>) -> Vec<StreamEvent> {
+    let p = WireParser.new()
+    let out: Vec<StreamEvent> = []
+    let from: u64 = 0
+    for c in cuts {
+        p.feed(bytes[from..c], mut out)
+        from = c
+    }
+    p.feed(bytes[from..], mut out)
+    p.end(mut out)
+    out
+}
+
+fn msg_whole(s: str) -> Vec<StreamEvent> { msg_parsed(std.bytes.of_str(s), []) }
+
+fn msg_failed(error: LlmError) -> StreamEvent { StreamEvent.Failed { error, retry_after_ms: .None } }
+
+/// Checks that the events do not depend on how the bytes arrive.
+fn check_stream(s: str, want: Vec<StreamEvent>) {
+    let bytes = std.bytes.of_str(s)
+    assert msg_whole(s) == want
+    assert msg_parsed(bytes, [i for i in 1u64..bytes.len()]) == want
+    for seed in 0u64..100 {
+        let cuts: Vec<u64> = []
+        let at: u64 = 0
+        while true {
+            at += 1 + hemoterm.tx.draw_below(hemoterm.tx.draw(seed, 1, at), 90)
+            if at >= bytes.len() { break }
+            cuts.push(at)
+        }
+        assert msg_parsed(bytes, cuts) == want
+    }
+}
+
+test "messages: text, two calls and usage" {
+    let s = std.text.join([msg_begin(), PING, msg_start(0, TEXT_BLOCK), msg_delta(0, "{\"type\":\"text_delta\",\"text\":\"Okay\"}"), msg_delta(0, "{\"type\":\"text_delta\",\"text\":\", l\u{F6}ok \\ud83d\\ude00\"}"), msg_stop(0), msg_call(1, "a"), msg_args(1, ""), msg_args(1, "{\\\"path\\\":"), msg_args(1, " \\\"a\\\"}"), msg_stop(1), msg_call(2, "b"), msg_stop(2), msg_finish("tool_use")], "")
+    let want: Vec<StreamEvent> = [
+        .Usage { input: 329, output: 1 }, .Text { delta: "Okay" }, .Text { delta: ", l\u{F6}ok \u{1F600}" }, .PartEnd,
+        .ToolStart { id: "a", name: "read" }, .ToolArgs { delta: "" }, .ToolArgs { delta: "{\"path\":" }, .ToolArgs { delta: " \"a\"}" }, .PartEnd,
+        .ToolStart { id: "b", name: "read" }, .PartEnd, .Usage { input: 329, output: 15 }, .Done { stop: .ToolUse },
+    ]
+    check_stream(s, want)
+    let r = collect(msg_whole(s).view_of())?
+    assert r.parts == [Part.Text { text: "Okay, l\u{F6}ok \u{1F600}" }, Part.ToolCall { id: "a", name: "read", args_json: "{\"path\": \"a\"}" }, Part.ToolCall { id: "b", name: "read", args_json: "" }]
+}
+
+test "messages: reasoning comes back unchanged, also without text" {
+    let redacted = "{\"type\":\"redacted_thinking\", \"data\":\"Em+/=\\u00e9\"}"
+    let s = std.text.join([msg_begin(), msg_start(0, THINKING), msg_delta(0, "{\"type\":\"thinking_delta\",\"thinking\":\"\"}"), msg_delta(0, "{\"type\":\"signature_delta\",\"signature\":\"EqQB+/==\"}"), msg_stop(0), msg_start(1, redacted), msg_delta(1, "{\"type\":\"thinking_delta\",\"thinking\":\"\",\"estimated_tokens\":150}"), msg_stop(1), msg_start(2, "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\",\"new\":[1, 2]}"), msg_delta(2, "{\"type\":\"thinking_delta\",\"thinking\":\"a\\n\"}"), msg_delta(2, "{\"type\":\"thinking_delta\",\"thinking\":\"\\\"b\\\"\"}"), msg_delta(2, "{\"type\":\"signature_delta\",\"signature\":\"Zz\"}"), msg_stop(2), msg_text(3, "x"), msg_text(4, "y"), msg_finish("end_turn")], "")
+    let opaque = ["{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"EqQB+/==\"}", redacted.clone(), "{\"type\":\"thinking\",\"new\":[1, 2],\"thinking\":\"a\\n\\\"b\\\"\",\"signature\":\"Zz\"}"]
+    let want: Vec<StreamEvent> = [.Usage { input: 329, output: 1 }]
+    for json in opaque { want.push(StreamEvent.Opaque { wire: "messages", json: json.clone() }) }
+    for t in ["x", "y"] {
+        want.push(StreamEvent.Text { delta: t.clone() })
+        want.push(StreamEvent.PartEnd)
+    }
+    want.push(StreamEvent.Usage { input: 329, output: 15 })
+    want.push(StreamEvent.Done { stop: .EndTurn })
+    check_stream(s, want)
+    // Through the session and into the next request.
+    let r = base_request("m", 0)
+    if collect(msg_whole(s).view_of())?.body(r.model, r.epoch()) is .Assistant { json, .. } { r.messages.push(Message { role: Role.Assistant, parts: reply_parts(json)? }) }
+    let blocks = "${opaque[0]},$redacted,${opaque[2]},{\"type\":\"text\",\"text\":\"x\"},{\"type\":\"text\",\"text\":\"y\"}"
+    assert messages_body(r)?.ends_with("\"messages\":[{\"role\":\"assistant\",\"content\":[$blocks]}]}")
+}
+
+test "messages: every stop reason" {
+    for (reason, want) in [("end_turn", StopReason.EndTurn), ("stop_sequence", StopReason.EndTurn), ("tool_use", StopReason.ToolUse), ("max_tokens", StopReason.MaxTokens), ("model_context_window_exceeded", StopReason.ContextFull), ("refusal", StopReason.Refused), ("pause_turn", StopReason.Other), ("schema_enforcement_failed", StopReason.Other), ("new", StopReason.Other)] {
+        check_stream(std.text.join([msg_begin(), msg_finish(reason)], ""), [.Usage { input: 329, output: 1 }, .Usage { input: 329, output: 15 }, .Done { stop: want }])
+    }
+}
+
+test "messages: a call that is never closed ends with the reply" {
+    let s = std.text.join([msg_begin(), msg_call(0, "a"), msg_args(0, "{\\\"pa"), msg_finish("max_tokens")], "")
+    let want: Vec<StreamEvent> = [.Usage { input: 329, output: 1 }, .ToolStart { id: "a", name: "read" }, .ToolArgs { delta: "{\"pa" }, .Usage { input: 329, output: 15 }, .PartEnd, .Done { stop: .MaxTokens }]
+    check_stream(s, want)
+}
+
+test "messages: what is not known is ignored" {
+    let s = std.text.join([": a comment\n\nid: 7\nretry: 1\n\n", msg_begin(), sse("new_event", "{\"type\":\"new_event\",\"index\":\"x\"}"), msg_start(0, "{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web\",\"input\":{}}"), msg_args(0, "{}"), msg_stop(0), msg_start(1, TEXT_BLOCK), msg_delta(1, "{\"type\":\"citations_delta\",\"citation\":{}}"), msg_stop(1), msg_call(2, "a"), msg_delta(2, "{\"type\":\"new_delta\"}"), msg_stop(2), msg_finish("end_turn"), msg_text(3, "late")], "")
+    check_stream(s, [.Usage { input: 329, output: 1 }, .ToolStart { id: "a", name: "read" }, .PartEnd, .Usage { input: 329, output: 15 }, .Done { stop: .EndTurn }])
+}
+
+test "messages: line ends and fields of server-sent events" {
+    let want: Vec<StreamEvent> = [.Text { delta: "a" }, .PartEnd, .Usage { input: 0, output: 15 }, .Done { stop: .EndTurn }]
+    let s = std.text.join([msg_text(0, "a"), msg_finish("end_turn")], "")
+    check_stream(s, want)
+    check_stream(s.replace("\n", "\r\n"), want)
+    check_stream(s.replace("\n", "\r"), want)
+    check_stream(s.replace("data: ", "data:"), want)
+    // Two data lines are one value with a line break.
+    check_stream(s.replace("\"type\":\"message_stop\"", "\"type\":\ndata: \"message_stop\""), want)
+    check_stream(s.replace("\"type\":\"message_stop\"", "\"type\":\ndata: \"message_stop\"").replace("\n", "\r\n"), want)
+}
+
+test "messages: errors inside a stream" {
+    for (error, want) in [
+        ("{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}", LlmError.Overloaded), ("{\"type\":\"api_error\",\"message\":\"\"}", LlmError.Overloaded), ("{\"type\":\"timeout_error\"}", LlmError.Overloaded),
+        ("{\"type\":\"rate_limit_error\",\"message\":\"\"}", LlmError.RateLimited), ("{\"type\":\"rate_limit_error\",\"details\":{\"error_code\":\"ramp_limit_exceeded\"}}", LlmError.RateLimited), ("{\"type\":\"rate_limit_error\",\"details\":{\"error_code\":\"enforced_spend_limit_reached\"}}", LlmError.Quota), ("{\"type\":\"rate_limit_error\",\"details\":null}", LlmError.RateLimited),
+        ("{\"type\":\"billing_error\"}", LlmError.Quota), ("{\"type\":\"authentication_error\"}", LlmError.Auth), ("{\"type\":\"permission_error\"}", LlmError.Auth),
+        ("{\"type\":\"invalid_request_error\",\"message\":\"overloaded_error spend_limit\"}", LlmError.BadRequest), ("{\"type\":\"new_error\"}", LlmError.BadRequest), ("{}", LlmError.BadRequest),
+    ] {
+        check_stream(std.text.join([msg_text(0, "a"), msg_failure(error), msg_finish("end_turn")], ""), [.Text { delta: "a" }, .PartEnd, msg_failed(want)])
+    }
+}
+
+test "messages: a broken stream is a Protocol error" {
+    let good = std.text.join([msg_text(0, "a"), msg_finish("end_turn")], "")
+    let end: Vec<StreamEvent> = [msg_failed(.Protocol)]
+    let open = msg_start(0, TEXT_BLOCK)
+    // What follows is fine, so the error comes from the event itself.
+    for s in [
+        "data: {}\n\n", "data: x\n\n", "data:\n\n", "data: {\"type\":1}\n\n", "data: {\"type\":\"ping\"\n\n", "data: {\"type\":\"ping\"} x\n\n", "data: {\"type\":\"ping\",\"a\":1\ndata: 2}\n\n", sse("message_stop", "{\"type\":\"message_stop\"}"),
+        msg_stop(0), msg_delta(0, "{\"type\":\"text_delta\",\"text\":\"a\"}"), msg_start(0, "{\"type\":\"tool_use\",\"id\":\"a\"}"), "$open${msg_start(1, TEXT_BLOCK)}", "$open${msg_stop(1)}", "$open${msg_delta(1, "{\"type\":\"text_delta\",\"text\":\"a\"}")}", "$open${msg_delta(0, "{\"type\":\"text_delta\"}")}", msg_failure("1"),
+    ] { check_stream("$s$good", end) }
+    // Cut anywhere.
+    for n in 0u64..good.len() {
+        let got = msg_parsed(std.bytes.of_str(good)[..n], [])
+        assert got[got.len() - 1] == msg_failed(.Protocol)
+    }
+    let bad = std.bytes.of_str("data: {\"type\":\"ping\",\"a\":\"")
+    bad.push(0xFF)
+    bad.push_bytes(std.bytes.of_str("\"}\n\n$good"))
+    assert msg_parsed(bad.view_of(), []) == end
+}
+
+test "messages: limits of an event and of a reply" {
+    let good = std.text.join([msg_text(0, "a"), msg_finish("end_turn")], "")
+    let x = "x".repeat(MAX_EVENT_BYTES / 2)
+    let ping = "data: {\"type\":\"ping\",\"a\":"
+    let end: Vec<StreamEvent> = [msg_failed(.Protocol)]
+    for long in ["$ping\"$x$x\"}\n\n$good", "$ping[\"$x\"\ndata: ,\"$x\"]}\n\n$good", "$x$x$x"] {
+        let p = WireParser.new()
+        let out: Vec<StreamEvent> = []
+        p.feed(std.bytes.of_str(long), mut out)
+        assert out == end
+    }
+    let fits = "$ping\"$x${x[40..]}\"}\n\n"
+    let p = WireParser.new()
+    let out: Vec<StreamEvent> = []
+    for _ in 0u64..16 { p.feed(std.bytes.of_str(fits), mut out) }
+    assert out.is_empty()
+    p.feed(std.bytes.of_str(fits), mut out)
+    assert out == end
+    // A number near the end of the range does not stop the program.
+    let max = "18446744073709551615"
+    let s = sse("message_delta", "{\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"input_tokens\":$max,\"cache_read_input_tokens\":$max,\"cache_creation_input_tokens\":$max,\"output_tokens\":$max}}")
+    assert msg_whole(s)[0] is .Usage { .. }
+}
+
+test "messages: values that arrive in the first event of a block, and several totals" {
+    let first = msg_start(0, "{\"type\":\"text\",\"text\":\"a\"}")
+    let empty = msg_delta(0, "{\"type\":\"text_delta\",\"text\":\"\"}")
+    let signed = msg_start(1, "{\"type\":\"thinking\",\"thinking\":\"t\",\"signature\":\"s\"}")
+    let more = sse("message_delta", "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":null},\"usage\":{\"input_tokens\":7}}")
+    let bare = sse("message_delta", "{\"type\":\"message_delta\",\"delta\":{}}")
+    let last = sse("message_stop", "{\"type\":\"message_stop\"}")
+    let reason = sse("message_delta", "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":3}}")
+    check_stream("$first$empty${msg_stop(0)}\n\n$signed${msg_stop(1)}$reason$more$bare$last", [
+        .Text { delta: "a" }, .PartEnd, .Opaque { wire: "messages", json: "{\"type\":\"thinking\",\"thinking\":\"t\",\"signature\":\"s\"}" },
+        .Usage { input: 0, output: 3 }, .Usage { input: 7, output: 3 }, .Done { stop: .ToolUse },
+    ])
+}
+
+test "messages: the code of an error goes before its type" {
+    for (code, want) in [("context_length_exceeded", LlmError.ContextTooLong), ("rate_limit_exceeded", LlmError.RateLimited), ("credit_balance_exhausted", LlmError.Quota), ("organization_usage_limit_exceeded", LlmError.Quota), ("project_spend_limit_exceeded", LlmError.Quota), ("server_is_overloaded", LlmError.Overloaded)] {
+        assert wire_error(std.json.Cursor.new(std.bytes.of_str("{\"type\":\"server_error\",\"code\":\"$code\",\"message\":\"x\"}")))? == want
+    }
+    assert wire_error(std.json.Cursor.new(std.bytes.of_str("{\"type\":\"insufficient_quota\",\"code\":null}")))? == .Quota
+}
+
+test "messages: the request" {
+    let r = ModelRequest { model: ModelRef { provider: "p", model: "m-1" }, system: "Be \"brief\"", messages: [], tools: [ToolSpec { name: "read", description: "Reads", input_schema: "{\"type\":\"object\"}" }], max_output: 16000 }
+    let head = "{\"model\":\"m-1\",\"max_tokens\":16000,\"stream\":true,\"system\":\"Be \\\"brief\\\"\",\"tools\":[{\"name\":\"read\",\"description\":\"Reads\",\"input_schema\":{\"type\":\"object\"}}],\"messages\":["
+    assert messages_body(r)? == "$head]}"
+    let hi = "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}"
+    r.messages.push(Message { role: Role.User, parts: [Part.Text { text: "hi" }] })
+    // Nothing is left of a reply with only the reasoning of another format.
+    r.messages.push(Message { role: Role.Assistant, parts: [Part.Opaque { wire: "other", json: "{\"secret\":1}" }] })
+    assert messages_body(r)? == "$head$hi]}"
+    r.messages.push(Message { role: Role.Assistant, parts: [Part.Opaque { wire: "other", json: "{}" }, Part.ToolCall { id: "a", name: "read", args_json: "{\"path\": \"b\"}" }, Part.ToolCall { id: "b", name: "read", args_json: "{\"pa" }, Part.ToolCall { id: "c", name: "read", args_json: "" }, Part.ToolCall { id: "d", name: "read", args_json: "[1]" }] })
+    r.messages.push(Message { role: Role.User, parts: [Part.ToolResult { id: "a", text: "", is_error: false }, Part.ToolResult { id: "b", text: "no", is_error: true }] })
+    let calls = std.text.join(["{\"type\":\"tool_use\",\"id\":\"$id\",\"name\":\"read\",\"input\":$input}" for (id, input) in [("a", "{\"path\": \"b\"}"), ("b", "{}"), ("c", "{}"), ("d", "{}")]], ",")
+    assert messages_body(r)? == "$head$hi,{\"role\":\"assistant\",\"content\":[$calls]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"a\",\"content\":\"\",\"is_error\":false},{\"type\":\"tool_result\",\"tool_use_id\":\"b\",\"content\":\"no\",\"is_error\":true}]}]}"
+}
+
+test "messages: a text that ended is not continued" {
+    let r = Reply.new()
+    for e in [StreamEvent.Text { delta: "a" }, StreamEvent.PartEnd, StreamEvent.Text { delta: "b" }, StreamEvent.Text { delta: "c" }, StreamEvent.PartEnd] { r.add(e)? }
+    assert r.parts == [Part.Text { text: "a" }, Part.Text { text: "bc" }]
+    let twice = try r.add(.PartEnd)
+    assert twice is .Err(.Protocol)
+    // Also when a script plays it.
+    assert collect(play(r.parts, 5)?.view_of())?.parts == r.parts
+}

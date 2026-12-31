@@ -356,7 +356,7 @@ async function runState(kind, seed, request, target) {
 export async function main(argv = process.argv.slice(2)) {
   const { kind, cases, seed, plant, target } = parseArgs(argv);
   if (target !== "native" && target !== "wasm") {
-    console.error("usage: node parity/run.mjs --kind golden|diff|patch|session|terminals [--target native|wasm] [--cases N] [--seed N] [--plant-wrong-byte]");
+    console.error("usage: node parity/run.mjs --kind golden|diff|patch|session|terminals|crash [--target native|wasm] [--cases N] [--seed N] [--plant-wrong-byte]");
     process.exit(2);
   }
   if (kind === "golden") {
@@ -381,6 +381,20 @@ export async function main(argv = process.argv.slice(2)) {
     process.stdout.write(result.stdout);
     return;
   }
+  if (kind === "crash") {
+    const usedSeed = BigInt(seed === "" ? Date.now() : seed);
+    console.log(`seed ${usedSeed}`);
+    // Each run gets its own range. A failure prints the one seed that repeats it.
+    const range = `${usedSeed * BigInt(cases)}:${cases}`;
+    const result = run("blood", ["test", "hemoterm.parity", "-k", "crash and error faults", "--seeds", range]);
+    process.stdout.write(result.stdout + result.stderr);
+    if (result.status !== 0) process.exit(result.status ?? 1);
+    if (!result.stdout.includes(`cases=${cases}`)) {
+      console.error(`the test did not run ${cases} seeds`);
+      process.exit(1);
+    }
+    return;
+  }
   if (kind === "patch" || kind === "session") {
     const usedSeed = seed === "" ? String(Date.now()) : String(seed);
     console.log(`seed ${usedSeed}`);
@@ -388,7 +402,7 @@ export async function main(argv = process.argv.slice(2)) {
     return;
   }
   if (kind !== "diff") {
-    console.error("usage: node parity/run.mjs --kind golden|diff|patch|session|terminals [--target native|wasm] [--cases N] [--seed N] [--plant-wrong-byte]");
+    console.error("usage: node parity/run.mjs --kind golden|diff|patch|session|terminals|crash [--target native|wasm] [--cases N] [--seed N] [--plant-wrong-byte]");
     process.exit(2);
   }
   const usedSeed = seed === "" ? String(Date.now()) : String(seed);

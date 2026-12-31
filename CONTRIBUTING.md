@@ -71,6 +71,7 @@ node parity/run.mjs --kind patch --cases 1000
 node parity/run.mjs --kind patch --cases 1000 --target wasm
 node parity/run.mjs --kind session --cases 200
 node parity/run.mjs --kind session --cases 200 --target wasm
+node parity/run.mjs --kind crash --cases 1000
 node parity/mutants.mjs --changed origin/main
 node tools/workflow-lint.mjs
 node --test docs/check.test.mjs tools/check-license.test.mjs
@@ -115,7 +116,7 @@ A mutant is a patch in `parity/mutants/` that plants one bug. CI fails if no gat
 
 ## Read a nightly failure
 
-The `nightly` workflow compares 200,000 random frames per target with Lean and with both terminals, compares 50,000 patches and 5,000 sessions per target with Lean, and runs every mutant. On a failure it opens the issue "Nightly parity failed", or adds a comment if that issue is open. Each entry names the commit and the command:
+The `nightly` workflow compares 200,000 random frames per target with Lean and with both terminals, compares 50,000 patches and 5,000 sessions per target with Lean, runs 10,000 sequences of changes with crashes and errors, and runs every mutant. On a failure it opens the issue "Nightly parity failed", or adds a comment if that issue is open. Each entry names the commit and the command:
 
 ```sh
 git checkout COMMIT

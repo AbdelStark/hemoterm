@@ -1,0 +1,203 @@
+namespace hemoterm.parity
+
+/// A session with its workspace, as one process holds it.
+struct Work { tree: hemoterm.session.Tree, bytes: Vec<u8> }
+
+/// How a change ended for the process that made it. `Lost` needs a restart.
+@derive(Copy, Eq, Show) enum Ended { Done, Refused, Lost }
+
+fn work_append(mut w: Work, body: hemoterm.session.Body, durability: hemoterm.session.Durability) -> bool needs { hemoterm.session.SessionLog } {
+    let r = hemoterm.session.Record { parent: .None, t_ms: 1, body: body.clone() }
+    let done = try hemoterm.session.SessionLog.append(r, durability)
+    if done is .Err(_) { return false }
+    w.bytes.push_bytes(w.tree.append(r).view_of())
+    true
+}
+
+/// Logs a patch, commits it and closes the intent.
+fn work_commit(mut w: Work, move p: hemoterm.tx.PendingPatch, reverts: Option<u64>) -> Ended needs { hemoterm.session.SessionLog, hemoterm.tx.Store } {
+    let patch = p.patch().to_owned()
+    let staged = try hemoterm.session.log_intent(move p, "c1", reverts, 1)
+    let .Ok(logged) = move staged else { return Ended.Lost }
+    let intent = logged.intent()
+    w.bytes.push_bytes(w.tree.append(hemoterm.session.Record { parent: .None, t_ms: 1, body: .Intent { call: "c1", patch, reverts } }).view_of())
+    let result = try hemoterm.tx.commit_file(hemoterm.session.LoggedPatch.release(move logged), intent)
+    if result is .Err(.Store { error: .Crashed }) { return Ended.Lost }
+    if !work_append(mut w, hemoterm.session.closing_body(intent, result), .Sync) { return Ended.Lost }
+    if result is .Ok(_) { Ended.Done } else { Ended.Refused }
+}
+
+fn rel(name: str) -> hemoterm.tx.RelPath fails { hemoterm.tx.PathError } { hemoterm.tx.RelPath.parse(name)? }
+
+/// The next change: a write, a removal or an undo. Reads the workspace without faults. `None` if there is nothing to do.
+fn next_change(mut rng: std.rand.Rng, w: Work) -> Option<(hemoterm.tx.Patch, Option<u64>)> needs { hemoterm.tx.Store } fails { hemoterm.tx.PathError, hemoterm.tx.StoreError } {
+    if rng.below(3) == 0 {
+        let staged = try hemoterm.session.stage_undo(w.bytes.view_of(), w.tree)
+        let .Ok((p, info)) = move staged else { return Option.None }
+        let patch = p.patch().to_owned()
+        p.discard()
+        return Option.Some((patch, Option.Some(info.reverts)))
+    }
+    let path = rel(["a", "d/b", "d/e/c"][rng.below(3)])?
+    let base: Option<Vec<u8>> = if hemoterm.tx.Store.load(path, 1000)? is .Some(i) { Option.Some(i.bytes.clone()) } else { Option.None }
+    let content = random_bytes(mut rng, 5)
+    if base == Option.Some(content.clone()) { return Option.None }
+    let made_dirs = hemoterm.tx.Store.missing_parents(path)?
+    let removes = base.is_some() && rng.below(3) == 0
+    let change = if base is .Some(old) {
+        if removes { hemoterm.tx.Change.Remove { bytes: old.clone() } } else { hemoterm.tx.Change.Edit { splices: [hemoterm.tx.Splice { skip: 0, old: old.clone(), new: content.clone() }] } }
+    } else {
+        hemoterm.tx.Change.Create { bytes: content.clone() }
+    }
+    let post = if removes { hemoterm.tx.FileState.Absent } else { state_of(.Some(content.clone())) }
+    Option.Some((hemoterm.tx.Patch { path, pre: state_of(base), post, change, made_dirs }, Option.None))
+}
+
+/// The workspace and the log after `changes` changes without faults.
+fn prepare(files: hemoterm.tx.MemoryFiles, log: hemoterm.session.MemoryLog, mut rng: std.rand.Rng, changes: u64) -> Work fails { hemoterm.tx.PathError, hemoterm.tx.StoreError } {
+    let w = Work { tree: hemoterm.session.Tree.new(), bytes: [] }
+    files.put_file(rel("a")?, b"start", 0o755)?
+    provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Store.Memory(files) } {
+        assert work_append(mut w, .Session { schema: hemoterm.session.SCHEMA, workspace: "/w", prompt: "prompt/1", build: "0" }, .Sync)
+        for _n in 0u64..changes {
+            if next_change(mut rng, w)? is .Some((patch, reverts)) { assert work_commit(mut w, hemoterm.tx.stage_patch(patch), reverts) == Ended.Done }
+        }
+        assert work_append(mut w, .Assistant { json: "{}", epoch: [0u8; 32], interrupted: false }, .Buffered)
+        assert work_append(mut w, .ToolCall { call: "c1", tool: "edit", args_json: "{}" }, .Sync)
+    }
+    w
+}
+
+/// Opens the log as the next process does. `None` if recovery failed and has to run again.
+fn restart(log: hemoterm.session.MemoryLog, keep: u64) -> Option<Work> needs { hemoterm.session.SessionLog, hemoterm.tx.Store } fails { hemoterm.session.LoadError } {
+    let state = log.reopen(keep)
+    assert !(state is .ReadOnly { .. })
+    let bytes = log.bytes()
+    let loaded = hemoterm.session.load(bytes.view_of())?
+    let done: Option<Vec<hemoterm.session.UnclearFile>> = try hemoterm.session.recover(bytes.view_of(), mut loaded, 2)
+    let .Some(unclear) = done else { return Option.None }
+    assert unclear.is_empty()
+    Option.Some(Work { tree: loaded.tree.clone(), bytes: log.bytes() })
+}
+
+/// Whether the change with this intent is in the log as done.
+fn says_done(w: Work, intent: u64) -> bool {
+    for id in intent + 1..w.tree.len() {
+        if hemoterm.session.record_at(w.bytes.view_of(), w.tree, id) is .Some(r) && r.body is .Commit { intent: closed, .. } && closed == intent { return true }
+    }
+    false
+}
+
+/// Crashes change number `n` at operation `at`, recovers twice, and checks. Returns false if the change ended before `at`.
+fn crash_once(n: u64, at: u64, applied: bool, keep: u64) -> bool fails { hemoterm.tx.PathError, hemoterm.tx.StoreError, hemoterm.session.LoadError } {
+    let rng = std.rand.seeded(n)
+    let files = hemoterm.tx.MemoryFiles.new()
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    let log = hemoterm.session.MemoryLog.new()
+    defer hemoterm.session.MemoryLog.close(move log)
+    let plan = hemoterm.tx.FaultPlan.new(at, .Crash { applied })
+    defer hemoterm.tx.FaultPlan.close(move plan)
+    let w = prepare(files, log, mut rng, n % 4)?
+    let intent = w.tree.len()
+    let old = files.listing()
+    provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Store.Memory(files) } {
+        // Try until there is a change.
+        let change: Option<(hemoterm.tx.Patch, Option<u64>)> = Option.None
+        while change is .None { change = next_change(mut rng, w)? }
+        let .Some((patch, reverts)) = change else { return false }
+        provide { hemoterm.session.SessionLog.Faulty(plan), hemoterm.tx.Store.Faulty(plan) } {
+            let _ = work_commit(mut w, hemoterm.tx.stage_patch(patch), reverts)
+        }
+        if plan.seen() <= at { return false }
+        let left = log.unsynced()
+        let .Some(next) = restart(log, if keep == 2 { left } else { left * keep / 2 })? else { assert false; return true }
+        assert hemoterm.tx.Store.list_temps()?.is_empty()
+        let done = says_done(next, intent)
+        let now = files.listing()
+        if done {
+            assert now != old
+            let current = hemoterm.tx.Store.load(patch.path, 1000)?
+            assert hemoterm.tx.image_state(current) == patch.post
+        } else {
+            assert now == old
+        }
+        // Again, which changes nothing.
+        let bytes = log.bytes()
+        let .Some(again) = restart(log, 0)? else { assert false; return true }
+        assert log.bytes() == bytes && files.listing() == now && again.bytes == bytes
+        // The log still has what it takes to go back.
+        if done {
+            let inverse = hemoterm.tx.stage_patch(hemoterm.tx.inverse(patch))
+            assert work_commit(mut again, move inverse, Option.Some(intent)) == Ended.Done
+            // A patch has no permission bits, so a removed file comes back with the default ones.
+            assert files.listing() == if patch.post is .Absent { old.replace("${patch.path.text()} 493 ", "${patch.path.text()} 420 ") } else { old }
+        }
+    }
+    true
+}
+
+test "crash at every operation of 200 random changes leaves the old or the new state" {
+    let crashes: u64 = 0
+    for n in 0u64..200 {
+        for applied in [false, true] {
+            for keep in 0u64..3 {
+                let at: u64 = 0
+                while crash_once(n, at, applied, keep)? { at += 1 }
+                assert at >= 6
+                crashes += at
+            }
+        }
+    }
+    assert crashes > 7000
+}
+
+/// The files. A failed clean-up may leave directories, and temporary files until the next start.
+fn contents(files: hemoterm.tx.MemoryFiles) -> str {
+    let out = ""
+    for line in files.listing().lines() { if !line.ends_with("/") && !line.contains(".hemoterm-") { out.push("$line\n") } }
+    out
+}
+
+test "crash and error faults at random leave each change done or not done" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let files = hemoterm.tx.MemoryFiles.new()
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    let log = hemoterm.session.MemoryLog.new()
+    defer hemoterm.session.MemoryLog.close(move log)
+    let plan = hemoterm.tx.FaultPlan.seeded(seed, hemoterm.tx.FaultRates { crash_ppm: 40000, store_error_ppm: 40000, log_error_ppm: 40000 })
+    defer hemoterm.tx.FaultPlan.close(move plan)
+    let w = prepare(files, log, mut rng, 2)?
+    provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Store.Memory(files) } {
+        for _n in 0u64..30 {
+            let .Some((patch, reverts)) = next_change(mut rng, w)? else { continue }
+            let intent = w.tree.len()
+            let old = contents(files)
+            let ended = Ended.Lost
+            provide { hemoterm.session.SessionLog.Faulty(plan), hemoterm.tx.Store.Faulty(plan) } {
+                ended = work_commit(mut w, hemoterm.tx.stage_patch(patch), reverts)
+                // Recovery has faults too, and runs until one try succeeds.
+                let tries: u64 = 0
+                while ended is .Lost {
+                    tries += 1
+                    assert tries < 100
+                    plan.restart()
+                    if restart(log, plan.cut(log.unsynced()))? is .Some(next) {
+                        w = next
+                        break
+                    }
+                }
+            }
+            let current = hemoterm.tx.image_state(hemoterm.tx.Store.load(patch.path, 1000)?)
+            if says_done(w, intent) {
+                assert current == patch.post && contents(files) != old
+            } else {
+                assert current == patch.pre && contents(files) == old
+            }
+            assert log.bytes() == w.bytes
+        }
+        // A start without faults cleans up what failed before.
+        let old = contents(files)
+        assert restart(log, 0)?.is_some()
+        assert hemoterm.tx.Store.list_temps()?.is_empty() && contents(files) == old
+    }
+}

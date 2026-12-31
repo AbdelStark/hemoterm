@@ -85,11 +85,11 @@ What it will not do: `bash` runs with your rights once you approve it. hemoterm 
 
 | Exists | Not built yet |
 |---|---|
-| Specification: architecture, security and 19 RFCs | Approval policy files |
+| Specification: architecture, security and 19 RFCs | |
 | Lean model of widths, grids, terminal output, the renderer, patches and the session tree | Model providers and extensions |
 | Proof that the rows that are painted equal the next grid, in the model | The interactive command |
 | Packages for the interface, for edits with undo, and for sessions, compared with the model on random cases | A release |
-| The agent loop with the four tools. It runs in tests only, with a scripted model and simulated commands. The [approval modes](docs/approval.md) are part of it | |
+| The agent loop with the four tools. It runs in tests only, with a scripted model and simulated commands. The [approval modes and policy files](docs/approval.md) are part of it | |
 | Crash tests: a process is killed while it changes files, and the next start repairs them | |
 | Checks for programs that must not compile | |
 

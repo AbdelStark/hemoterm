@@ -7,7 +7,7 @@ fn verdicts() -> str needs { Approval } fails { hemoterm.tx.PathError, hemoterm.
     pending.discard()
     let all = [
         Approval.decide(ApprovalRequest.Change { tool: "write", patch: patch }), Approval.decide(ApprovalRequest.Command { command: "ls" }),
-        Approval.decide(ApprovalRequest.ExtLoad { name: "fmt", grants: [] }), Approval.decide(ApprovalRequest.ExtCall { tool: "fmt", args_json: "{}" }),
+        Approval.decide(ApprovalRequest.ExtLoad { name: "fmt", manifest_sha256: "", grants: [] }), Approval.decide(ApprovalRequest.ExtCall { tool: "fmt", args_json: "{}" }),
     ]
     std.text.join([match v { .Ask => "ask", .Approve { source } => "yes $source", .Deny { reason, source } => "no $source $reason" } for v in all], ", ")
 }

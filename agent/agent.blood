@@ -49,7 +49,8 @@ pub service ToolExec {
 pub enum ApprovalRequest {
     Change { tool: str, patch: view hemoterm.tx.Patch }
     Command { command: str }
-    ExtLoad { name: str, grants: Vec<str> }
+    /// The digest is 64 hex digits.
+    ExtLoad { name: str, manifest_sha256: str, grants: Vec<str> }
     ExtCall { tool: str, args_json: str }
 }
 @derive(Eq, Show) pub enum Verdict { Approve { source: str }, Deny { reason: str, source: str }, Ask }

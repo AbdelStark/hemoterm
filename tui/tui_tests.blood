@@ -305,3 +305,100 @@ test "grid INV-GRID INV-SAFE 10000 random put and fill sequences" {
         let _ = n
     }
 }
+
+// The rule of the Lean model: after every write, scan the whole row again from column 0.
+fn reference_repair(mut g: Grid, t: Tables, row: u16) {
+    let i: u16 = 0
+    while i < g.size.cols {
+        let cell = cell_at(g, row, i)
+        let prev = prev_break_col(g, row, i)
+        i = i + 1
+        if cell.kind == 0 { continue }
+        let .Some(p) = prev else { continue }
+        let left = glyph_text(t, cell_at(g, row, p).glyph)
+        if !continues_cluster(left, first_char(glyph_text(t, cell.glyph))) { continue }
+        blank_wide(mut g, row, if continues_cluster(left, std.text.Char(32)) { p } else { i - 1 })
+        i = 0
+    }
+}
+
+fn reference_put(mut g: Grid, mut t: Tables, col: u16, limit: u16, text: str, style: Style) -> u16 {
+    let .Some(style_ix) = intern_style(mut t, style) else { return col }
+    let stop = min_u16(limit, g.size.cols)
+    let at: u64 = 0
+    let c = col
+    while at < text.len() && c < stop {
+        let end = std.text.next_grapheme(text, at)
+        let next = put_cluster(mut g, mut t, 0, c, stop, text[at..end].clone(), style_ix)
+        if next > c { reference_repair(mut g, t, 0) }
+        c = next
+        at = end
+    }
+    c
+}
+
+/// Scalars that join a neighbour: jamo, a prepended sign, regional indicators, emoji with a joiner, marks.
+fn joining_scalar(mut rng: std.rand.Rng) -> u32 {
+    let pick = rng.below(14)
+    if pick == 0 { return 0x1100 }
+    if pick == 1 { return 0x1161 }
+    if pick == 2 { return 0x11A8 }
+    if pick == 3 { return 0xAC00 }
+    if pick == 4 { return 0xAC01 }
+    if pick == 5 { return 0x0600 }
+    if pick == 6 { return 0x1F1FA }
+    if pick == 7 { return 0x1F1F8 }
+    if pick == 8 { return 0x1F469 }
+    if pick == 9 { return 0x200D }
+    if pick == 10 { return 0x0301 }
+    if pick == 11 { return 0x4E2D }
+    if pick == 12 { return 0x20 }
+    0x61
+}
+
+test "grid put repairs a row like a scan of the whole row after every write" {
+    let rng = std.rand.seeded(29)
+    for n in 0u64..20000 {
+        let cols = (1 + rng.below(14)).to_u16()
+        let size = Size { rows: 1, cols }
+        let t = Tables.empty()
+        // A loaded row can start with cells that join.
+        let cells = Vec.new<Cell>()
+        for c in 0u16..cols {
+            cells.push(Cell { glyph: joining_scalar(mut rng), style: 0, kind: 1 })
+            let _ = c
+        }
+        let g = if n % 2 == 0 { Grid.blank(size) } else { Grid.load(size, move cells) }
+        let want = g.clone()
+        let want_t = t.clone()
+        for s in 0u64..4 {
+            let col = rng.below(cols.to_u64()).to_u16()
+            let limit = (1 + rng.below(cols.to_u64())).to_u16()
+            let text = ""
+            for k in 0u64..(1 + rng.below(6)) {
+                std.text.push_char(mut text, std.text.Char(joining_scalar(mut rng)))
+                let _ = k
+            }
+            let style = indexed_style(s.to_u8())
+            let end = Grid.put(mut g, mut t, 0, col, limit, text, style)
+            assert end == reference_put(mut want, mut want_t, col, limit, text, style)
+            assert grids_equal(g, want)
+        }
+    }
+}
+
+test "grid stable scalars never join" {
+    let marks = Vec.new<u32>()
+    let t = Tables.empty()
+    for cp in 0u32..0xD7A4 {
+        // Every range edge, and a sample of each range.
+        let edge = !stable_scalar(cp + 1) || cp == 0 || !stable_scalar(cp - 1)
+        if stable_scalar(cp) && (edge || cp % 401 == 0) { marks.push(cp) }
+    }
+    assert marks.len() > 50
+    for i in 0u64..marks.len() {
+        for j in 0u64..marks.len() {
+            assert !continues_cluster(glyph_text(t, marks[i]), std.text.Char(marks[j]))
+        }
+    }
+}

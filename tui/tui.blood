@@ -126,7 +126,7 @@ priv fn continues_into_space(t: Tables, cell: Cell) -> bool {
 }
 
 priv fn breaks_from(t: Tables, prev: Cell, next: Cell) -> bool {
-    if next.kind == 0 { return true }
+    if next.kind == 0 || (stable_cell(prev) && stable_cell(next)) { return true }
     !continues_cluster(glyph_text(t, prev.glyph), first_char(glyph_text(t, next.glyph)))
 }
 
@@ -163,31 +163,26 @@ priv fn blank_wide(mut g: Grid, row: u16, i: u16) {
     write_glyph(mut g, row, i, 1, 32, 0)
 }
 
-priv fn repair_breaks(mut g: Grid, t: Tables, row: u16) {
-    let cols = g.size.cols
-    let fuel_max = (cols.to_u64() + 1) * (cols.to_u64() + 1)
-    let fuel = fuel_max
-    let i: u16 = 0
-    while fuel > 0 {
-        fuel = fuel - 1
-        if i >= cols { return }
+/// Blanks each cell in `from..to` that would join the cell on its left. The rest of the row must be repaired already.
+priv fn repair_breaks(mut g: Grid, t: Tables, row: u16, from: u16, to: u16) {
+    let i = from
+    let end = to
+    while i < end && i < g.size.cols {
         let cell = cell_at(g, row, i)
-        if cell.kind == 0 {
+        let .Some(p) = prev_break_col(g, row, i) else {
             i = i + 1
-        } else if prev_break_col(g, row, i) is .None {
-            i = i + 1
-        } else {
-            let .Some(p) = prev_break_col(g, row, i) else { return }
-            if breaks_from(t, cell_at(g, row, p), cell) {
-                i = i + 1
-            } else if continues_into_space(t, cell_at(g, row, p)) {
-                blank_wide(mut g, row, p)
-                i = 0
-            } else {
-                blank_wide(mut g, row, i)
-                i = 0
-            }
+            continue
         }
+        let prev = cell_at(g, row, p)
+        if breaks_from(t, prev, cell) {
+            i = i + 1
+            continue
+        }
+        let at = if continues_into_space(t, prev) { p } else { i }
+        blank_wide(mut g, row, at)
+        // A wide cell leaves two blanks. Check both and the cell after them.
+        i = at
+        if end < at + 3 { end = at + 3 }
     }
 }
 
@@ -197,13 +192,11 @@ priv fn put_cluster(mut g: Grid, mut t: Tables, row: u16, col: u16, limit: u16, 
     let width = cluster_width(text)
     if width == 2 && col + 1 >= limit {
         write_glyph(mut g, row, col, 1, 32, style_ix)
-        repair_breaks(mut g, t, row)
         return col + 1
     }
     if col + width.to_u16() > g.size.cols { return col }
     let .Some(glyph) = intern_cluster(mut t, text) else { return col }
     write_glyph(mut g, row, col, width, glyph, style_ix)
-    repair_breaks(mut g, t, row)
     col + width.to_u16()
 }
 
@@ -337,7 +330,14 @@ pub fn Grid.put(mut g: Grid, mut t: Tables, row: u16, col: u16, limit: u16, text
     let c = col
     while at < text.len() && c < stop {
         let end = std.text.next_grapheme(text, at)
-        c = put_cluster(mut g, mut t, row, c, stop, text[at..end].clone(), style_ix)
+        let next = put_cluster(mut g, mut t, row, c, stop, text[at..end].clone(), style_ix)
+        if next > c {
+            // A loaded row can hold cells that join, so the first write checks the whole row.
+            // After that a write can only join the cells beside it. A blank left by a cut wide glyph joins neither side.
+            if c == col { repair_breaks(mut g, t, row, 0, g.size.cols) }
+            else { repair_breaks(mut g, t, row, c, next + 1) }
+        }
+        c = next
         at = end
     }
     c
@@ -353,7 +353,7 @@ pub fn Grid.fill(mut g: Grid, mut t: Tables, row: u16, col: u16, limit: u16, sty
         write_glyph(mut g, row, c, 1, 32, style_ix)
         c = c + 1
     }
-    if col < stop { repair_breaks(mut g, t, row) }
+    if col < stop { repair_breaks(mut g, t, row, 0, g.size.cols) }
 }
 
 /// Width of one grapheme cluster, 1 or 2. Width 0 becomes 1.

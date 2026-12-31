@@ -467,7 +467,7 @@ priv fn editor_paint_row(mut g: Grid, mut t: Tables, row: u16, limit: u16, line:
         write_glyph(mut g, row, col, 1, 32, 0)
         col = col + 1
     }
-    repair_breaks(mut g, t, row)
+    repair_breaks(mut g, t, row, 0, g.size.cols)
 }
 
 priv fn editor_line_from(text: str, starts: Vec<u64>, row: u64) -> str {

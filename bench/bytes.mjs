@@ -95,7 +95,7 @@ export function runBench(outPath) {
     cwd: new URL(".", root).pathname,
     encoding: "utf8",
     env,
-    timeout: 50 * 60 * 1000,
+    timeout: 15 * 60 * 1000,
   });
   if (run.error) throw run.error;
   if (run.status !== 0) {

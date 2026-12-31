@@ -83,6 +83,12 @@ pub fn draw(v: View, mut cache: LineCache, mut g: Grid, mut t: Tables) -> (Curso
     (cursor, hint)
 }
 
+/// Draws the view and appends the bytes that bring the terminal there. Appends nothing if nothing changed.
+pub fn Renderer.paint(mut r: Renderer, v: View, mut cache: LineCache, move grid: Grid, caps: TermCaps, mut out: Vec<u8>) {
+    let (cursor, hint) = draw(v, mut cache, mut grid, mut r.tables)
+    r.frame(move grid, cursor, hint, caps, mut out)
+}
+
 @derive(Copy) priv struct LayoutRegions { transcript: u16, overlay: u16, editor: u16 }
 
 priv fn layout_clear(mut g: Grid, mut t: Tables) {

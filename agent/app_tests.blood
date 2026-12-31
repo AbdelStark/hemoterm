@@ -14,7 +14,7 @@ layer LlmStream.Count(open_streams: view std.sync.Shared<std.sync.Mutex<u64>>): 
 }
 
 fn config() -> AppConfig {
-    AppConfig { model: ModelRef { provider: "p", model: "m" }, mode: "ask", max_rounds: 50, system_append: "", seed: 1, size: hemoterm.tui.Size { rows: 24, cols: 80 } }
+    AppConfig { models: [ModelInfo { model: ModelRef { provider: "p", model: m.clone() }, max_output: 1000 } for m in ["m", "n"]], mode: "ask", max_rounds: 50, system_append: "", seed: 1, size: hemoterm.tui.Size { rows: 24, cols: 80 }, caps: hemoterm.tui.TermCaps { sync: true } }
 }
 
 fn session_record(body: hemoterm.session.Body) -> hemoterm.session.Record { hemoterm.session.Record { parent: .None, t_ms: 1, body: body.clone() } }
@@ -48,15 +48,14 @@ fn close_in(kind: u64, log: hemoterm.session.MemoryLog, script: hemoterm.tx.Proc
     provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(script), ExtHost.None, Tools, LlmStream.Count(streams) } {
         let phase = match kind {
             0 => Phase.Idle,
-            1 => Phase.Streaming { stream: LlmStream.open(ModelRequest { model: config().model, system: "", messages: [], tools: [], max_output: 1 }) ?? 0 },
+            1 => Phase.Streaming { stream: LlmStream.open(ModelRequest { model: ModelRef { provider: "p", model: "m" }, system: "", messages: [], tools: [], max_output: 1 }) ?? 0 },
             2 => Phase.DecidingChange { patch: hemoterm.tx.stage_write(hemoterm.tx.RelPath.parse("a")?, .None, b"new")? },
             3 => Phase.DecidingCommand { args: BashArgs { command: "sleep", timeout_ms: 1 } },
             4 => Phase.Running { child: ToolExec.spawn(BashArgs { command: "sleep", timeout_ms: 1 })? },
             _ => Phase.Backoff { until_ms: 5 },
         }
         let a = App.open(config(), tree.clone(), bytes.clone())
-        let old = std.mem.replace(mut a.phase, move phase)
-        phase_end(move old)
+        phase_set(mut a, move phase)
         App.close(move a)
         assert script.live() == 0
         assert std.sync.Shared.with_mutex(streams) { mut n => n } == 0

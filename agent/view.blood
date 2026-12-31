@@ -1,0 +1,128 @@
+namespace hemoterm.agent
+
+/// What the transcript shows for the active path while no turn runs. `log` is the content that `t` belongs to.
+priv fn transcript_of(log: [u8], t: hemoterm.session.Tree) -> Vec<hemoterm.tui.Block> {
+    let out: Vec<hemoterm.tui.Block> = []
+    let .Some(head) = t.head() else { return out }
+    let ids = t.path(head)
+    // The cards of the last reply, by call.
+    let cards = Map.new<str, u64>()
+    for i in 0u64..ids.len() {
+        let id = ids[ids.len() - 1 - i]
+        let .Some(record) = hemoterm.session.record_at(log, t, id) else { continue }
+        match record.body {
+            .User { text } => out.push(hemoterm.tui.Block.User { text: text.clone() }),
+            .Assistant { json, .. } => {
+                cards.clear()
+                let text = reply_text(json)
+                if !text.is_empty() { out.push(hemoterm.tui.Block.Assistant { text, done: true }) }
+            }
+            .ToolCall { call, tool, args_json } => {
+                cards.insert(call.clone(), out.len())
+                out.push(new_card(id, tool, args_json))
+            }
+            .Approval { call, approved: false, .. } => if cards.get_cloned(call) is .Some(at) { set_card(mut out, at, .Denied, .None) },
+            .ToolResult { call, text, is_error, .. } => if cards.get_cloned(call) is .Some(at) {
+                let denied = card_status(out, at) is .Some(.Denied)
+                let status = if !is_error { hemoterm.tui.CardStatus.Ok } else if denied { hemoterm.tui.CardStatus.Denied } else if hemoterm.session.is_interruption(text) { hemoterm.tui.CardStatus.Interrupted } else { hemoterm.tui.CardStatus.Failed }
+                set_card(mut out, at, status, Option.Some(hemoterm.tui.CardBody.Text { text: text.clone() }))
+            },
+            _ => {}
+        }
+    }
+    for at in 0u64..out.len() { if card_status(out, at) is .Some(.Waiting) { set_card(mut out, at, .Interrupted, .None) } }
+    out
+}
+
+priv fn reply_text(json: str) -> str {
+    let out = ""
+    let parts = try reply_parts(json)
+    if parts is .Ok(list) { for p in list { if p is .Text { text } { out.push(text) } } }
+    out
+}
+
+/// `id` is that of the record.
+priv fn new_card(id: u64, tool: str, args_json: str) -> hemoterm.tui.Block {
+    hemoterm.tui.Block.Tool { card: hemoterm.tui.ToolCard { id, title: call_title(tool, args_json), status: .Waiting, body: .Text { text: "" }, expanded: false } }
+}
+
+/// The tool, and the file or the first line of the command. Only the tool if the arguments are not JSON, because the log keeps those as a string.
+priv fn call_title(tool: str, args_json: str) -> str {
+    let name = if tool == "bash" { "command" } else { "path" }
+    let bytes = std.bytes.of_str(args_json)
+    let whole = try std.json.Doc.parse_bytes(bytes)
+    if whole.is_err() { return tool.clone() }
+    let found: Option<str> = try { std.json.Cursor.new(bytes).field(name)?.as_str()? }
+    let .Some(text) = found else { return tool.clone() }
+    "$tool ${text[..std.bytes.find_byte(std.bytes.of_str(text), 0, text.len(), '\n')]}"
+}
+
+priv fn card_status(blocks: Vec<hemoterm.tui.Block>, at: u64) -> Option<hemoterm.tui.CardStatus> {
+    if blocks[at] is .Tool { card } { Option.Some(card.status) } else { Option.None }
+}
+
+/// `None` keeps the body.
+priv fn set_card(mut blocks: Vec<hemoterm.tui.Block>, at: u64, status: hemoterm.tui.CardStatus, move body: Option<hemoterm.tui.CardBody>) {
+    let old = std.mem.replace(mut blocks[at], hemoterm.tui.Block.Notice { level: .Info, text: "" })
+    blocks[at] = match move old {
+        .Tool { card } => {
+            card.status = status
+            if move body is .Some(b) { card.body = b }
+            hemoterm.tui.Block.Tool { card }
+        }
+        .User { text } => hemoterm.tui.Block.User { text },
+        .Assistant { text, done } => hemoterm.tui.Block.Assistant { text, done },
+        .Notice { level, text } => hemoterm.tui.Block.Notice { level, text },
+    }
+}
+
+/// Where the card of a record is. Searched from the end, because it is one of the last blocks.
+priv fn card_index(blocks: Vec<hemoterm.tui.Block>, record: u64) -> Option<u64> {
+    for i in 0u64..blocks.len() {
+        let at = blocks.len() - 1 - i
+        if blocks[at] is .Tool { card } { if card.id == record { return Option.Some(at) } }
+    }
+    Option.None
+}
+
+priv fn card_has_diff(blocks: Vec<hemoterm.tui.Block>, record: u64) -> bool {
+    let .Some(at) = card_index(blocks, record) else { return false }
+    if blocks[at] is .Tool { card } { card.body is .Diff { .. } } else { false }
+}
+
+/// Lines added and removed in the diff of a card.
+priv fn card_counts_of(blocks: Vec<hemoterm.tui.Block>, record: u64) -> (u64, u64) {
+    let .Some(at) = card_index(blocks, record) else { return (0, 0) }
+    let .Tool { card } = blocks[at] else { return (0, 0) }
+    let .Diff { hunks } = card.body else { return (0, 0) }
+    (hunks.count { h => h.sign is .Add }, hunks.count { h => h.sign is .Remove })
+}
+
+/// Opens the last card, or closes it.
+priv fn expand_last(mut blocks: Vec<hemoterm.tui.Block>) {
+    for i in 0u64..blocks.len() {
+        let at = blocks.len() - 1 - i
+        if blocks[at] is .Tool { card } {
+            let next = hemoterm.tui.ToolCard { id: card.id, title: card.title.clone(), status: card.status, body: card.body.clone(), expanded: !card.expanded }
+            blocks[at] = hemoterm.tui.Block.Tool { card: next }
+            return
+        }
+    }
+}
+
+/// Adds text of a reply that is still arriving.
+priv fn show_text(mut blocks: Vec<hemoterm.tui.Block>, delta: str) {
+    let open = if blocks.is_empty() { false } else { blocks[blocks.len() - 1] is .Assistant { done: false, .. } }
+    if !open { blocks.push(hemoterm.tui.Block.Assistant { text: "", done: false }) }
+    let last = blocks.pop() catch { NotFound => return }
+    if move last is .Assistant { text, .. } {
+        text.push(delta)
+        blocks.push(hemoterm.tui.Block.Assistant { text, done: false })
+    }
+}
+
+priv fn end_text(mut blocks: Vec<hemoterm.tui.Block>) {
+    if blocks.is_empty() || !(blocks[blocks.len() - 1] is .Assistant { done: false, .. }) { return }
+    let last = blocks.pop() catch { NotFound => return }
+    if move last is .Assistant { text, .. } { blocks.push(hemoterm.tui.Block.Assistant { text, done: true }) }
+}

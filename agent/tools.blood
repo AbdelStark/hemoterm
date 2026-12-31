@@ -24,6 +24,9 @@ pub layer Tools: ToolExec needs { hemoterm.tx.Store, hemoterm.tx.Proc, ExtHost }
         let made_dirs = if image is .Some(_) { 0 } else { try { hemoterm.tx.Store.missing_parents(path)? } catch { e => fail .Store { error: e } } }
         stage_change(change, known, image, made_dirs)?
     }
+    pub fn preview(patch: hemoterm.tx.Patch) -> Vec<hemoterm.tui.DiffLine> fails { ToolError } {
+        preview_change(patch, loaded(try hemoterm.tx.Store.load(patch.path, hemoterm.tx.MAX_FILE_BYTES))?)?
+    }
     pub fn commit(move p: hemoterm.session.LoggedPatch) -> hemoterm.tx.Receipt fails { hemoterm.tx.CommitError } {
         let intent = p.intent()
         hemoterm.tx.commit_file(hemoterm.session.LoggedPatch.release(move p), intent)?
@@ -113,4 +116,12 @@ priv fn stage_change(change: ChangeArgs, known: Option<hemoterm.tx.FileState>, f
             hemoterm.tx.stage_patch(patch)
         }
     }
+}
+
+priv fn preview_change(patch: hemoterm.tx.Patch, file: Option<hemoterm.tx.FileImage>) -> Vec<hemoterm.tui.DiffLine> fails { ToolError } {
+    let old = if file is .Some(i) { i.bytes.clone() } else { Vec.new<u8>() }
+    let new = try { hemoterm.tx.apply(patch, if file is .Some(_) { Option.Some(old.view_of()) } else { Option.None })? } catch { e => fail .Patch { error: e } }
+    let after = new ?? Vec.new<u8>()
+    let lines = hemoterm.tx.diff_lines(old.view_of(), after.view_of())
+    [hemoterm.tui.DiffLine { sign: match l.sign { .Context => .Context, .Add => .Add, .Remove => .Remove, .Gap => .Gap }, old_no: l.old_no, new_no: l.new_no, text: l.text.clone() } for l in lines]
 }

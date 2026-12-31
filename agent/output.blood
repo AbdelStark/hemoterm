@@ -1,0 +1,33 @@
+namespace hemoterm.agent
+
+/// How much of the start and of the end of an output is kept.
+priv const KEPT_BYTES: u64 = 32768
+
+/// The output of a command, in bounded memory.
+priv struct CommandOutput { priv head: Vec<u8>, priv tail: Vec<u8>, priv dropped: u64 }
+
+priv fn output_new() -> CommandOutput { CommandOutput { head: [], tail: [], dropped: 0 } }
+
+priv fn output_push(mut o: CommandOutput, bytes: [u8]) {
+    let n = std.num.min(KEPT_BYTES - o.head.len(), bytes.len())
+    o.head.push_bytes(bytes[0..n])
+    o.tail.push_bytes(bytes[n..bytes.len()])
+    // Twice the size, so that not every call moves the bytes.
+    if o.tail.len() > 2 * KEPT_BYTES { output_trim(mut o) }
+}
+
+priv fn output_trim(mut o: CommandOutput) {
+    if o.tail.len() <= KEPT_BYTES { return }
+    let extra = o.tail.len() - KEPT_BYTES
+    o.tail.drop_front(extra)
+    o.dropped += extra
+}
+
+/// Both ends, with a line between them if something is missing. Bytes that are not UTF-8 become U+FFFD.
+priv fn output_text(mut o: CommandOutput) -> str {
+    output_trim(mut o)
+    let start = o.head.clone()
+    if o.dropped > 0 { start.push_bytes(std.bytes.of_str("\n$OMITTED${o.dropped} bytes are left out here]\n").view_of()) }
+    start.push_bytes(o.tail.view_of())
+    start.into_str_lossy()
+}

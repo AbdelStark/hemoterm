@@ -1,0 +1,321 @@
+namespace hemoterm.agent
+
+/// A tool call without a result yet. `record` is the id of its record and of its card.
+priv struct Call { priv id: str, priv tool: str, priv args_json: str, priv record: u64 }
+
+/// The running turn. When none runs, nothing here is used.
+priv struct Turn {
+    /// Replies so far.
+    priv rounds: u32
+    priv reply: Reply
+    priv model: ModelRef
+    priv epoch: [u8; 32]
+    /// Calls of the last reply, in order. The first one is being handled.
+    priv calls: Vec<Call>
+    priv output: CommandOutput
+    priv started_ms: u64
+}
+
+priv const MAX_STREAM_EVENTS: u64 = 64
+
+priv fn turn_new() -> Turn {
+    Turn { rounds: 0, reply: Reply.new(), model: ModelRef { provider: "", model: "" }, epoch: [0u8; 32], calls: [], output: output_new(), started_ms: 0 }
+}
+
+/// Starts a turn with a message of the user.
+priv fn turn_start(mut a: App, text: str) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    // The head may have moved to between the calls of a reply.
+    app_answer_open(mut a)?
+    app_append(mut a, .User { text: text.clone() }, .Sync)?
+    a.view.blocks.push(hemoterm.tui.Block.User { text: text.clone() })
+    a.view.scroll = hemoterm.tui.ScrollPos.Tail
+    a.turn = turn_new()
+    phase_set(mut a, Phase.Next)
+}
+
+/// One action of the turn. Says whether more can be done at once.
+priv fn turn_advance(mut a: App) -> bool needs { LlmStream, ToolExec, hemoterm.session.SessionLog, Approval } fails { hemoterm.session.LogError } {
+    if a.phase is .Next {
+        if a.turn.calls.is_empty() { turn_request(mut a) } else { call_start(mut a)? }
+        return false
+    }
+    if a.phase is .Streaming { stream } { return turn_stream(mut a, stream)? }
+    if a.phase is .Running { .. } { return command_poll(mut a)? }
+    false
+}
+
+priv fn turn_end(mut a: App) needs { LlmStream, ToolExec } {
+    phase_set(mut a, Phase.Idle)
+    a.screen.dirty = true
+}
+
+/// Asks the model to continue from the head.
+priv fn turn_request(mut a: App) needs { LlmStream, ToolExec } {
+    if a.turn.rounds >= a.config.max_rounds {
+        app_say(mut a, .Warn, "the turn ended after ${a.turn.rounds} replies. Send a message to continue")
+        return turn_end(mut a)
+    }
+    if a.model >= a.config.models.len() {
+        app_say(mut a, .Error, "no model is configured")
+        return turn_end(mut a)
+    }
+    let info = a.config.models[a.model].clone()
+    let request = ModelRequest { model: info.model.clone(), system: system_prompt(a.root, a.config.system_append), messages: [], tools: builtin_tools(), max_output: info.max_output }
+    let built = try request.set_messages(a.log.view_of(), a.tree)
+    if built is .Err(_) {
+        app_say(mut a, .Error, "a reply on this branch cannot be read. Use /fork to continue from an earlier message")
+        return turn_end(mut a)
+    }
+    a.turn.reply = Reply.new()
+    a.turn.epoch = request.epoch()
+    a.turn.model = info.model.clone()
+    let opened = try LlmStream.open(request)
+    match opened {
+        .Ok(stream) => {
+            a.turn.rounds += 1
+            phase_set(mut a, Phase.Streaming { stream })
+        }
+        .Err(e) => {
+            app_say(mut a, .Error, llm_error_text(e))
+            turn_end(mut a)
+        }
+    }
+}
+
+/// Takes the events that are ready, but not more than 64, so that a key never waits for a fast stream.
+priv fn turn_stream(mut a: App, stream: u64) -> bool needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    for _ in 0u64..MAX_STREAM_EVENTS {
+        let e = LlmStream.poll(stream)
+        if e is .Pending { return false }
+        a.screen.dirty = true
+        if e is .Failed { error, .. } {
+            reply_failed(mut a, error)?
+            return false
+        }
+        let added = try a.turn.reply.add(e)
+        if added is .Err(error) {
+            reply_failed(mut a, error)?
+            return false
+        }
+        if e is .Text { delta } { show_text(mut a.view.blocks, delta) }
+        if e is .Done { stop } {
+            reply_done(mut a, stop)?
+            return false
+        }
+    }
+    true
+}
+
+/// Keeps what arrived. The turn ends.
+priv fn reply_failed(mut a: App, error: LlmError) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    turn_end(mut a)
+    end_text(mut a.view.blocks)
+    if !a.turn.reply.parts.is_empty() { app_append(mut a, a.turn.reply.body(a.turn.model, a.turn.epoch), .Buffered)? }
+    app_say(mut a, .Error, llm_error_text(error))
+}
+
+priv fn reply_done(mut a: App, stop: StopReason) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    turn_end(mut a)
+    end_text(mut a.view.blocks)
+    a.view.status.tokens_in = a.turn.reply.input
+    a.view.status.tokens_out = a.turn.reply.output
+    app_append(mut a, a.turn.reply.body(a.turn.model, a.turn.epoch), .Buffered)?
+    for p in a.turn.reply.parts.clone() {
+        if p is .ToolCall { id, name, args_json } {
+            let record = a.tree.len()
+            app_append(mut a, .ToolCall { call: id.clone(), tool: name.clone(), args_json: args_json.clone() }, .Buffered)?
+            a.view.blocks.push(new_card(record, name, args_json))
+            a.turn.calls.push(Call { id: id.clone(), tool: name.clone(), args_json: args_json.clone(), record })
+        }
+    }
+    let why = match stop {
+        .ToolUse => {
+            if !a.turn.calls.is_empty() { phase_set(mut a, Phase.Next) }
+            return
+        }
+        .EndTurn => "the model ended its turn",
+        .MaxTokens => "the reply reached the output limit",
+        .ContextFull => "the conversation fills the context of the model",
+        .Refused => "the model refused",
+        .Other => "the reply ended for a reason that hemoterm does not know",
+    }
+    // Arguments may be cut off, so none of these calls runs.
+    while !a.turn.calls.is_empty() { call_finish(mut a, .Failed, "not run: $why", 0)? }
+    turn_end(mut a)
+    if stop is .EndTurn { return }
+    app_say(mut a, .Warn, if stop is .ContextFull { "$why. Use /fork to continue from an earlier message" } else { why })
+}
+
+/// Records the result of the first call. Everything but `Ok` is an error for the model.
+priv fn call_finish(mut a: App, status: hemoterm.tui.CardStatus, text: str, dropped: u64) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    let call = a.turn.calls[0].id.clone()
+    let record = a.turn.calls[0].record
+    app_append(mut a, .ToolResult { call, text: text.clone(), is_error: !(status is .Ok), dropped }, .Buffered)?
+    // A change keeps its diff.
+    let body = if card_has_diff(a.view.blocks, record) && status is .Ok { Option<hemoterm.tui.CardBody>.None } else { Option.Some(hemoterm.tui.CardBody.Text { text: text.clone() }) }
+    card_update(mut a, record, status, move body)
+    let _ = a.turn.calls.remove(0) catch { std.NotFound => return }
+    phase_set(mut a, Phase.Next)
+}
+
+priv fn card_update(mut a: App, record: u64, status: hemoterm.tui.CardStatus, move body: Option<hemoterm.tui.CardBody>) {
+    a.screen.dirty = true
+    if card_index(a.view.blocks, record) is .Some(at) { set_card(mut a.view.blocks, at, status, move body) }
+}
+
+/// Runs the first call up to the point where someone has to decide, or a command has started.
+priv fn call_start(mut a: App) needs { LlmStream, ToolExec, hemoterm.session.SessionLog, Approval } fails { hemoterm.session.LogError } {
+    let parsed = try parse_call(a.root, a.turn.calls[0].tool, a.turn.calls[0].args_json)
+    match parsed {
+        .Err(e) => call_finish(mut a, .Failed, e.text, 0)?,
+        .Ok(.Read { args }) => {
+            let path = args.path.text()
+            let got = try ToolExec.read(args)
+            match got {
+                .Ok(t) => {
+                    app_saw(mut a, path, t)
+                    call_finish(mut a, .Ok, t.text, t.dropped)?
+                }
+                .Err(e) => call_finish(mut a, .Failed, e.text(path), 0)?,
+            }
+        }
+        .Ok(.Change { change }) => change_start(mut a, change)?,
+        .Ok(.Bash { args }) => {
+            let verdict = Approval.decide(ApprovalRequest.Command { command: args.command.clone() })
+            phase_set(mut a, Phase.DecidingCommand { args: args.clone() })
+            call_decide(mut a, verdict)?
+        }
+    }
+}
+
+priv fn change_start(mut a: App, change: ChangeArgs) needs { LlmStream, ToolExec, hemoterm.session.SessionLog, Approval } fails { hemoterm.session.LogError } {
+    let path = match change { .Write { path, .. } | .Edit { path, .. } => path.text(), .Exact { patch } => patch.path.text() }
+    let staged = try ToolExec.stage(change, a.known.get_cloned(path))
+    match move staged {
+        .Err(e) => call_finish(mut a, .Failed, e.text(path), 0)?,
+        .Ok(patch) => {
+            let lines = ToolExec.preview(patch.patch()) catch { e => {
+                patch.discard()
+                return call_finish(mut a, .Failed, e.text(path), 0)?
+            } }
+            let verdict = Approval.decide(ApprovalRequest.Change { tool: a.turn.calls[0].tool.clone(), patch: patch.patch() })
+            // From here on the phase owns the patch, so a log that fails cannot lose it.
+            phase_set(mut a, Phase.DecidingChange { patch: move patch })
+            card_update(mut a, a.turn.calls[0].record, .Waiting, Option.Some(hemoterm.tui.CardBody.Diff { hunks: lines }))
+            call_decide(mut a, verdict)?
+        }
+    }
+}
+
+/// Keeps what `known_files` would find in the log, so a restart changes nothing.
+priv fn app_saw(mut a: App, path: str, t: ToolText) {
+    if is_whole_file(t.text) { a.known.insert(path.clone(), t.state) } else { let _ = a.known.remove(path) }
+}
+
+/// Acts on a verdict about the change or the command in `phase`.
+priv fn call_decide(mut a: App, verdict: Verdict) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    let call = a.turn.calls[0].id.clone()
+    match verdict {
+        .Ask => a.view.overlay = hemoterm.tui.Overlay.Approve { a: approve_panel(a) },
+        .Approve { source } => {
+            app_append(mut a, .Approval { call, approved: true, source: source.clone() }, .Buffered)?
+            close_panel(mut a)
+            match move std.mem.replace(mut a.phase, Phase.Next) {
+                .DecidingChange { patch } => change_commit(mut a, move patch)?,
+                .DecidingCommand { args } => command_start(mut a, args)?,
+                other => phase_end(move other),
+            }
+        }
+        .Deny { reason, source } => {
+            app_append(mut a, .Approval { call, approved: false, source: source.clone() }, .Buffered)?
+            close_panel(mut a)
+            phase_set(mut a, Phase.Next)
+            call_finish(mut a, .Denied, "denied: $reason", 0)?
+        }
+    }
+}
+
+/// The user may be looking at the tree, which stays.
+priv fn close_panel(mut a: App) {
+    if a.view.overlay is .Approve { .. } { a.view.overlay = hemoterm.tui.Overlay.None }
+}
+
+priv fn approve_panel(a: App) -> hemoterm.tui.ApprovePanel {
+    let lines: Vec<hemoterm.tui.DiffLine> = []
+    let title = "Run this command? y or n"
+    if a.phase is .DecidingCommand { args } {
+        for l in args.command.lines() { lines.push(hemoterm.tui.DiffLine { sign: .Gap, old_no: 0, new_no: 0, text: l.clone() }) }
+    } else {
+        title = "Make this change? y or n"
+        if card_index(a.view.blocks, a.turn.calls[0].record) is .Some(at) { if a.view.blocks[at] is .Tool { card } { if card.body is .Diff { hunks } { for h in hunks { lines.push(h.clone()) } } } }
+    }
+    hemoterm.tui.ApprovePanel { title, lines, scroll: 0, shown_at_ms: a.now_ms }
+}
+
+/// Logs the change, makes it, and logs the outcome.
+priv fn app_commit(mut a: App, move p: hemoterm.tx.PendingPatch, call: str, reverts: Option<u64>) -> Result<hemoterm.tx.Receipt, hemoterm.tx.CommitError> needs { ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    let patch = p.patch().to_owned()
+    let logged = hemoterm.session.log_intent(move p, call, reverts, a.now_ms)?
+    let intent = logged.intent()
+    app_keep(mut a, hemoterm.session.Record { parent: .None, t_ms: a.now_ms, body: .Intent { call: call.clone(), patch, reverts } })
+    let result = try ToolExec.commit(move logged)
+    app_append(mut a, hemoterm.session.closing_body(intent, result), .Sync)?
+    result
+}
+
+priv fn change_commit(mut a: App, move p: hemoterm.tx.PendingPatch) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    let path = p.patch().path.text()
+    let done = app_commit(mut a, move p, a.turn.calls[0].id.clone(), .None)?
+    match done {
+        .Ok(receipt) => {
+            a.known.insert(path.clone(), receipt.post)
+            let (added, removed) = card_counts_of(a.view.blocks, a.turn.calls[0].record)
+            let bytes = if receipt.post is .Present { len, .. } { len } else { 0 }
+            call_finish(mut a, .Ok, "$path is written: $bytes bytes, lines added: $added, removed: $removed", 0)?
+        }
+        .Err(e) => call_finish(mut a, .Failed, commit_error_text(e, path), 0)?,
+    }
+}
+
+priv fn command_start(mut a: App, args: BashArgs) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    let started = try ToolExec.spawn(args)
+    match move started {
+        .Ok(child) => {
+            phase_set(mut a, Phase.Running { child: move child })
+            a.turn.output = output_new()
+            a.turn.started_ms = a.now_ms
+            card_update(mut a, a.turn.calls[0].record, .Running, .None)
+        }
+        .Err(e) => call_finish(mut a, .Failed, e.text(""), 0)?,
+    }
+}
+
+priv fn command_poll(mut a: App) -> bool needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    let bytes: Vec<u8> = []
+    let polled = hemoterm.tx.ChildPoll.Pending
+    if a.phase is .Running { child } { polled = ToolExec.poll_child(child, mut bytes) }
+    match polled {
+        .Pending => false,
+        .Output { .. } => {
+            output_push(mut a.turn.output, bytes.view_of())
+            card_update(mut a, a.turn.calls[0].record, .Running, Option.Some(hemoterm.tui.CardBody.Text { text: output_text(mut a.turn.output) }))
+            true
+        }
+        .Exited => {
+            match move std.mem.replace(mut a.phase, Phase.Next) {
+                .Running { child } => command_exit(mut a, ToolExec.reap(move child, .Collect))?,
+                other => phase_end(move other),
+            }
+            false
+        }
+    }
+}
+
+priv fn command_exit(mut a: App, exit: hemoterm.tx.ChildExit) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    let text = output_text(mut a.turn.output)
+    if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }
+    let how = match exit { .Code { n } => "exit status $n", .Signal { n } => "ended by signal $n", .Killed => "killed" }
+    let ms = a.now_ms - a.turn.started_ms
+    text.push("$OMITTED$how after ${ms / 1000}.${ms % 1000 / 100} s]")
+    call_finish(mut a, if exit is .Code { n: 0 } { .Ok } else { .Failed }, text, a.turn.output.dropped)?
+}

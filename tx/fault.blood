@@ -8,13 +8,23 @@ namespace hemoterm.tx
     Crash { applied: bool }
 }
 
-/// Puts one fault at operation `at`, counted from 0 over every layer that shares the plan.
+/// How often faults happen, in parts per million.
+@derive(Copy, Eq, Show) pub struct FaultRates { pub crash_ppm: u32, pub store_error_ppm: u32, pub log_error_ppm: u32 }
+
+/// Decides what happens to each operation. The store and the log share it, because a crash stops both.
 pub linear struct FaultPlan { priv state: std.sync.Shared<std.sync.Mutex<FaultState>> }
 
-@derive(Copy) priv struct FaultState { priv at: u64, priv fault: Fault, priv seen: u64 }
+@derive(Copy) priv enum FaultMode { One { at: u64, fault: Fault }, Rates { seed: u64, rates: FaultRates } }
+@derive(Copy) priv struct FaultState { priv mode: FaultMode, priv store: u64, priv log: u64, priv crashed: bool, priv crash_id: u64 }
 
+/// Puts one fault at operation `at`, counted from 0 over the store and the log.
 pub fn FaultPlan.new(at: u64, fault: Fault) -> FaultPlan {
-    FaultPlan { state: std.sync.Shared.new_mutex<FaultState>(FaultState { at, fault, seen: 0 }) }
+    plan_with(FaultMode.One { at, fault })
+}
+
+/// Puts faults at random operations. Each decision depends only on the seed and on the number of the operation in its service.
+pub fn FaultPlan.seeded(seed: u64, rates: FaultRates) -> FaultPlan {
+    plan_with(FaultMode.Rates { seed, rates })
 }
 
 pub fn FaultPlan.close(move p: FaultPlan) {
@@ -22,25 +32,67 @@ pub fn FaultPlan.close(move p: FaultPlan) {
     std.sync.Shared.release_mutex(move state)
 }
 
-/// Counts one operation and says what happens to it. After a crash, nothing takes effect.
-pub fn FaultPlan.next(p: FaultPlan) -> Fault {
-    std.sync.Shared.with_mutex(p.state) { mut s =>
-        let n = s.seen
-        s.seen = n + 1
-        if n == s.at { s.fault } else if n > s.at && s.fault is .Crash { .. } { Fault.Crash { applied: false } } else { Fault.None }
-    }
+/// Counts one operation and says what happens to it. `kind` is `StoreFault` or `LogFault`. After a crash, nothing takes effect.
+pub fn FaultPlan.next(p: FaultPlan, kind: DrawKind) -> Fault {
+    std.sync.Shared.with_mutex(p.state) { mut s => state_next(mut s, kind) }
 }
 
-/// Operations so far. The fault has happened if this is more than `at`.
+/// Operations so far.
 pub fn FaultPlan.seen(p: FaultPlan) -> u64 {
-    std.sync.Shared.with_mutex(p.state) { mut s => s.seen }
+    std.sync.Shared.with_mutex(p.state) { mut s => s.store + s.log }
 }
 
 /// Whether an earlier operation crashed.
 pub fn FaultPlan.crashed(p: FaultPlan) -> bool {
-    std.sync.Shared.with_mutex(p.state) { mut s => s.fault is .Crash { .. } && s.seen > s.at }
+    std.sync.Shared.with_mutex(p.state) { mut s => s.crashed }
+}
+
+/// Starts a new process. The counts go on, so the same fault does not come again.
+pub fn FaultPlan.restart(p: FaultPlan) {
+    std.sync.Shared.with_mutex(p.state) { mut s => s.crashed = false }
+}
+
+/// How many of `unsynced` bytes survive the last crash.
+pub fn FaultPlan.cut(p: FaultPlan, unsynced: u64) -> u64 {
+    std.sync.Shared.with_mutex(p.state) { mut s =>
+        match s.mode {
+            .Rates { seed, .. } => draw_below(draw(seed, s.crash_id, 2), unsynced + 1),
+            .One { .. } => 0,
+        }
+    }
 }
 
 pub fn Fault.takes_effect(f: Fault) -> bool {
     f is .None | .Crash { applied: true }
+}
+
+priv fn plan_with(mode: FaultMode) -> FaultPlan {
+    FaultPlan { state: std.sync.Shared.new_mutex<FaultState>(FaultState { mode, store: 0, log: 0, crashed: false, crash_id: 0 }) }
+}
+
+priv fn state_next(mut s: FaultState, kind: DrawKind) -> Fault {
+    let total = s.store + s.log
+    let is_log = kind is .LogFault
+    let id = kind.id(if is_log { s.log } else { s.store })
+    if is_log { s.log = s.log + 1 } else { s.store = s.store + 1 }
+    if s.crashed { return Fault.Crash { applied: false } }
+    let fault = match s.mode {
+        .One { at, fault } => if total == at { fault } else { Fault.None },
+        .Rates { seed, rates } => {
+            let x = draw_below(draw(seed, id, 0), 1000000)
+            let errors = if is_log { rates.log_error_ppm } else { rates.store_error_ppm }
+            if x < rates.crash_ppm.to_u64() {
+                Fault.Crash { applied: draw_below(draw(seed, id, 1), 2) == 1 }
+            } else if x < rates.crash_ppm.to_u64() + errors.to_u64() {
+                Fault.Error
+            } else {
+                Fault.None
+            }
+        }
+    }
+    if fault is .Crash { .. } {
+        s.crashed = true
+        s.crash_id = id
+    }
+    fault
 }

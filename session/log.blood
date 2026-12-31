@@ -71,7 +71,7 @@ pub layer SessionLog.Memory(log: view MemoryLog): SessionLog {
 pub layer SessionLog.Faulty(plan: view hemoterm.tx.FaultPlan): SessionLog needs { SessionLog } {
     pub fn append(record: Record, durability: Durability) -> u64 fails { LogError } {
         let crashed = plan.crashed()
-        match plan.next() {
+        match plan.next(.LogFault) {
             .None => SessionLog.append(record, durability)?,
             .Error => fail .Io { code: 5 },
             .Crash { applied } => {

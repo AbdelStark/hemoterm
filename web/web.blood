@@ -36,6 +36,12 @@ pub fn frame(prev: [u8], next: [u8], rows: u32, cols: u32, mut out: [u8]) -> u32
     bytes.len().to_u32()
 }
 
+/// The keyed draw function, for the comparison with `parity/vectors/draw.tsv`.
+@export("ht_draw")
+pub fn draw_value(seed: u64, id: u64, lane: u64) -> u64 {
+    hemoterm.tx.draw(seed, id, lane)
+}
+
 /// Replays one JSON diff case and writes the frame bytes to `out`. Returns the
 /// byte count, or 0xFFFFFFFF if the case is invalid or `out` is too short.
 @export("ht_diff")

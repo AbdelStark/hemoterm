@@ -1,0 +1,63 @@
+namespace hemoterm.tx
+
+test "draw maps to a range" {
+    assert draw_below(0, 7) == 0 && draw_below(std.u64.MAX, 7) == 6 && draw_below(std.u64.MAX, 0xFFFF_FFFF) == 0xFFFF_FFFE
+    let seen = [0u64; 5]
+    for n in 0u64..5000 { seen[draw_below(draw(3, DrawKind.Chunk.id(n), 0), 5)] += 1 }
+    for count in seen { assert count > 900 && count < 1100 }
+}
+
+test "draw keys are distinct for kinds, ordinals and lanes" {
+    let values = Vec.new<u64>()
+    for k in [DrawKind.Chunk, DrawKind.StoreFault, DrawKind.LogFault, DrawKind.ModelFault, DrawKind.RetryJitter] {
+        for n in 0u64..50 { for lane in 0u64..3 { values.push(draw(1, k.id(n), lane)) } }
+    }
+    values.sort()
+    for i in 1u64..values.len() { assert values[i] != values[i - 1] }
+    assert DrawKind.Chunk.id(0) == 72057594037927936 && DrawKind.RetryJitter.id(9) == 5 << 56 | 9
+}
+
+/// The faults of 1000 store and log operations, in turn.
+fn fault_run(seed: u64, rates: FaultRates, log_first: bool) -> (Vec<Fault>, Vec<Fault>) {
+    let plan = FaultPlan.seeded(seed, rates)
+    defer FaultPlan.close(move plan)
+    let store = Vec.new<Fault>()
+    let log = Vec.new<Fault>()
+    for n in 0u64..1000 {
+        // A different interleaving must not change either list.
+        if log_first || n % 3 == 0 { log.push(plan.next(.LogFault)); plan.restart() }
+        store.push(plan.next(.StoreFault))
+        plan.restart()
+    }
+    while log.len() < 1000 { log.push(plan.next(.LogFault)); plan.restart() }
+    (store, log)
+}
+
+test "draw faults follow their rates and do not shift each other" {
+    let rates = FaultRates { crash_ppm: 50000, store_error_ppm: 100000, log_error_ppm: 0 }
+    let (store, log) = fault_run(8, rates, true)
+    let (store2, log2) = fault_run(8, rates, false)
+    assert store == store2 && log == log2
+    let crashes: u64 = 0
+    let applied: u64 = 0
+    let errors: u64 = 0
+    for f in store {
+        if f is .Error { errors += 1 }
+        if f is .Crash { applied: yes } { crashes += 1; if yes { applied += 1 } }
+    }
+    assert crashes > 30 && crashes < 75 && errors > 70 && errors < 130 && applied > 5 && applied < crashes - 5
+    for f in log { assert !(f is .Error) }
+    let (none, _n) = fault_run(8, FaultRates { crash_ppm: 0, store_error_ppm: 0, log_error_ppm: 0 }, true)
+    for f in none { assert f == Fault.None }
+}
+
+test "draw plan fails everything between a crash and the restart" {
+    let plan = FaultPlan.seeded(1, FaultRates { crash_ppm: 1000000, store_error_ppm: 0, log_error_ppm: 0 })
+    defer FaultPlan.close(move plan)
+    assert !plan.crashed() && plan.next(.StoreFault) is .Crash { .. } && plan.crashed()
+    assert plan.next(.LogFault) == Fault.Crash { applied: false }
+    plan.restart()
+    assert !plan.crashed()
+    // The same cut for the same crash, within the bytes that can be lost.
+    assert plan.cut(100) == plan.cut(100) && plan.cut(100) <= 100 && plan.cut(0) == 0
+}

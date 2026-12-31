@@ -1,0 +1,195 @@
+namespace hemoterm.tx
+
+fn at(text: str) -> RelPath fails { PathError } { RelPath.parse(text)? }
+
+/// A workspace with a file, a file in a directory, and links.
+fn sample() -> MemoryFiles fails { PathError, StoreError } {
+    let f = MemoryFiles.new()
+    errdefer f.close()
+    f.put_file(at("a")?, b"old", 0o755)?
+    f.put_file(at("d/b")?, b"bee", 0o644)?
+    f.put_link(at("in")?, Option.Some(at("d/b")?))?
+    f.put_link(at("out")?, Option.None)?
+    f.put_link(at("loop")?, Option.Some(at("loop")?))?
+    f
+}
+
+/// Runs one operation of the store by number, and shows its result.
+fn operate(op: u64) -> str needs { Store } fails { PathError, StoreError } {
+    match op {
+        0 => "${Store.load(at("a")?, 100)?.is_some()}",
+        1 => Store.write_temp(at("a")?, b"new", Option.Some(0o755))?.text,
+        2 => {
+            Store.publish(TempName { text: ".hemoterm-0-memory.tmp" }, at("a")?)?
+            "published"
+        }
+        3 => { Store.unlink(at("d/b")?)?; "unlinked" }
+        4 => "${Store.missing_parents(at("x/y/z")?)?}",
+        5 => "${Store.make_parents(at("x/y/z")?)?}",
+        6 => "${Store.list_temps()?.len()}",
+        7 => { Store.remove_parents(at("x/y/z")?, 2); "" }
+        _ => { Store.drop_temp(TempName { text: ".hemoterm-0-memory.tmp" }); "" }
+    }
+}
+
+const OPERATIONS: u64 = 9
+
+/// Brings a workspace to the state in which `op` changes something.
+fn prepared(op: u64) -> MemoryFiles fails { PathError, StoreError } {
+    let f = sample()?
+    errdefer f.close()
+    provide { Store.Memory(f) } {
+        if op == 2 || op == 8 { let _ = operate(1)? }
+        if op == 7 { let _ = operate(5)? }
+    }
+    f
+}
+
+fn load_error(name: str) -> Option<StoreError> needs { Store } fails { PathError } {
+    let result = try Store.load(at(name)?, 100)
+    if result is .Err(e) { Option.Some(e) } else { Option.None }
+}
+
+fn write_error(name: str) -> Option<StoreError> needs { Store } fails { PathError } {
+    let result = try Store.write_temp(at(name)?, b"x", Option.None)
+    if result is .Err(e) { Option.Some(e) } else { Option.None }
+}
+
+test "store loads files and follows links inside the root" {
+    let f = sample()?
+    defer MemoryFiles.close(move f)
+    provide { Store.Memory(f) } {
+        assert Store.load(at("a")?, 3)? == Option.Some(FileImage { bytes: b"old", mode: 0o755 })
+        assert Store.load(at("a")?, 1)? == Option.Some(FileImage { bytes: b"ol", mode: 0o755 })
+        assert Store.load(at("in")?, 9)? == Option.Some(FileImage { bytes: b"bee", mode: 0o644 })
+        assert Store.load(at("none")?, 9)? is .None
+        assert Store.load(at("no/such/file")?, 9)? is .None
+        assert load_error("out")? == Option.Some(StoreError.Outside)
+        assert load_error("loop")? == Option.Some(StoreError.Symlink)
+        assert load_error("d")? == Option.Some(StoreError.IsDir)
+        assert load_error("a/b")? == Option.Some(StoreError.Io { code: 20 })
+    }
+}
+
+test "store replaces a file through a temporary file" {
+    let f = sample()?
+    defer MemoryFiles.close(move f)
+    provide { Store.Memory(f) } {
+        let temp = Store.write_temp(at("d/b")?, b"new", Option.Some(0o600))?
+        assert Store.load(at("d/b")?, 9)? == Option.Some(FileImage { bytes: b"bee", mode: 0o644 })
+        let temps = Store.list_temps()?
+        assert temps.len() == 1 && temps[0] == temp && temp.text.starts_with("d/.hemoterm-")
+        Store.publish(temp, at("d/b")?)?
+        assert Store.load(at("d/b")?, 9)? == Option.Some(FileImage { bytes: b"new", mode: 0o600 })
+        assert Store.list_temps()?.is_empty()
+        let other = Store.write_temp(at("n")?, b"n", Option.None)?
+        Store.publish(other, at("n")?)?
+        assert Store.load(at("n")?, 9)? == Option.Some(FileImage { bytes: b"n", mode: 0o644 })
+        Store.unlink(at("n")?)?
+        assert Store.load(at("n")?, 9)? is .None
+    }
+}
+
+test "store refuses a change that is not to a file" {
+    let f = sample()?
+    defer MemoryFiles.close(move f)
+    let before = f.listing()
+    provide { Store.Memory(f) } {
+        assert write_error("in")? == Option.Some(StoreError.Symlink)
+        assert write_error("out")? == Option.Some(StoreError.Symlink)
+        assert write_error("d")? == Option.Some(StoreError.IsDir)
+        assert write_error("no/file")? == Option.Some(StoreError.NotFound)
+        assert write_error("a/b")? == Option.Some(StoreError.Io { code: 20 })
+        for (name, want) in [("in", StoreError.Symlink), ("d", StoreError.IsDir), ("none", StoreError.NotFound)] {
+            let result = try Store.unlink(at(name)?)
+            assert result is .Err(e) && e == want
+        }
+    }
+    assert f.listing() == before
+}
+
+test "store makes and removes parents" {
+    let f = sample()?
+    defer MemoryFiles.close(move f)
+    let before = f.listing()
+    provide { Store.Memory(f) } {
+        assert Store.missing_parents(at("d/e/f/g")?)? == 2
+        assert Store.make_parents(at("d/e/f/g")?)? == 2
+        assert Store.missing_parents(at("d/e/f/g")?)? == 0
+        assert Store.make_parents(at("d/e/f/g")?)? == 0
+        Store.remove_parents(at("d/e/f/g")?, 2)
+        assert f.listing() == before
+        // A second time changes nothing, and a directory with other content stays.
+        Store.remove_parents(at("d/e/f/g")?, 2)
+        Store.remove_parents(at("d/x")?, 1)
+        assert f.listing() == before
+        let deep = ""
+        for i in 0u64..256 { deep.push("d$i/") }
+        deep.push("f")
+        let result = try Store.missing_parents(at(deep)?)
+        assert result is .Err(e) && e == StoreError.Denied
+        let made = try Store.make_parents(at(deep)?)
+        assert made is .Err(_)
+    }
+    assert f.listing() == before
+}
+
+test "store with a plan that has no fault behaves like the layer below" {
+    for op in 0u64..OPERATIONS {
+        let plain = prepared(op)?
+        defer MemoryFiles.close(move plain)
+        let wrapped = prepared(op)?
+        defer MemoryFiles.close(move wrapped)
+        let plan = FaultPlan.new(0, Fault.None)
+        defer FaultPlan.close(move plan)
+        let want = provide { Store.Memory(plain) } { operate(op)? }
+        let got = provide { Store.Memory(wrapped), Store.Faulty(plan) } { operate(op)? }
+        assert got == want && wrapped.listing() == plain.listing()
+        assert plan.seen() == 1
+    }
+}
+
+test "store error at each operation changes nothing, and the next one works" {
+    for op in 0u64..OPERATIONS {
+        let f = prepared(op)?
+        defer MemoryFiles.close(move f)
+        let before = f.listing()
+        let plan = FaultPlan.new(0, Fault.Error)
+        defer FaultPlan.close(move plan)
+        provide { Store.Memory(f), Store.Faulty(plan) } {
+            let result = try { operate(op)? } catch { StoreError.Io { code } => "error $code", _ => ? }
+            assert op >= 7 || result == "error 5"
+            assert f.listing() == before
+            let _ = operate(op)?
+        }
+    }
+}
+
+test "store crash before and after each operation" {
+    for op in 0u64..OPERATIONS {
+        let done = prepared(op)?
+        defer MemoryFiles.close(move done)
+        let before = done.listing()
+        provide { Store.Memory(done) } { let _ = operate(op)? }
+        // Only the three reads change nothing.
+        assert (before == done.listing()) == (op == 0 || op == 4 || op == 6)
+        for applied in [false, true] {
+            let f = prepared(op)?
+            defer MemoryFiles.close(move f)
+            let plan = FaultPlan.new(0, Fault.Crash { applied })
+            defer FaultPlan.close(move plan)
+            provide { Store.Memory(f), Store.Faulty(plan) } {
+                let result = try { operate(op)? } catch { StoreError.Crashed => "crashed", _ => ? }
+                assert op >= 7 || result == "crashed"
+                let after = f.listing()
+                assert after == (if applied { done.listing() } else { before })
+                // The process is gone, so nothing else happens.
+                for later in 0u64..OPERATIONS {
+                    let again = try { operate(later)? } catch { StoreError.Crashed => "crashed", _ => ? }
+                    assert later >= 7 || again == "crashed"
+                }
+                assert f.listing() == after
+            }
+        }
+    }
+}

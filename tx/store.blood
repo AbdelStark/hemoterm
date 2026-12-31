@@ -1,0 +1,91 @@
+namespace hemoterm.tx
+
+@derive(Copy, Eq, Show) pub enum StoreError { NotFound, Denied, Symlink, Outside, IsDir, Full, Crashed, Io { code: i32 } }
+@derive(Eq) pub struct FileImage { pub bytes: Vec<u8>, pub mode: u32 }
+@derive(Eq) pub struct TempName { priv text: str }
+
+/// The files of one workspace. A failed operation has no effect.
+pub service Store {
+    /// `None` if there is no file. A file longer than `max` gives its first `max + 1` bytes, so that the caller sees it.
+    pub fn load(path: RelPath, max: u64) -> Option<FileImage> fails { StoreError }
+    /// Writes and syncs a temporary file beside `path`. Without `mode`, a new file gets the default mode.
+    pub fn write_temp(path: RelPath, bytes: [u8], mode: Option<u32>) -> TempName fails { StoreError }
+    /// Renames over `path` and syncs the directory.
+    pub fn publish(temp: TempName, path: RelPath) fails { StoreError }
+    pub fn unlink(path: RelPath) fails { StoreError }
+    pub fn drop_temp(temp: TempName)
+    /// How many directories `make_parents` would create.
+    pub fn missing_parents(path: RelPath) -> u8 fails { StoreError }
+    /// How many directories it created. More than 255 is `Denied`.
+    pub fn make_parents(path: RelPath) -> u8 fails { StoreError }
+    /// Removes the nearest `count` parents, each only if it is empty.
+    pub fn remove_parents(path: RelPath, count: u8)
+    pub fn list_temps() -> Vec<TempName> fails { StoreError }
+}
+
+/// Passes each operation on, except where `plan` has a fault. A crash also fails every later operation.
+pub layer Store.Faulty(plan: view FaultPlan): Store needs { Store } {
+    pub fn load(path: RelPath, max: u64) -> Option<FileImage> fails { StoreError } {
+        let fault = store_fault(plan)?
+        let out = try Store.load(path, max)
+        store_crash(fault)?
+        out?
+    }
+    pub fn write_temp(path: RelPath, bytes: [u8], mode: Option<u32>) -> TempName fails { StoreError } {
+        let fault = store_fault(plan)?
+        let out = try Store.write_temp(path, bytes, mode)
+        store_crash(fault)?
+        out?
+    }
+    pub fn publish(temp: TempName, path: RelPath) fails { StoreError } {
+        let fault = store_fault(plan)?
+        let out = try Store.publish(temp, path)
+        store_crash(fault)?
+        out?
+    }
+    pub fn unlink(path: RelPath) fails { StoreError } {
+        let fault = store_fault(plan)?
+        let out = try Store.unlink(path)
+        store_crash(fault)?
+        out?
+    }
+    pub fn drop_temp(temp: TempName) {
+        if plan.next().takes_effect() { Store.drop_temp(temp) }
+    }
+    pub fn missing_parents(path: RelPath) -> u8 fails { StoreError } {
+        let fault = store_fault(plan)?
+        let out = try Store.missing_parents(path)
+        store_crash(fault)?
+        out?
+    }
+    pub fn make_parents(path: RelPath) -> u8 fails { StoreError } {
+        let fault = store_fault(plan)?
+        let out = try Store.make_parents(path)
+        store_crash(fault)?
+        out?
+    }
+    pub fn remove_parents(path: RelPath, count: u8) {
+        if plan.next().takes_effect() { Store.remove_parents(path, count) }
+    }
+    pub fn list_temps() -> Vec<TempName> fails { StoreError } {
+        let fault = store_fault(plan)?
+        let out = try Store.list_temps()
+        store_crash(fault)?
+        out?
+    }
+}
+
+/// Fails if the operation must not run.
+priv fn store_fault(plan: FaultPlan) -> Fault fails { StoreError } {
+    let fault = plan.next()
+    match fault {
+        .Error => fail .Io { code: 5 },
+        .Crash { applied: false } => fail .Crashed,
+        _ => fault,
+    }
+}
+
+/// Fails if the crash came after the operation.
+priv fn store_crash(fault: Fault) fails { StoreError } {
+    if fault is .Crash { .. } { fail .Crashed }
+}

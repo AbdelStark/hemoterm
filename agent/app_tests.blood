@@ -1,25 +1,5 @@
 namespace hemoterm.agent
 
-/// Only commands. The other operations are not used when an App closes.
-layer ToolExec.Commands: ToolExec needs { hemoterm.tx.Proc } {
-    pub fn read(args: ReadArgs) -> ToolText fails { ToolError } { fail .UnknownTool }
-    pub fn list_files() -> FileList fails { ToolError } { fail .UnknownTool }
-    pub fn stage(change: ChangeArgs) -> hemoterm.tx.PendingPatch fails { ToolError } { fail .UnknownTool }
-    pub fn commit(move p: hemoterm.session.LoggedPatch) -> hemoterm.tx.Receipt fails { hemoterm.tx.CommitError } {
-        let _ = hemoterm.session.LoggedPatch.release(move p)
-        fail .Unknown
-    }
-    pub fn spawn(args: BashArgs) -> hemoterm.tx.ChildHandle fails { ToolError } {
-        try { hemoterm.tx.Proc.spawn(args.command)? } catch { e => fail .Proc { error: e } }
-    }
-    pub fn poll_child(h: hemoterm.tx.ChildHandle, mut out: Vec<u8>) -> hemoterm.tx.ChildPoll { hemoterm.tx.Proc.poll(h, mut out) }
-    pub fn stop_child(h: hemoterm.tx.ChildHandle) { hemoterm.tx.Proc.stop(h) }
-    pub fn reap(move h: hemoterm.tx.ChildHandle, how: hemoterm.tx.Reap) -> hemoterm.tx.ChildExit { hemoterm.tx.Proc.reap(move h, how) }
-    pub fn ext_tools() -> Vec<ToolSpec> { [] }
-    pub fn ext_call(tool: str, args_json: str) -> ExtReply fails { ToolError } { fail .UnknownTool }
-    pub fn ext_admin(op: hemoterm.tui.ExtOp) -> str fails { ToolError } { fail .UnknownTool }
-}
-
 /// Counts open streams.
 layer LlmStream.Count(open_streams: view std.sync.Shared<std.sync.Mutex<u64>>): LlmStream {
     pub fn open(request: ModelRequest) -> u64 {
@@ -60,10 +40,12 @@ fn session_with_open_call() -> hemoterm.session.MemoryLog fails { hemoterm.sessi
 fn close_in(kind: u64, log: hemoterm.session.MemoryLog, script: hemoterm.tx.ProcScript) -> u64 fails { hemoterm.session.LoadError, hemoterm.tx.PathError, hemoterm.tx.PatchError, ToolError } {
     let streams = std.sync.Shared.new_mutex<u64>(0)
     defer std.sync.Shared.release_mutex(move streams)
+    let files = hemoterm.tx.MemoryFiles.new()
+    defer hemoterm.tx.MemoryFiles.close(move files)
     let bytes = log.bytes()
     let tree = hemoterm.session.load(bytes.view_of())?.tree
     let before = tree.len()
-    provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Proc.Script(script), ToolExec.Commands, LlmStream.Count(streams) } {
+    provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(script), ExtHost.None, Tools, LlmStream.Count(streams) } {
         let phase = match kind {
             0 => Phase.Idle,
             1 => Phase.Streaming { stream: LlmStream.open(ModelRequest { model: config().model, system: "", messages: [], tools: [], max_output: 1 }) ?? 0 },

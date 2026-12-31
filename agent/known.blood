@@ -1,0 +1,45 @@
+namespace hemoterm.agent
+
+/// What the model knows about files: those that it read completely, and those that it changed.
+/// A file of which it saw only a part after that is unknown, because the log does not say what the rest was.
+/// Only the active path counts. `log` is the content that `t` belongs to.
+/// An undo is left out, so that the next change fails with `Stale` and the model reads the file again.
+pub fn known_files(log: [u8], t: hemoterm.session.Tree) -> Map<str, hemoterm.tx.FileState> {
+    let known = Map.new<str, hemoterm.tx.FileState>()
+    let .Some(head) = t.head() else { return known }
+    let ids = t.path(head)
+    // The calls of the last reply. Some providers use the same ids again in the next one.
+    let reads = Map.new<str, str>()
+    let writes = Map.new<str, bool>()
+    let intents = Map.new<u64, str>()
+    let root = "/"
+    for i in 0u64..ids.len() {
+        let id = ids[ids.len() - 1 - i]
+        let .Some(record) = hemoterm.session.record_at(log, t, id) else { continue }
+        match record.body {
+            .Session { workspace, .. } => root = workspace.clone(),
+            .Assistant { .. } => {
+                reads.clear()
+                writes.clear()
+            }
+            .ToolCall { call, tool, args_json } => {
+                if tool == "read" { if read_path(root, args_json) is .Some(path) { reads.insert(call.clone(), path) } }
+                if tool == "write" || tool == "edit" { writes.insert(call.clone(), true) }
+            }
+            .ToolResult { call, text, is_error: false, .. } => if reads.get_cloned(call) is .Some(path) {
+                if is_whole_file(text) { known.insert(path, hemoterm.tx.FileState.of(Option.Some(std.bytes.of_str(text)))) } else { let _ = known.remove(path) }
+            },
+            .Intent { call, patch, reverts: .None } => if writes.contains(call) { intents.insert(id, patch.path.text()) },
+            .Commit { intent, post, .. } => if intents.get_cloned(intent) is .Some(path) { known.insert(path, post) },
+            _ => {}
+        }
+    }
+    known
+}
+
+priv fn read_path(root: str, args_json: str) -> Option<str> {
+    let given: Option<str> = try { std.json.Cursor.new(std.bytes.of_str(args_json)).field("path")?.as_str()? }
+    let .Some(text) = given else { return .None }
+    let path = try hemoterm.tx.RelPath.parse_in(root, text)
+    if path is .Ok(p) { Option.Some(p.text()) } else { Option.None }
+}

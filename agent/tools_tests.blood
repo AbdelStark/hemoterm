@@ -1,0 +1,158 @@
+namespace hemoterm.agent
+
+fn rel(text: str) -> hemoterm.tx.RelPath fails { hemoterm.tx.PathError } { hemoterm.tx.RelPath.parse(text)? }
+
+fn state_of(text: str) -> Option<hemoterm.tx.FileState> { Option.Some(hemoterm.tx.FileState.of(Option.Some(std.bytes.of_str(text)))) }
+
+/// Runs `read` on a file with this content.
+fn read_of(content: [u8], offset: u64, limit: u64) -> Result<ToolText, ToolError> fails { hemoterm.tx.PathError, hemoterm.tx.StoreError } {
+    let files = hemoterm.tx.MemoryFiles.new()
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    let script = hemoterm.tx.ProcScript.new([])
+    defer hemoterm.tx.ProcScript.close(move script)
+    files.put_file(rel("f")?, content, 420)?
+    provide { hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(script), ExtHost.None, Tools } {
+        try ToolExec.read(ReadArgs { path: rel("f")?, offset, limit })
+    }
+}
+
+fn read_ok(content: [u8], offset: u64, limit: u64) -> ToolText fails { hemoterm.tx.PathError, hemoterm.tx.StoreError, ToolError } {
+    let got = read_of(content, offset, limit)?
+    got?
+}
+
+/// The new state of the file, or the error. `now` is its content.
+fn stage_on(now: Option<str>, known: Option<hemoterm.tx.FileState>, change: ChangeArgs) -> Result<hemoterm.tx.Patch, ToolError> fails { hemoterm.tx.PathError, hemoterm.tx.StoreError } {
+    let files = hemoterm.tx.MemoryFiles.new()
+    defer hemoterm.tx.MemoryFiles.close(move files)
+    let script = hemoterm.tx.ProcScript.new([])
+    defer hemoterm.tx.ProcScript.close(move script)
+    if now is .Some(text) { files.put_file(rel("d/f")?, std.bytes.of_str(text), 420)? }
+    provide { hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(script), ExtHost.None, Tools } {
+        let staged = try ToolExec.stage(change, known)
+        match move staged {
+            .Ok(p) => {
+                let patch = p.patch().to_owned()
+                p.discard()
+                Result<hemoterm.tx.Patch, ToolError>.Ok(patch)
+            }
+            .Err(e) => Result<hemoterm.tx.Patch, ToolError>.Err(e),
+        }
+    }
+}
+
+fn error_of(r: Result<hemoterm.tx.Patch, ToolError>) -> Option<ToolError> { if r is .Err(e) { Option.Some(e) } else { Option.None } }
+
+fn write_args(content: str) -> ChangeArgs fails { hemoterm.tx.PathError } { ChangeArgs.Write { path: rel("d/f")?, content: content.clone() } }
+fn edit_args(old: str, new: str) -> ChangeArgs fails { hemoterm.tx.PathError } { ChangeArgs.Edit { path: rel("d/f")?, old: old.clone(), new: new.clone(), all: false } }
+
+test "tools change a file only if the model knows what is in it" {
+    let edit = edit_args("a", "b")?
+    let write = write_args("b")?
+    // Known and equal.
+    assert stage_on(.Some("a"), state_of("a"), edit)? is .Ok(_)
+    assert stage_on(.Some("a"), state_of("a"), write)? is .Ok(_)
+    // Known, but it changed since.
+    assert error_of(stage_on(.Some("a"), state_of("x"), edit)?) == Option.Some(ToolError.Stale)
+    assert error_of(stage_on(.Some("a"), state_of("x"), write)?) == Option.Some(ToolError.Stale)
+    // Never seen.
+    assert stage_on(.Some("a"), .None, edit)? is .Ok(_)
+    assert error_of(stage_on(.Some("a"), .None, write)?) == Option.Some(ToolError.Unread)
+    // There is no file.
+    let created = stage_on(.None, state_of("gone"), write)?
+    assert created is .Ok(_) && created.map { move p => p.made_dirs } == Result<u8, ToolError>.Ok(1)
+    assert error_of(stage_on(.None, .None, edit)?) == Option.Some(ToolError.Store { error: .NotFound })
+}
+
+test "tools pass the reason of a refused change on" {
+    assert error_of(stage_on(.Some("aa"), .None, edit_args("a", "b")?)?) == Option.Some(ToolError.Patch { error: .Ambiguous { count: 2 } })
+    assert error_of(stage_on(.Some("a"), state_of("a"), write_args("a")?)?) == Option.Some(ToolError.Patch { error: .NoChange })
+    let git = ChangeArgs.Write { path: rel(".git/config")?, content: "x" }
+    assert error_of(stage_on(.None, .None, git)?) == Option.Some(ToolError.Path { error: .GitDir })
+}
+
+test "tools read gives whole lines and says what is missing" {
+    let whole = read_ok(b"a\nb\nc\n", 1, 2000)?
+    assert whole.text == "a\nb\nc\n" && whole.dropped == 0 && Option.Some(whole.state) == state_of("a\nb\nc\n")
+    // Without the last newline, too, the text is the file.
+    assert read_ok(b"a\nb", 1, 2)?.text == "a\nb"
+    assert read_ok(b"", 1, 1)?.text == ""
+    let head = read_ok(b"a\nb\nc\n", 1, 2)?
+    assert head.text == "a\nb\n[hemoterm: lines 1 to 2 of 3; continue with offset 3]" && head.dropped == 2 && head.state == whole.state
+    assert read_ok(b"a\nb\nc", 3, 9)?.text == "c\n[hemoterm: lines 3 to 3 of 3]"
+    let past = read_ok(b"a\nb\n", 3, 1)?
+    assert past.text == "[hemoterm: the file has 2 lines]" && past.dropped == 4
+    assert read_ok(b"", 2, 1)?.text == "[hemoterm: the file has 0 lines]"
+    assert read_of(b"a", 0, 1)? is .Err(.BadArguments)
+    assert read_of(b"a\x00", 1, 1)? is .Err(.Patch { error: .Binary })
+    assert read_of(b"\xFF", 1, 1)? is .Err(.Patch { error: .Binary })
+}
+
+test "tools read stops at 256 KiB, between lines or else between characters" {
+    // 100 bytes a line, so line 2,622 would pass the limit.
+    let lines = "${"x".repeat(99)}\n".repeat(3000)
+    let some = read_ok(std.bytes.of_str(lines), 1, 9999)?
+    assert some.text.ends_with("x\n[hemoterm: lines 1 to 2621 of 3000; continue with offset 2622]") && some.dropped == 37900
+    // One byte, then characters of three bytes: the limit falls inside one.
+    let long = "a${"€".repeat(100000)}\nend\n"
+    let part = read_ok(std.bytes.of_str(long), 1, 9999)?
+    assert part.text.ends_with("€\n[hemoterm: only the start of line 1 of 2; continue with offset 2]")
+    assert long.len() - part.dropped == 262144
+    let exact = "y".repeat(262144)
+    assert read_ok(std.bytes.of_str(exact), 1, 1)?.dropped == 0
+    let big = Vec.filled<u8>(hemoterm.tx.MAX_FILE_BYTES + 1, 'a')
+    assert read_of(big.view_of(), 1, 1)? is .Err(.Patch { error: .TooLarge })
+}
+
+fn read_call(call: str, path: str) -> hemoterm.session.Body {
+    hemoterm.session.Body.ToolCall { call: call.clone(), tool: "read", args_json: "{\"path\":\"$path\"}" }
+}
+
+fn read_result(call: str, text: str) -> hemoterm.session.Body { hemoterm.session.Body.ToolResult { call: call.clone(), text: text.clone(), is_error: false, dropped: 0 } }
+
+fn known_text(w: Written, path: str) -> Option<hemoterm.tx.FileState> { known_files(w.log.view_of(), w.tree).get_cloned(path) }
+
+fn Written.change(mut w: Written, tool: str, from: str, to: str, reverts: Option<u64>) fails { hemoterm.tx.PathError, hemoterm.tx.PatchError } {
+    let p = hemoterm.tx.stage_write(rel("src/a")?, Option.Some(std.bytes.of_str(from)), std.bytes.of_str(to))?
+    let patch = p.patch().to_owned()
+    p.discard()
+    let post = patch.post
+    w.add(.ToolCall { call: "w", tool: tool.clone(), args_json: "{}" })
+    w.add(.Intent { call: "w", patch, reverts })
+    w.add(.Commit { intent: w.tree.len() - 1, post, recovered: false })
+}
+
+test "tools know the files of the active path after a reload" {
+    let w = written()
+    w.add(say([], base_request("m", 0)))
+    w.add(read_call("a", "src/a"))
+    w.add(read_call("b", "/w/b"))
+    w.add(read_call("c", "c"))
+    w.add(read_call("d", "d"))
+    w.add(read_result("a", "one\n"))
+    w.add(read_result("b", "two"))
+    w.add(read_result("c", "x\n[hemoterm: lines 1 to 1 of 2; continue with offset 2]"))
+    w.add(.ToolResult { call: "d", text: "no such file", is_error: true, dropped: 0 })
+    let before = w.tree.len() - 1
+    assert known_text(w, "src/a") == state_of("one\n") && known_text(w, "b") == state_of("two")
+    // Only a part was shown, and the log does not say what the rest was.
+    assert known_text(w, "c") is .None && known_text(w, "d") is .None
+    w.add(say([], base_request("m", 0)))
+    // Something else may have changed the file since. If the old state stayed, a file that is too long to read whole could never be edited again.
+    w.add(read_call("b", "b"))
+    w.add(read_result("b", "tw\n[hemoterm: only the start of line 1 of 1]"))
+    assert known_text(w, "b") is .None
+    w.change("edit", "one\n", "three", .None)?
+    assert known_text(w, "src/a") == state_of("three")
+    let edited = w.tree.len() - 1
+    // The model does not see an undo or the change of an extension.
+    w.change("undo", "three", "one\n", Option.Some(edited - 1))?
+    w.add(say([], base_request("m", 0)))
+    w.change("other", "one\n", "four", .None)?
+    assert known_text(w, "src/a") == state_of("three")
+    // The head moves to before the edit, and then to before everything.
+    w.add(.Head { to: before })
+    assert known_text(w, "src/a") == state_of("one\n")
+    w.add(.Head { to: 0 })
+    assert known_files(w.log.view_of(), w.tree).is_empty()
+}

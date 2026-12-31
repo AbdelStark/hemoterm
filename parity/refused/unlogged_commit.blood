@@ -1,0 +1,7 @@
+// expect: type_mismatch
+// at: commits_unlogged
+namespace refused
+
+pub fn commits_unlogged(move p: hemoterm.tx.PendingPatch) -> hemoterm.tx.Receipt needs { hemoterm.agent.ToolExec } fails { hemoterm.tx.CommitError } {
+    hemoterm.agent.ToolExec.commit(move p)?
+}

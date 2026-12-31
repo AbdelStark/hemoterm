@@ -1,0 +1,5 @@
+// expect: service_wiring
+// at: hidden_render
+namespace refused
+
+pub fn hidden_render() { hemoterm.agent.Render.present(b"x") }

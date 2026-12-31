@@ -1,0 +1,6 @@
+namespace refused
+
+pub fn drops_app(move a: hemoterm.agent.App) -> u64 needs { hemoterm.agent.LlmStream, hemoterm.agent.ToolExec, hemoterm.session.SessionLog } {
+    hemoterm.agent.App.close(move a)
+    1
+}

@@ -1,0 +1,9 @@
+// expect: linear_not_consumed
+// at: drops_on_error
+namespace refused
+
+pub fn drops_on_error(move p: hemoterm.tx.PendingPatch, r: hemoterm.session.Record) -> u64 needs { hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    let id = hemoterm.session.SessionLog.append(r, .Sync)?
+    hemoterm.tx.PendingPatch.discard(move p)
+    id
+}

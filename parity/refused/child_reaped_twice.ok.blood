@@ -1,0 +1,5 @@
+namespace refused
+
+pub fn reaps_twice(move h: hemoterm.tx.ChildHandle) needs { hemoterm.agent.ToolExec } {
+    let _ = hemoterm.agent.ToolExec.reap(move h, .Kill)
+}

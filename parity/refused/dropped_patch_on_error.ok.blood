@@ -1,0 +1,6 @@
+namespace refused
+
+pub fn drops_on_error(move p: hemoterm.tx.PendingPatch, r: hemoterm.session.Record) -> u64 needs { hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
+    hemoterm.tx.PendingPatch.discard(move p)
+    hemoterm.session.SessionLog.append(r, .Sync)?
+}

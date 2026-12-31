@@ -1,0 +1,6 @@
+namespace refused
+
+pub fn drops_child(move h: hemoterm.tx.ChildHandle) -> u64 needs { hemoterm.agent.ToolExec } {
+    let _ = hemoterm.agent.ToolExec.reap(move h, .Kill)
+    1
+}

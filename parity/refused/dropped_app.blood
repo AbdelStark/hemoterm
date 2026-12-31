@@ -1,0 +1,5 @@
+// expect: linear_not_consumed
+// at: drops_app
+namespace refused
+
+pub fn drops_app(move a: hemoterm.agent.App) -> u64 { 1 }

@@ -129,15 +129,19 @@ Tool calls are executed only after `ToolUse`. After any other reason, each call 
 
 `host.Http` runs one worker task per stream. The task owns the linear `http.HttpStream`, and passes chunks through a bounded channel to `poll`, which uses `try_recv` and so never blocks. `cancel` fires the task's `CancelToken`; the task closes the stream. Connecting may take 10 seconds, and 120 seconds without any byte is a `Timeout`.
 
-- Only `https` is accepted, except for loopback addresses, so that local servers work.
+Four tasks start together with the event loop and wait for streams. The library cannot interrupt a name lookup or a connect, so a cancelled task can be busy for some seconds, and another one serves the next stream. At exit, hemoterm waits for such a task after it has restored the terminal.
+
+`LlmError` tells the loop what to do. What the user has to know, such as the name of an unset variable or the text of the server's error, is a note. The event loop takes notes with `Connections.take_note` and shows them as notices.
+
+- Only `https` is accepted, except for `localhost`, `127.0.0.0/8` and `::1`, so that local servers work. Private addresses are allowed with `https`.
 - Redirects are errors, because following one could send the key elsewhere.
-- The TLS implementation of the compiler distribution is unaudited, and its authors advise against production use. The first live request of an installation shows this once. `base_url` may point to a local TLS-terminating proxy instead.
+- The TLS implementation of the compiler distribution is unaudited, and its authors advise against production use. The first live request of an installation shows this once, and creates the file `tls-notice` in the state directory to remember it. `base_url` may point to a local TLS-terminating proxy instead.
 
 ### Retries
 
 The agent retries `RateLimited`, `Overloaded`, `Transport` and `Timeout` only when no event has arrived yet: up to 4 times after 1, 2, 4 and 8 seconds, or after `retry_after_ms` if it is longer, at most 60 seconds. Each delay is multiplied by a factor from 0.75 to 1.25 drawn from the run seed. After the first event, a failure ends the turn, because a retry would show text twice.
 
-Status 402 gives `Quota`, 429 `RateLimited`; 408, 409 and 500 or above give `Overloaded`. If the response has `x-should-retry: false`, or a 429 names a spending limit in its error code, the error is `Quota` for 429 and `BadRequest` otherwise. Neither is retried.
+Status 402 gives `Quota`, 429 `RateLimited`; 408, 409 and 500 or above give `Overloaded`. If the response has `x-should-retry: false`, or a 429 names a spending limit in its error code, the error is `Quota` for 429 and `BadRequest` otherwise. Neither is retried. `retry-after` counts if it is a number of seconds, and at most as one hour. Apart from 200, 401 and 403, any other status is a `BadRequest`, a redirect too.
 
 ### LlmReplay
 
@@ -154,7 +158,7 @@ Status 402 gives `Quota`, 429 `RateLimited`; 408, 409 and 500 or above give `Ove
 | `key_env` unset | `Config`, naming the variable, before any connection |
 | HTTP 401 or 403 | `Auth`; no retry |
 | HTTP 400 with the code `context_length_exceeded` | `ContextTooLong`. `messages` has no code for this, so there it is `BadRequest` |
-| Error body contains the key | Error bodies are cut to 500 characters and the key's value is replaced by `[key]` |
+| Error body contains the key | A note is cut to 500 bytes, and the key's value is replaced by `[key]` |
 | Stream task is slow | `poll` returns `Pending`; the interface keeps running |
 
 ## Alternatives Considered

@@ -159,9 +159,9 @@ test "layout editor grows and overlay takes up to half the screen" {
     assert cursor.row == 22
     assert layout_trim(layout_test_row(g, t, 15)) == ""
     assert layout_trim(layout_test_row(g, t, 16)) == ""
-    assert layout_trim(layout_test_row(g, t, 17)) == "a"
-    assert layout_trim(layout_test_row(g, t, 18)) == "b"
-    assert layout_trim(layout_test_row(g, t, 19)) == "c"
+    assert layout_trim(layout_test_row(g, t, 17)) == "> a"
+    assert layout_trim(layout_test_row(g, t, 18)) == "  b"
+    assert layout_trim(layout_test_row(g, t, 19)) == "  c"
     assert layout_trim(layout_test_row(g, t, 20)) == "one"
     assert layout_trim(layout_test_row(g, t, 21)) == "two"
     assert layout_trim(layout_test_row(g, t, 22)) == "three"

@@ -6,13 +6,23 @@ priv const READ_BYTES: u64 = 262144
 /// Starts the last line of a result that is not the whole file.
 priv const OMITTED: str = "[hemoterm: "
 
+/// The most files that the picker offers.
+priv const MAX_LISTED: u64 = 50000
+
+/// Directories that the picker leaves out, unless the configuration names others.
+pub fn default_ignore_dirs() -> Vec<str> { [".git", "node_modules", "target", "dist", ".venv", ".lake"] }
+
 /// The tools, over the files and processes of a workspace. Native, browser and test runs use this one and differ below it.
-pub layer Tools: ToolExec needs { hemoterm.tx.Store, hemoterm.tx.Proc, ExtHost } {
+pub layer Tools(ignore_dirs: Vec<str>): ToolExec needs { hemoterm.tx.Store, hemoterm.tx.Proc, ExtHost } {
     pub fn read(args: ReadArgs) -> ToolText fails { ToolError } {
         read_file(args, loaded(try hemoterm.tx.Store.load(args.path, hemoterm.tx.MAX_FILE_BYTES))?)?
     }
-    // shortcut: there is no way to list files yet, and only the picker asks (#74)
-    pub fn list_files() -> FileList fails { ToolError } { fail .UnknownTool }
+    pub fn list_files() -> FileList fails { ToolError } {
+        let paths = hemoterm.tx.Store.list_files(ignore_dirs, MAX_LISTED) catch { e => fail .Store { error: e } }
+        let truncated = paths.len() > MAX_LISTED
+        paths.truncate(MAX_LISTED)
+        FileList { paths, truncated }
+    }
     pub fn stage(change: ChangeArgs, known: Option<hemoterm.tx.FileState>) -> hemoterm.tx.PendingPatch fails { ToolError } {
         let path = match change {
             .Exact { patch } => return hemoterm.tx.stage_patch(patch),

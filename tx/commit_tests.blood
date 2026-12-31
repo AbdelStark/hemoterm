@@ -31,6 +31,7 @@ layer Store.Meddled(files: view MemoryFiles, target: view RelPath, how: Meddle, 
     fn make_parents(path: RelPath) -> u8 fails { StoreError } { Store.make_parents(path)? }
     fn remove_parents(path: RelPath, count: u8) { Store.remove_parents(path, count) }
     fn list_temps() -> Vec<TempName> fails { StoreError } { Store.list_temps()? }
+    fn list_files(skip: Vec<str>, max: u64) -> Vec<str> fails { StoreError } { Store.list_files(skip, max)? }
 }
 
 const CASES: u64 = 3

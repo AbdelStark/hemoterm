@@ -84,3 +84,44 @@ test "picker selection moves and stops at the ends" {
     Picker.step(mut p, false)
     assert p.selected == 1
 }
+
+test "picker follows the word that is typed and ends with it" {
+    let p = Picker.files(picker_paths(3))
+    let e = Editor.new()
+    Editor.insert(mut e, "see @file2")
+    assert p.follow(e) && p.query == "file2" && p.choice() == Option.Some("src/file2.blood")
+    Editor.insert(mut e, " ")
+    assert !p.follow(e)
+    for (text, more) in [("/he", true), ("/", true), ("/fork 1", false), ("", false), ("he", false)] {
+        let c = Picker.commands()
+        let line = Editor.new()
+        Editor.insert(mut line, text)
+        assert c.follow(line) == more
+    }
+}
+
+test "picker puts the choice in and says when a command was complete" {
+    for (text, after, whole) in [("/he", "/help", false), ("/help", "/help", true), ("/zzz", "/zzz", true), ("a @file1", "a src/file1.blood", false), ("@zzz", "@zzz", false), ("/x @zzz", "/x @zzz", false)] {
+        let p = if text.starts_with("/") && !text.contains("@") { Picker.commands() } else { Picker.files(picker_paths(3)) }
+        let e = Editor.new()
+        Editor.insert(mut e, text)
+        let _ = p.follow(e)
+        assert p.put(mut e) == whole && e.text == after
+    }
+    for name in command_names() {
+        let p = Picker.commands()
+        let e = Editor.new()
+        Editor.insert(mut e, "/$name")
+        assert p.follow(e) && p.put(mut e)
+    }
+}
+
+test "picker shows the selection, also below the first rows" {
+    let p = Picker.files(picker_paths(5))
+    assert picker_rows(p, 3) == ["", "> src/file0.blood", "  src/file1.blood"]
+    for _ in 0u64..3 { p.step(true) }
+    assert picker_rows(p, 3) == ["", "  src/file2.blood", "> src/file3.blood"]
+    assert picker_rows(p, 24).len() == 6
+    p.set_query("zzz")
+    assert picker_rows(p, 24) == ["zzz", "  nothing matches"]
+}

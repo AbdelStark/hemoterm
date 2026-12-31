@@ -83,7 +83,7 @@ test "interrupt: the timeout also ends a command that never stops printing" {
     let model = ModelScript.new([asks([bash("c1", "yes")])], 1)
     defer ModelScript.close(move model)
     let verdict = Verdict.Approve { source: "test" }
-    provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Store.Memory(files), Proc.Flood, ExtHost.None, Tools, LlmReplay(model), Approval.Fixed(verdict), Render.Keep(shown) } {
+    provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Store.Memory(files), Proc.Flood, ExtHost.None, Tools(default_ignore_dirs()), LlmReplay(model), Approval.Fixed(verdict), Render.Keep(shown) } {
         let _ = hemoterm.session.SessionLog.append(session_record(.Session { schema: hemoterm.session.SCHEMA, workspace: "/w", prompt: "prompt/1", build: "test" }), .Sync)?
         let bytes = log.bytes()
         let a = App.open(config(), hemoterm.session.load(bytes.view_of())?.tree.clone(), bytes.clone())

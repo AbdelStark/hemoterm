@@ -54,6 +54,36 @@ pub fn Picker.choice(p: Picker) -> Option<str> {
     Option.Some(item)
 }
 
+/// Filters by the word that is being typed after `@` or `/`. `false` if the cursor left it, so there is nothing to pick for.
+pub fn Picker.follow(mut p: Picker, e: Editor) -> bool {
+    let start = picker_file_token_start(e.text, e.at)
+    let command = start == e.at
+    if command { start = 0 }
+    if start == e.at || command && (!e.text.starts_with("/") || e.text[..e.at].contains(" ")) { return false }
+    Picker.set_query(mut p, e.text[start + 1..e.at].clone())
+    true
+}
+
+/// Puts the choice in the place of the word. `true` if the line was already a whole command, so Enter means to run it.
+pub fn Picker.put(p: Picker, mut e: Editor) -> bool {
+    let before = e.text.clone()
+    let file = picker_file_token_start(e.text, e.at) != e.at
+    if p.choice() is .Some(item) { if file { picker_insert_file(mut e, item) } else { picker_insert_command(mut e, item) } }
+    !file && e.text == before
+}
+
+/// The query, and the ranked items around the selected one. A mark says which that is, not only a color.
+priv fn picker_rows(p: Picker, height: u16) -> Vec<str> {
+    let rows: Vec<str> = [p.query.clone()]
+    if p.ranked.is_empty() { return [p.query.clone(), "  nothing matches"] }
+    let room = std.num.max(height.to_u64(), 2) - 1
+    let first = (p.selected + 1).saturating_sub(room)
+    for i in first..std.num.min(first + room, p.ranked.len()) {
+        rows.push("${if i == p.selected { ">" } else { " " }} ${p.items.get_cloned(p.ranked[i]) ?? ""}")
+    }
+    rows
+}
+
 /// `@` opens the file picker only at a word start.
 pub fn picker_opens_file(text: str, at: u64) -> bool {
     if at == 0 || at > text.len() { return false }

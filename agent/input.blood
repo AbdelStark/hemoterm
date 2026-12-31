@@ -6,7 +6,10 @@ priv const QUIT_MS: u64 = 1000
 priv fn app_input(mut a: App, input: hemoterm.tui.Input) needs { LlmStream, ToolExec, hemoterm.session.SessionLog } fails { hemoterm.session.LogError } {
     match input {
         .Key { key } => app_key(mut a, key)?,
-        .Paste { text } => if a.view.overlay is .None { hemoterm.tui.Editor.insert(mut a.view.editor, text) },
+        .Paste { text } => if a.view.overlay is .None | .Picker { .. } {
+            hemoterm.tui.Editor.insert(mut a.view.editor, text)
+            picker_follow(mut a)
+        },
         // The host asked the terminal, not the App.
         .Reply { .. } => {}
         .Notice { text } => app_say(mut a, .Warn, text),
@@ -45,18 +48,56 @@ priv fn app_key(mut a: App, key: hemoterm.tui.Key) needs { LlmStream, ToolExec, 
         }
         .Some(.Deny) => call_decide(mut a, .Deny { reason: "the user said no", source: "user" })?,
         .Some(.Close) => a.view.overlay = hemoterm.tui.Overlay.None,
-        .Some(.Move) => tree_step(mut a, if key is .Up { -1 } else { 1 }),
-        .Some(.MovePage) => tree_step(mut a, if key is .PageUp { -hemoterm.tui.TREE_PAGE } else { hemoterm.tui.TREE_PAGE }),
+        .Some(.Move) => panel_step(mut a, if key is .Up { -1 } else { 1 }),
+        .Some(.MovePage) => panel_step(mut a, if key is .PageUp { -hemoterm.tui.TREE_PAGE } else { hemoterm.tui.TREE_PAGE }),
         .Some(.ScrollDiff) => a.view.scroll_panel(match key { .Up => -1, .Down => 1, .PageUp => -hemoterm.tui.TREE_PAGE, _ => hemoterm.tui.TREE_PAGE }, a.screen.size),
         .Some(.MoveHead) | .Some(.Fork) => tree_choose(mut a, action == Option.Some(hemoterm.tui.Action.Fork))?,
-        _ => if a.view.overlay is .None { hemoterm.tui.Editor.key(mut a.view.editor, key, a.screen.size.cols) },
+        .Some(.Choose) => {
+            let whole = if a.view.overlay is .Picker { p } { p.put(mut a.view.editor) } else { false }
+            a.view.overlay = hemoterm.tui.Overlay.None
+            if whole { app_submit(mut a)? }
+        }
+        _ => if a.view.overlay is .None | .Picker { .. } { editor_key(mut a, key) },
     }
 }
 
-priv fn tree_step(mut a: App, by: i64) {
-    if move std.mem.replace(mut a.view.overlay, hemoterm.tui.Overlay.None) is .Tree { t } {
-        t.step(by)
-        a.view.overlay = hemoterm.tui.Overlay.Tree { t }
+/// Moves the selection of the tree or of the picker.
+priv fn panel_step(mut a: App, by: i64) {
+    match move std.mem.replace(mut a.view.overlay, hemoterm.tui.Overlay.None) {
+        .Tree { t } => {
+            t.step(by)
+            a.view.overlay = hemoterm.tui.Overlay.Tree { t }
+        }
+        .Picker { p } => {
+            p.step(by > 0)
+            a.view.overlay = hemoterm.tui.Overlay.Picker { p }
+        }
+        other => a.view.overlay = other,
+    }
+}
+
+/// `@` at the start of a word and `/` in an empty editor open a picker.
+priv fn editor_key(mut a: App, key: hemoterm.tui.Key) needs { ToolExec } {
+    let before = a.view.editor.text.clone()
+    hemoterm.tui.Editor.key(mut a.view.editor, key, a.screen.size.cols)
+    if !(a.view.overlay is .None) { return picker_follow(mut a) }
+    if key == (hemoterm.tui.Key.Char { c: '/' }) && hemoterm.tui.picker_opens_command(before) { a.view.overlay = hemoterm.tui.Overlay.Picker { p: hemoterm.tui.Picker.commands() } }
+    if key == (hemoterm.tui.Key.Char { c: '@' }) && hemoterm.tui.picker_opens_file(a.view.editor.text, a.view.editor.at) {
+        let listed = try ToolExec.list_files()
+        match listed {
+            .Ok(files) => {
+                if files.truncated { app_say(mut a, .Warn, "the picker has only the first ${files.paths.len()} files") }
+                a.view.overlay = hemoterm.tui.Overlay.Picker { p: hemoterm.tui.Picker.files(files.paths.clone()) }
+            }
+            .Err(e) => app_say(mut a, .Error, "the files cannot be listed: ${e.text("")}"),
+        }
+    }
+}
+
+/// Filters by what the editor has now, and closes the picker when the word is gone.
+priv fn picker_follow(mut a: App) {
+    if move std.mem.replace(mut a.view.overlay, hemoterm.tui.Overlay.None) is .Picker { p } {
+        if p.follow(a.view.editor) { a.view.overlay = hemoterm.tui.Overlay.Picker { p } }
     }
 }
 

@@ -40,7 +40,7 @@ fn walk(log: hemoterm.session.MemoryLog, steps: Vec<Walk>) -> (Vec<str>, Vec<str
     defer std.sync.Shared.release_mutex(move streams)
     let files = hemoterm.tx.MemoryFiles.new()
     defer hemoterm.tx.MemoryFiles.close(move files)
-    provide { hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(script), ExtHost.None, Tools, LlmStream.Count(streams) } { App.close(move a) }
+    provide { hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(script), ExtHost.None, Tools(default_ignore_dirs()), LlmStream.Count(streams) } { App.close(move a) }
     let lines: Vec<str> = []
     for l in panel.lines { lines.push("${match l.place { .Head => "@", .OnPath => "*", .Elsewhere => " " }}${l.node} ${l.branch ?? ""} ${l.text}") }
     (notices, lines, same)

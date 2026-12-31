@@ -101,7 +101,7 @@ fn play_scene(scene: Scene) -> Ended fails { hemoterm.session.LogError, hemoterm
     provide { hemoterm.session.SessionLog.Memory(log) } {
         let _ = hemoterm.session.SessionLog.append(session_record(.Session { schema: hemoterm.session.SCHEMA, workspace: "/w", prompt: "prompt/1", build: "test" }), .Sync)?
         let bytes = log.bytes()
-        provide { hemoterm.session.SessionLog.Faulty(plan), hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(commands), ExtHost.None, Tools, LlmReplay(model), LlmStream.Faulty(seen, scene.model_faults), Approval.Fixed(scene.verdict), Render.Keep(shown) } {
+        provide { hemoterm.session.SessionLog.Faulty(plan), hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(commands), ExtHost.None, Tools(default_ignore_dirs()), LlmReplay(model), LlmStream.Faulty(seen, scene.model_faults), Approval.Fixed(scene.verdict), Render.Keep(shown) } {
             let cfg = config()
             cfg.max_rounds = scene.max_rounds
             let a = App.open(cfg, hemoterm.session.load(bytes.view_of())?.tree.clone(), bytes.clone())
@@ -244,7 +244,7 @@ fn random_scene(seed: u64) -> Scene {
         ("bash", "{\"command\":\"make\"}"), ("bash", "{\"command\":\"sleep\"}"), ("bash", "not json"), ("none", "{}"),
     ]
     let stops = [StopReason.ToolUse, .ToolUse, .ToolUse, .EndTurn, .MaxTokens, .Refused]
-    let keys = [hemoterm.tui.Key.Char { c: 'y' }, .Char { c: 'n' }, .Char { c: 'a' }, .PageDown, .Escape, .Ctrl { c: 3 }, .Enter, .Ctrl { c: 12 }, .Up]
+    let keys = [hemoterm.tui.Key.Char { c: 'y' }, .Char { c: 'n' }, .Char { c: 'a' }, .Char { c: '@' }, .Char { c: '/' }, .Backspace, .Down, .PageDown, .Escape, .Ctrl { c: 3 }, .Enter, .Ctrl { c: 12 }, .Up]
     let lines = ["go", "/undo", "/tree", "/fork", "/fork 1", "/model p/m", "/help", "/nope", "/quit"]
     let replies: Vec<ScriptedReply> = []
     for r in 0u64..12 {
@@ -307,7 +307,7 @@ test "loop handles a key in one step while a stream is always ready" {
     let shown = std.sync.Shared.new_mutex<Shown>(Shown { frames: [], ready: true })
     defer std.sync.Shared.release_mutex(move shown)
     let verdict = Verdict.Ask
-    provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.None, ExtHost.None, Tools, LlmStream.Endless, Approval.Fixed(verdict), Render.Keep(shown) } {
+    provide { hemoterm.session.SessionLog.Memory(log), hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.None, ExtHost.None, Tools(default_ignore_dirs()), LlmStream.Endless, Approval.Fixed(verdict), Render.Keep(shown) } {
         let _ = hemoterm.session.SessionLog.append(session_record(.Session { schema: hemoterm.session.SCHEMA, workspace: "/w", prompt: "prompt/1", build: "test" }), .Sync)?
         let bytes = log.bytes()
         let a = App.open(config(), hemoterm.session.load(bytes.view_of())?.tree.clone(), bytes.clone())

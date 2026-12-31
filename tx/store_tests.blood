@@ -28,18 +28,19 @@ fn operate(op: u64) -> str needs { Store } fails { PathError, StoreError } {
         5 => "${Store.make_parents(at("x/y/z")?)?}",
         6 => "${Store.list_temps()?.len()}",
         7 => { Store.remove_parents(at("x/y/z")?, 2); "" }
+        8 => std.text.join(Store.list_files(["d"], 9)?, " "),
         _ => { Store.drop_temp(TempName { text: ".hemoterm-0-memory.tmp" }); "" }
     }
 }
 
-const OPERATIONS: u64 = 9
+const OPERATIONS: u64 = 10
 
 /// Brings a workspace to the state in which `op` changes something.
 fn prepared(op: u64) -> MemoryFiles fails { PathError, StoreError } {
     let f = sample()?
     errdefer f.close()
     provide { Store.Memory(f) } {
-        if op == 2 || op == 8 { let _ = operate(1)? }
+        if op == 2 || op == 9 { let _ = operate(1)? }
         if op == 7 { let _ = operate(5)? }
     }
     f
@@ -171,8 +172,8 @@ test "store crash before and after each operation" {
         defer MemoryFiles.close(move done)
         let before = done.listing()
         provide { Store.Memory(done) } { let _ = operate(op)? }
-        // Only the three reads change nothing.
-        assert (before == done.listing()) == (op == 0 || op == 4 || op == 6)
+        // Only the four reads change nothing.
+        assert (before == done.listing()) == (op == 0 || op == 4 || op == 6 || op == 8)
         for applied in [false, true] {
             let f = prepared(op)?
             defer MemoryFiles.close(move f)
@@ -191,5 +192,18 @@ test "store crash before and after each operation" {
                 assert f.listing() == after
             }
         }
+    }
+}
+
+test "store lists files by path, without ignored directories and dead links" {
+    let f = sample()?
+    defer MemoryFiles.close(move f)
+    for name in ["d-e", "d/z/y", "x/d", "x/d2/c"] { f.put_file(at(name)?, b"", 0o644)? }
+    provide { Store.Memory(f) } {
+        assert Store.list_files([], 100)? == ["a", "d-e", "d/b", "d/z/y", "in", "x/d", "x/d2/c"]
+        // Only the names of directories count, at any depth.
+        assert Store.list_files(["d", "d2", "a"], 100)? == ["a", "d-e", "in", "x/d"]
+        assert Store.list_files([], 7)?.len() == 7 && Store.list_files([], 6)?.len() == 7
+        assert Store.list_files([], 2)? == ["a", "d-e", "d/b"]
     }
 }

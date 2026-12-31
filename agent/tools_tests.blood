@@ -11,7 +11,7 @@ fn read_of(content: [u8], offset: u64, limit: u64) -> Result<ToolText, ToolError
     let script = hemoterm.tx.ProcScript.new([])
     defer hemoterm.tx.ProcScript.close(move script)
     files.put_file(rel("f")?, content, 420)?
-    provide { hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(script), ExtHost.None, Tools } {
+    provide { hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(script), ExtHost.None, Tools(default_ignore_dirs()) } {
         try ToolExec.read(ReadArgs { path: rel("f")?, offset, limit })
     }
 }
@@ -28,7 +28,7 @@ fn stage_on(now: Option<str>, known: Option<hemoterm.tx.FileState>, change: Chan
     let script = hemoterm.tx.ProcScript.new([])
     defer hemoterm.tx.ProcScript.close(move script)
     if now is .Some(text) { files.put_file(rel("d/f")?, std.bytes.of_str(text), 420)? }
-    provide { hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(script), ExtHost.None, Tools } {
+    provide { hemoterm.tx.Store.Memory(files), hemoterm.tx.Proc.Script(script), ExtHost.None, Tools(default_ignore_dirs()) } {
         let staged = try ToolExec.stage(change, known)
         match move staged {
             .Ok(p) => {

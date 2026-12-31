@@ -1,0 +1,196 @@
+namespace hemoterm.cli
+
+/// What a command prints, and its exit code from RFC-0016.
+@derive(Eq) pub struct Output { pub out: str, pub err: str, pub code: u8 }
+
+priv const SESSION_USAGE: str = "usage: hemoterm session list\n       hemoterm session show ID [--json]\n       hemoterm session verify FILE\n"
+
+/// `args` are the words after `session`. The sessions are those of the current directory.
+pub fn session_command(args: [str]) -> Output needs { std.sys.Fs, std.sys.Env } {
+    let json = false
+    let words: Vec<str> = []
+    for a in args {
+        if a == "--json" { json = true } else if a.starts_with("-") { return usage("unknown option $a") } else { words.push(a.clone()) }
+    }
+    if json && !(words.len() == 2 && words[0] == "show") { return usage("--json goes with show") }
+    if words.len() == 1 && words[0] == "list" { return session_list() }
+    if words.len() == 2 && words[0] == "show" { return session_show(words[1], json) }
+    if words.len() == 2 && words[0] == "verify" { return session_verify(words[1]) }
+    usage("which session command?")
+}
+
+priv fn usage(why: str) -> Output {
+    Output { out: "", err: "error: ${printable(why)}\n$SESSION_USAGE", code: 2 }
+}
+
+priv fn failed(what: str) -> Output {
+    Output { out: "", err: "error: ${printable(what)}\n", code: 1 }
+}
+
+priv fn printed(out: str) -> Output {
+    Output { out: out.clone(), err: "", code: 0 }
+}
+
+priv fn io_text(what: str, e: std.sys.IoError) -> str { "$what: ${e.kind.message()}" }
+
+/// The directory with the sessions of the current directory.
+priv fn current_sessions() -> str needs { std.sys.Fs, std.sys.Env } fails { Output } {
+    let work = hemoterm.host.Workspace.open(".") catch { e => fail failed(io_text("current directory", e)) }
+    hemoterm.host.sessions_dir(work.root()) catch { std.NotFound => fail failed("HOME is not set") }
+}
+
+priv fn session_list() -> Output needs { std.sys.Fs, std.sys.Env } {
+    try {
+        let dir = current_sessions()?
+        let entries = std.sys.Fs.list(dir) catch { e => {
+            if e.kind is .NotFound { return printed("") }
+            fail failed(io_text(dir, e))
+        } }
+        let out = ""
+        // Sorted by name, which starts with the time.
+        for e in entries {
+            let id = e.name.strip_suffix(".jsonl") catch { std.NotFound => continue }
+            out.push("$id  ${list_line(std.path.join(dir, e.name))}\n")
+        }
+        printed(out)
+    } catch { o => o }
+}
+
+/// The number of records and the first message, or what is wrong with the file.
+priv fn list_line(path: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { e => return "cannot be read: ${e.kind.message()}" }
+    let loaded = hemoterm.session.load(bytes.view_of()) catch {
+        hemoterm.session.LoadError.Empty => return "no records",
+        hemoterm.session.LoadError.Schema => return "not a session",
+    }
+    let first = ""
+    for id in 0u64..loaded.tree.len() {
+        let .Some(r) = hemoterm.session.record_at(bytes.view_of(), loaded.tree, id) else { continue }
+        if r.body is .User { text } {
+            first = text[..std.bytes.find_byte(std.bytes.of_str(text), 0, text.len(), '\n')].clone()
+            break
+        }
+    }
+    let n = loaded.tree.len()
+    let count = if n == 1 { "1 record" } else { "$n records" }
+    if loaded.state is .ReadOnly { line } { count.push(", damaged at line $line") }
+    if first.is_empty() { count } else { "$count  ${printable(first)}" }
+}
+
+priv fn session_show(id: str, json: bool) -> Output needs { std.sys.Fs, std.sys.Env } {
+    try {
+        let dir = current_sessions()?
+        let path = hemoterm.host.session_path(dir, id) catch { _ => fail failed("$id is not a session id") }
+        let bytes = std.sys.Fs.read(path) catch { e => fail failed(io_text("session $id", e)) }
+        let loaded = hemoterm.session.load(bytes.view_of()) catch { _ => fail failed("session $id has no records") }
+        let shown = printed(if json { path_json(bytes.view_of(), loaded.tree) } else { path_text(bytes.view_of(), loaded.tree) })
+        if loaded.state is .ReadOnly { line } { shown.err = "warning[HT302]: line $line is damaged or from a newer version; only the records before it are shown\n" }
+        shown
+    } catch { o => o }
+}
+
+priv fn session_verify(path: str) -> Output needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { e => return failed(io_text(path, e)) }
+    let loaded = hemoterm.session.load(bytes.view_of()) catch {
+        hemoterm.session.LoadError.Empty => return broken(path, "no records"),
+        hemoterm.session.LoadError.Schema => return broken(path, "line 1 does not start a session"),
+    }
+    let n = loaded.tree.len()
+    match loaded.state {
+        .Clean => printed("ok: $n records, chain ${std.enc.hex_str(loaded.tree.chain())}\n"),
+        .TornTail { .. } => broken(path, "line ${n + 1} is incomplete; opening the session moves it to a side file"),
+        .ReadOnly { line } => broken(path, "line $line breaks the chain, is not valid, or is from a newer version"),
+    }
+}
+
+priv fn broken(path: str, what: str) -> Output {
+    Output { out: "", err: "error[HT302]: ${printable(path)}: $what\n", code: 5 }
+}
+
+/// The records from the start to the head.
+priv fn active_path(bytes: [u8], t: hemoterm.session.Tree) -> Vec<hemoterm.session.Record> {
+    let out: Vec<hemoterm.session.Record> = []
+    let .Some(head) = t.head() else { return out }
+    let ids = t.path(head)
+    for i in 0u64..ids.len() {
+        if hemoterm.session.record_at(bytes, t, ids[ids.len() - 1 - i]) is .Some(r) { out.push(r.clone()) }
+    }
+    out
+}
+
+/// The conversation as text. Everything in a log may come from a model or a command.
+priv fn path_text(bytes: [u8], t: hemoterm.session.Tree) -> str {
+    let out = ""
+    for r in active_path(bytes, t) {
+        let part = match r.body {
+            .Session { workspace, build, .. } => "session in $workspace, build $build, branch ${t.branch()}",
+            .User { text } => prefixed("> ", text),
+            .Assistant { json, interrupted, .. } => "${message_text(json)}${if interrupted { "\n[interrupted]" } else { "" }}",
+            .ToolCall { tool, args_json, .. } => "[$tool] $args_json",
+            .Approval { approved, source, .. } => "[${if approved { "approved" } else { "denied" }}: $source]",
+            .Intent { .. } => "",
+            .Commit { intent, .. } => "[changed ${intent_path(bytes, t, intent)}]",
+            .Abort { intent, reason } => "[not changed ${intent_path(bytes, t, intent)}: $reason]",
+            .ToolResult { text, is_error, dropped, .. } => "${prefixed(if is_error { "! " } else { "| " }, text)}${if dropped > 0 { "\n[$dropped bytes left out]" } else { "" }}",
+            _ => "",
+        }
+        if part.is_empty() { continue }
+        if !out.is_empty() { out.push("\n") }
+        out.push(printable(part))
+        if !part.ends_with("\n") { out.push("\n") }
+    }
+    out
+}
+
+priv fn intent_path(bytes: [u8], t: hemoterm.session.Tree, intent: u64) -> str {
+    let .Some(r) = hemoterm.session.record_at(bytes, t, intent) else { return "?" }
+    if r.body is .Intent { patch, .. } { patch.path.text() } else { "?" }
+}
+
+/// The text parts of a reply. Other parts have their own records or are data of a provider.
+priv fn message_text(json: str) -> str {
+    let out = ""
+    try {
+        let parts = std.json.Cursor.new(std.bytes.of_str(json)).field("parts")?
+        while parts.next_elem()? is .Some(part) {
+            if part.opt_str("text")? is .Some(text) { out.push(text) }
+        }
+    } catch { std.json.Bad { .. } => return json.clone() }
+    out
+}
+
+priv fn prefixed(mark: str, text: str) -> str {
+    let out = ""
+    for line in text.lines() {
+        if !out.is_empty() { out.push("\n") }
+        out.push("$mark$line")
+    }
+    out
+}
+
+/// The lines of the log as they are, except that what a terminal could act on is escaped. It is the same JSON.
+priv fn path_json(bytes: [u8], t: hemoterm.session.Tree) -> str {
+    let out = ""
+    let .Some(head) = t.head() else { return out }
+    let ids = t.path(head)
+    for i in 0u64..ids.len() {
+        let start = t.offset(ids[ids.len() - 1 - i])
+        let line = std.text.from_utf8_slice(bytes[start..std.bytes.find_byte(bytes, start, bytes.len(), '\n')]) ?? ""
+        for c in line.chars() {
+            let cp: u32 = c
+            if hemoterm.tui.unsafe_scalar(cp) { out.push("\\u${std.text.fmt_hex_u64(cp.to_u64(), 4)}") } else { out.push_char(c) }
+        }
+        out.push("\n")
+    }
+    out
+}
+
+/// `text` for a terminal. Only newlines and tabs stay among the characters that a terminal could act on.
+priv fn printable(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let cp: u32 = c
+        if hemoterm.tui.unsafe_scalar(cp) && cp != 10 && cp != 9 { out.push("\u{FFFD}") } else { out.push_char(c) }
+    }
+    out
+}

@@ -16,7 +16,7 @@ A line that starts with `/` is a command. A line that starts with a space is sen
 | y | Insert | Filter |  | Approve |
 | n | Insert | Filter |  | Deny |
 | a | Insert | Filter |  | Approve for the session |
-| ? | Insert | Filter | Start a branch at the line |  |
+| f | Insert | Filter | Start a branch at the line |  |
 | Up | History or move | Move | Move | Scroll the diff |
 | Down | History or move | Move | Move | Scroll the diff |
 | PageUp | Scroll the transcript |  | Move by 10 lines | Scroll the diff |

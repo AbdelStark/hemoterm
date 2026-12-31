@@ -1,0 +1,117 @@
+namespace hemoterm.cli
+
+/// A message, a reply, a call with its result, an applied change, and a branch that the head left.
+fn sample_log() -> Vec<u8> fails { hemoterm.tx.PathError, hemoterm.tx.PatchError } {
+    let staged = hemoterm.tx.stage_write(hemoterm.tx.RelPath.parse("src/a")?, .None, b"new")?
+    let patch = staged.patch().to_owned()
+    let post = patch.post
+    staged.discard()
+    let bodies: Vec<hemoterm.session.Body> = [
+        .Session { schema: hemoterm.session.SCHEMA, workspace: "/w", prompt: "prompt/1", build: "dev" },
+        .User { text: "fix it\nplease" },
+        .Assistant { json: "{\"parts\":[{\"text\":\"elsewhere\"}]}", epoch: [0u8; 32], interrupted: false },
+        .Head { to: 1 },
+        .Assistant { json: "{\"parts\":[{\"text\":\"On it.\"},{\"call\":{}}]}", epoch: [0u8; 32], interrupted: true },
+        .ToolCall { call: "c", tool: "write", args_json: "{\"path\":\"src/a\"}" },
+        .Approval { call: "c", approved: true, source: "user" },
+        .Intent { call: "c", patch, reverts: .None },
+        .Commit { intent: 7, post, recovered: false },
+        .ToolResult { call: "c", text: "\u{1B}]0;owned\u{7}\u{9B}2J\u{202E}ok", is_error: false, dropped: 9 },
+    ]
+    let t = hemoterm.session.Tree.new()
+    let out: Vec<u8> = []
+    for b in bodies { out.push_bytes(t.append(hemoterm.session.Record { parent: .None, t_ms: 1, body: b.clone() }).view_of()) }
+    out
+}
+
+fn terminal_safe(text: str) -> bool {
+    for c in text.chars() {
+        let cp: u32 = c
+        if hemoterm.tui.unsafe_scalar(cp) && cp != 10 { return false }
+    }
+    true
+}
+
+/// Runs a command with these files as the only session files. `home` is the home directory.
+fn with_session(id: str, bytes: Vec<u8>, args: Vec<str>) -> Output needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.NotFound } {
+    std.test.with_temp_dir("hemoterm-cli") { home =>
+        let env = std.sys.EnvMap.from([("HOME", home)])?
+        provide { std.sys.Env.Fixed(env) } {
+            let dir = hemoterm.host.sessions_dir(hemoterm.host.Workspace.open(".")?.root())?
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.Fs.write("$dir/$id.jsonl", bytes.clone())?
+            let last = args[args.len() - 1]
+            if args[0] == "verify" { session_command(["verify", "$dir/$last"]) } else { session_command(args.view_of()) }
+        }
+    }?
+}
+
+test "session show prints the active path and nothing that a terminal acts on" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let got = with_session("s1", sample_log()?, ["show", "s1"])?
+        assert got.code == 0 && got.err == "" && terminal_safe(got.out)
+        let want = "session in /w, build dev, branch b1\n\n> fix it\n> please\n\nOn it.\n[interrupted]\n\n[write] {\"path\":\"src/a\"}\n\n[approved: user]\n\n[changed src/a]\n\n| \u{FFFD}]0;owned\u{FFFD}\u{FFFD}2J\u{FFFD}ok\n[9 bytes left out]\n"
+        assert got.out == want
+    }
+}
+
+test "session show with json prints the same records" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let log = sample_log()?
+        let got = with_session("s1", log, ["show", "--json", "s1"])?
+        assert got.code == 0 && terminal_safe(got.out)
+        let t = hemoterm.session.load(log.view_of())?.tree
+        let lines = got.out.lines()
+        let ids = t.path(9)
+        assert lines.len() == ids.len()
+        for i in 0u64..ids.len() {
+            let (id, r) = hemoterm.session.read_record(std.bytes.of_str(lines[i]))?
+            assert id == ids[ids.len() - 1 - i]
+            assert Option.Some(r) == hemoterm.session.record_at(log.view_of(), t, id)
+        }
+    }
+}
+
+test "session verify names the broken line and exits with 5" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let log = sample_log()?
+        let ok = with_session("s1", log, ["verify", "s1.jsonl"])?
+        assert ok.code == 0 && ok.out.starts_with("ok: 10 records, chain ")
+        // One changed letter in the second line.
+        let bad = log.clone()
+        let at = std.bytes.find_byte(bad.view_of(), 0, bad.len(), 'f')
+        while bad[at..at + 3] != b"fix" { at += 1 }
+        bad[at] = 'F'
+        let broken = with_session("s1", bad, ["verify", "s1.jsonl"])?
+        assert broken.code == 5 && broken.err.contains("error[HT302]") && broken.err.contains("s1.jsonl: line 2 ")
+        // What is before it can still be read.
+        let shown = with_session("s1", bad, ["show", "s1"])?
+        assert shown.code == 0 && shown.err.contains("line 2 ") && shown.out == "session in /w, build dev, branch main\n"
+        let cut = with_session("s1", log.view_of()[..log.len() - 5].to_vec(), ["verify", "s1.jsonl"])?
+        assert cut.code == 5 && cut.err.contains("line 10 is incomplete")
+        assert with_session("s1", [], ["verify", "s1.jsonl"])?.code == 5
+        assert with_session("s1", b"{}\n".to_vec(), ["verify", "s1.jsonl"])?.code == 5
+        assert with_session("s1", log, ["verify", "none"])?.code == 1
+    }
+}
+
+test "session list has the id, the number of records and the first message" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        assert with_session("s1", sample_log()?, ["list"])?.out == "s1  10 records  fix it\n"
+        let bad = sample_log()?
+        bad[std.bytes.find_byte(bad.view_of(), 0, bad.len(), '\n') + 9] = 0xFF
+        assert with_session("s1", bad, ["list"])?.out.contains("1 record, damaged at line 2")
+        assert with_session("s1", [], ["list"])?.out == "s1  no records\n"
+    }
+}
+
+test "session commands refuse other words" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let lines: Vec<Vec<str>> = [[], ["list", "x"], ["show"], ["show", "a", "b"], ["verify"], ["list", "--json"], ["show", "x", "--all"], ["\u{1B}[2J"], ["--\u{1B}"]]
+        for words in lines {
+            let got = session_command(words.view_of())
+            assert got.code == 2 && got.err.contains("usage: hemoterm session") && terminal_safe(got.err)
+        }
+        assert session_command(["show", "../x"]).code == 1 && session_command(["show", "none"]).code == 1
+    }
+}

@@ -71,7 +71,7 @@ rejected service_wiring: cannot provide `std.sys.SystemStdio`: package does not 
 
 ## The design
 
-None of this is built. It is [specified](SPEC.md), in 19 RFCs that you can disagree with.
+The agent does not run yet. It is [specified](SPEC.md), in 19 RFCs that you can disagree with.
 
 - **Four tools:** read, write, edit, bash. The agent asks before it acts, unless you say otherwise.
 - **An edit you cannot forget.** A staged edit is a linear value, so code that neither applies nor drops it does not compile. Every applied edit carries its inverse, and undo restores the exact bytes.
@@ -85,14 +85,27 @@ What it will not do: `bash` runs with your rights once you approve it. hemoterm 
 
 | Exists | Not built yet |
 |---|---|
-| Specification: architecture, security and 19 RFCs | The interface |
-| Lean model of widths, grids, terminal output and the renderer | Edits, undo and sessions |
-| Proof that the rows that are painted equal the next grid, in the model | Proofs for erasing, scrolling, undo and the session tree |
-| Proof that decoding the bytes of an operation gives it back, in the model | The four tools and approval |
-| Prototype of the renderer, in Blood and in the browser | Model providers, extensions, command line |
-| Checks for programs that must not compile | A release |
+| Specification: architecture, security and 19 RFCs | The agent loop, the four tools and approval |
+| Lean model of widths, grids, terminal output, the renderer, patches and the session tree | Model providers and extensions |
+| Proof that the rows that are painted equal the next grid, in the model | The interactive command |
+| Packages for the interface, for edits with undo, and for sessions, compared with the model on random cases | A release |
+| Crash tests: a process is killed while it changes files, and the next start repairs them | |
+| Checks for programs that must not compile | |
 
-The proofs are about the model. There is no implementation for them to say anything about yet. The [implementation tracker](docs/roadmap/IMPLEMENTATION.md) has the order of the work, and the [issues](https://github.com/AbdelStark/hemoterm/issues) are newer than this table.
+The proofs are about the model. They say nothing about the code, which is only tested against it. The [implementation tracker](docs/roadmap/IMPLEMENTATION.md) has the order of the work, and the [issues](https://github.com/AbdelStark/hemoterm/issues) are newer than this table.
+
+## Sessions
+
+A session is one file of JSON lines, linked by a hash chain. The [format](docs/session-format.md) is documented, so that you can read it without hemoterm. The agent that writes sessions does not exist yet, but the commands that read them do:
+
+```sh
+blood build hemoterm.cli.main -o hemoterm
+./hemoterm session list              # the sessions of the current directory
+./hemoterm session show ID           # the active branch as text, or as records with --json
+./hemoterm session verify FILE       # exits with 5 and names the line if the chain is broken
+```
+
+Files are below `~/.local/state/hemoterm/sessions`, or `$XDG_STATE_HOME`. Only you can read them. They hold source code and command output in clear text, so look before you share one. The chain finds accidents, not forgery: whoever can write the file can compute it again.
 
 ## Repository layout
 
@@ -101,7 +114,7 @@ The proofs are about the model. There is no implementation for them to say anyth
 | `docs/` | Specification, RFCs, roadmap, and the prototypes in `docs/spec/evidence/` |
 | `spec/` | Lean 4 model and proofs |
 | `parity/` | Golden and random frame comparison, the hostile terminal, programs that must not compile, and the repository gates |
-| `tui/`, `tx/`, `session/`, `agent/` | Core packages: interface, edits, sessions, agent. Empty for now |
+| `tui/`, `tx/`, `session/`, `agent/` | Core packages: interface, edits, sessions, agent |
 | `host/`, `cli/`, `web/` | Adapters, command, and browser build |
 | `bench/` | Frame byte workloads, result files, and hard budgets |
 | `tools/` | Pinned downloads and checks |

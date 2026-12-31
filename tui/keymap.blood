@@ -129,6 +129,7 @@ priv fn keymap_key_label(key: Key) -> str {
         if c == 121 { return "y" }
         if c == 110 { return "n" }
         if c == 97 { return "a" }
+        if c == 102 { return "f" }
     }
     "?"
 }

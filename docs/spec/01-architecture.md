@@ -75,7 +75,7 @@ The core reads no clock and no random source. Time arrives with each step; pseud
 | Dependency | Version | Used by | Why this constraint |
 |---|---|---|---|
 | Blood | 0.0.28 exactly | everything | Pre-alpha; language and codes change between releases |
-| `md`, `fuzzy`, `http`, `vt`, `verify` | With the compiler | `tui`, `host`, tests | Shipped and versioned together |
+| `md`, `fuzzy`, `http`, `http.tls`, `tls`, `vt`, `verify` | With the compiler | `tui`, `host`, tests | Shipped and versioned together |
 | Lean | 4.37.0 exactly | `spec` | Proofs and core lemmas change between releases |
 | `hematome` | First release with `Program.invoke`, then an exact commit | `ext` | No release yet |
 | `bloodline`, `bloodtorch`, `sanguine` | Same rule | `parity/bloodline`, `local`, `sign` | No release yet |

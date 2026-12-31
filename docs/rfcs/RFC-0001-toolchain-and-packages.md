@@ -50,7 +50,7 @@ The four sibling projects had specifications but no code on 2026-12-30. A design
 | `ext/` | `hemoterm.ext` | `[]` | `agent`, `tx`, `hematome` | agent (extension host) |
 | `local/` | `hemoterm.local` | `[]` | `agent`, `bloodtorch` | agent (local provider) |
 | `sign/` | `hemoterm.sign` | `[]` | `session`, `sanguine` | session (signing hook) |
-| `host/` | `hemoterm.host` | `[.Fs, .Process, .Tty, .Stdio, .Env, .Clock, .Net, .Random, .Scheduler]`, `ffi` symbol `getpid` | core, `http` | cli |
+| `host/` | `hemoterm.host` | `[.Fs, .Process, .Tty, .Stdio, .Env, .Clock, .Net, .Random, .Scheduler]`, `ffi` symbol `getpid` | core, `http`, `http.tls`, `tls` | cli |
 | `cli/` | `hemoterm.cli` | same `caps` as `host`, no `ffi` | all above, `host` with `allow_ffi` | cli |
 | `web/` | `hemoterm.web` | `[]`, `ffi` symbols `ht_*` | core, `ext` | site |
 | `parity/` | `hemoterm.parity` | `[.Fs, .Stdio]` | core; `bloodline` in one member | spec tooling |

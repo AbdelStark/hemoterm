@@ -38,6 +38,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Recovery: opening a session after a crash decides from the content of each file whether an open edit happened, answers interrupted tool calls, and removes temporary files and empty new directories.
 - Undo: `stage_undo` finds the latest change on the active branch and stages its exact inverse. It goes through the same log and commit as an edit, so it stops if the file has changed since.
 - Keyed pseudo-random decisions: each value depends only on the seed and on what is decided. Faults of the store and the log can follow rates per million.
+- The five services of the agent, and the linear `App`. Closing it discards a pending patch, kills a running command, cancels the stream and records `interrupted` for the open calls. It has no loop yet.
 
 ### Fixed
 

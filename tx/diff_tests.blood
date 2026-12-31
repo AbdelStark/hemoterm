@@ -1,0 +1,158 @@
+namespace hemoterm.tx
+
+fn show(old: str, new: str) -> str {
+    let out = ""
+    for line in diff_lines(std.bytes.of_str(old).view_of(), std.bytes.of_str(new).view_of()) {
+        let sign = match line.sign { .Context => " ", .Add => "+", .Remove => "-", .Gap => "~" }
+        out.push("$sign${line.old_no},${line.new_no} ${line.text}\n")
+    }
+    out
+}
+
+/// Lines with their newline, so that a missing one counts.
+fn pieces(text: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    let start: u64 = 0
+    for i in 0u64..text.len() {
+        if text.byte(i) == '\n' {
+            out.push(text[start..i + 1].clone())
+            start = i + 1
+        }
+    }
+    if start < text.len() { out.push(text[start..text.len()].clone()) }
+    out
+}
+
+/// Applies displayed hunks to `old`, and checks each line and number that they show.
+fn patched(old: str, hunks: Vec<DiffLine>) -> str {
+    let lines = pieces(old)
+    let out = ""
+    let at: u64 = 0
+    let made: u64 = 0
+    for h in 0u64..hunks.len() {
+        let line = hunks[h]
+        if line.sign is .Gap { continue }
+        let text = line.text.clone()
+        let bare = h + 1 < hunks.len() && hunks[h + 1].sign is .Gap && !hunks[h + 1].text.is_empty()
+        if !bare { text.push("\n") }
+        if line.sign is .Add {
+            // Unchanged lines that the hunks do not show.
+            while made + 1 < line.new_no.to_u64() { out.push(lines[at]); at += 1; made += 1 }
+        } else {
+            while at + 1 < line.old_no.to_u64() { out.push(lines[at]); at += 1; made += 1 }
+            assert lines[at] == text
+            at += 1
+        }
+        if !(line.sign is .Remove) {
+            out.push(text)
+            made += 1
+            assert line.new_no.to_u64() == made
+        }
+    }
+    while at < lines.len() { out.push(lines[at]); at += 1 }
+    out
+}
+
+fn changed(hunks: Vec<DiffLine>) -> u64 {
+    let n: u64 = 0
+    for line in hunks { if line.sign is .Add | .Remove { n += 1 } }
+    n
+}
+
+/// The least number of removed and added lines, from the quadratic table.
+fn least_changes(old: str, new: str) -> u64 {
+    let a = pieces(old)
+    let b = pieces(new)
+    let row = Vec.filled<u64>(b.len() + 1, 0)
+    for j in 0u64..=b.len() { row[j] = j }
+    for i in 0u64..a.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0u64..b.len() {
+            let up = row[j + 1]
+            row[j + 1] = if a[i] == b[j] { corner } else { std.num.min(up, row[j]) + 1 }
+            corner = up
+        }
+    }
+    row[b.len()]
+}
+
+fn random_text(mut rng: std.rand.Rng, max: u64) -> str {
+    let words = ["a", "b", "c", "", "é"]
+    let out = ""
+    for i in 0u64..rng.below(max + 1) {
+        out.push(words[rng.below(words.len())])
+        out.push("\n")
+        let _ = i
+    }
+    if rng.below(3) == 0 { out.push("end") }
+    out
+}
+
+fn numbered(prefix: str, n: u64) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for i in 0u64..n { out.push_bytes(std.bytes.of_str("$prefix$i\n").view_of()) }
+    out
+}
+
+test "diff shows three lines of context and gaps between hunks" {
+    assert show("1\n2\n3\n4\n5\n6\n", "1\n2\n3\n4\nX\n6\n") == " 2,2 2\n 3,3 3\n 4,4 4\n-5,0 5\n+0,5 X\n 6,6 6\n"
+    // Six unchanged lines between changes are all shown. Of seven, one is hidden.
+    assert show("a\n1\n2\n3\n4\n5\n6\nb\n", "1\n2\n3\n4\n5\n6\n") == "-1,0 a\n 2,1 1\n 3,2 2\n 4,3 3\n 5,4 4\n 6,5 5\n 7,6 6\n-8,0 b\n"
+    assert show("a\n1\n2\n3\n4\n5\n6\n7\nb\n", "1\n2\n3\n4\n5\n6\n7\n") == "-1,0 a\n 2,1 1\n 3,2 2\n 4,3 3\n~0,0 \n 6,5 5\n 7,6 6\n 8,7 7\n-9,0 b\n"
+}
+
+test "diff of equal, new and emptied files" {
+    assert show("", "") == ""
+    assert show("a\nb", "a\nb") == ""
+    assert show("", "a\nb\n") == "+0,1 a\n+0,2 b\n"
+    assert show("a\n\n", "") == "-1,0 a\n-2,0 \n"
+}
+
+test "diff shows a missing final newline" {
+    assert show("a\nb", "a\nb\n") == " 1,1 a\n-2,0 b\n~0,0 no newline at end of file\n+0,2 b\n"
+    assert show("a\n", "a") == "-1,0 a\n+0,1 a\n~0,0 no newline at end of file\n"
+    assert show("x\nb", "y\nb") == "-1,0 x\n+0,1 y\n 2,2 b\n~0,0 no newline at end of file\n"
+}
+
+test "diff shows bytes that differ but look alike" {
+    assert show("a\r\n", "a\n") == "-1,0 a\r\n+0,1 a\n"
+    let hunks = diff_lines(b"\xFF\n", b"\xFE\n")
+    assert hunks.len() == 2 && hunks[0].text == "\u{FFFD}" && hunks[1].text == "\u{FFFD}"
+}
+
+test "diff hunks rebuild the new text for 10000 random pairs" {
+    let rng = std.rand.seeded(48)
+    for n in 0u64..10000 {
+        let old = random_text(mut rng, 30)
+        let new = random_text(mut rng, 30)
+        let hunks = diff_lines(std.bytes.of_str(old).view_of(), std.bytes.of_str(new).view_of())
+        assert patched(old, hunks) == new
+        assert changed(hunks) == least_changes(old, new)
+        let _ = n
+    }
+}
+
+@timeout(ms: 60000)
+test "diff of 100000 different lines uses the fallback" {
+    let old = numbered("a", 100000)
+    let new = numbered("b", 100000)
+    let s = number_lines(old.view_of(), line_ends(old.view_of()), new.view_of(), line_ends(new.view_of()))
+    mark_changes(mut s, 0, 100000, 0, 100000)
+    // One more round may start just below the limit.
+    assert s.steps <= MAX_STEPS + 4 * MAX_DEPTH.to_u64()
+    let hunks = diff_lines(old.view_of(), new.view_of())
+    assert hunks.len() == 200000
+    assert hunks[0].sign is .Remove && hunks[99999].sign is .Remove && hunks[100000].sign is .Add
+}
+
+@timeout(ms: 60000)
+test "diff finds one changed line in 100000" {
+    let old = numbered("a", 100000)
+    let new = old.clone()
+    // The first digit of line 50001, "a50000".
+    let at = std.bytes.find(new.view_of(), 0, new.len(), b"a50000")
+    new[at] = 98
+    let hunks = diff_lines(old.view_of(), new.view_of())
+    assert hunks.len() == 8 && changed(hunks) == 2
+}

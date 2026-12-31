@@ -1,0 +1,196 @@
+namespace hemoterm.tx
+
+@derive(Copy, Eq, Show) pub enum LineSign { Context, Add, Remove, Gap }
+/// Line numbers start at 1, and 0 means that the line is not in that file.
+/// A `Gap` with text says that the line above it has no final newline. A `Gap` without text hides unchanged lines.
+@derive(Eq, Show) pub struct DiffLine { pub sign: LineSign, pub old_no: u32, pub new_no: u32, pub text: str }
+
+pub const NO_NEWLINE: str = "no newline at end of file"
+
+priv const CONTEXT_LINES: u64 = 3
+/// Bounds the time. When it runs out, what is left is shown as removed and added.
+priv const MAX_STEPS: u64 = 33554432
+/// Bounds the two buffers. A search this deep takes about half of `MAX_STEPS`.
+priv const MAX_DEPTH: i64 = 4096
+
+/// Hunks for display, with three lines of context. Equal texts give no lines.
+/// Lines are compared byte for byte. Invalid UTF-8 is shown as U+FFFD.
+pub fn diff_lines(old: [u8], new: [u8]) -> Vec<DiffLine> {
+    let old_ends = line_ends(old)
+    let new_ends = line_ends(new)
+    let s = number_lines(old, old_ends, new, new_ends)
+    let n = old_ends.len()
+    let m = new_ends.len()
+    mark_changes(mut s, 0, n, 0, m)
+    let out = Vec.new<DiffLine>()
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < n || j < m {
+        let from = i
+        while i < n && j < m && !s.removed[i] && !s.added[j] {
+            i = i + 1
+            j = j + 1
+        }
+        let same = i - from
+        let head = if from == 0 { 0 } else { std.num.min(same, CONTEXT_LINES) }
+        let tail = if i == n && j == m { 0 } else { std.num.min(same - head, CONTEXT_LINES) }
+        for k in 0u64..head { push_line(mut out, .Context, old, old_ends, from + k, from + k + 1, j - same + k + 1) }
+        if from > 0 && tail > 0 && head + tail < same { out.push(DiffLine { sign: .Gap, old_no: 0, new_no: 0, text: "" }) }
+        for k in same - tail..same { push_line(mut out, .Context, old, old_ends, from + k, from + k + 1, j - same + k + 1) }
+        while i < n && s.removed[i] {
+            push_line(mut out, .Remove, old, old_ends, i, i + 1, 0)
+            i = i + 1
+        }
+        while j < m && s.added[j] {
+            push_line(mut out, .Add, new, new_ends, j, 0, j + 1)
+            j = j + 1
+        }
+    }
+    out
+}
+
+/// `a` and `b` hold one number for each line. Equal lines have equal numbers.
+priv struct LineSearch {
+    priv a: Vec<u32>
+    priv b: Vec<u32>
+    priv removed: Vec<bool>
+    priv added: Vec<bool>
+    priv fwd: Vec<i64>
+    priv back: Vec<i64>
+    priv mid: i64
+    priv steps: u64
+}
+
+/// The end of each line, after its newline.
+priv fn line_ends(text: [u8]) -> Vec<u64> {
+    let ends = Vec.new<u64>()
+    let at: u64 = 0
+    while at < text.len() {
+        at = std.num.min(std.bytes.find_byte(text, at, text.len(), '\n') + 1, text.len())
+        ends.push(at)
+    }
+    ends
+}
+
+priv fn line_at(text: [u8], ends: Vec<u64>, i: u64) -> [u8] from { text } {
+    let start = if i == 0 { 0 } else { ends[i - 1] }
+    text[start..ends[i]]
+}
+
+priv fn push_line(mut out: Vec<DiffLine>, sign: LineSign, text: [u8], ends: Vec<u64>, i: u64, old_no: u64, new_no: u64) {
+    let line = line_at(text, ends, i)
+    let ended = line[line.len() - 1] == '\n'
+    let shown = std.text.from_utf8_lossy(if ended { line[0..line.len() - 1] } else { line })
+    out.push(DiffLine { sign, old_no: old_no.to_u32(), new_no: new_no.to_u32(), text: shown })
+    if !ended { out.push(DiffLine { sign: .Gap, old_no: 0, new_no: 0, text: NO_NEWLINE.clone() }) }
+}
+
+/// Sorts instead of hashing, so that chosen lines cannot collide.
+priv fn number_lines(old: [u8], old_ends: Vec<u64>, new: [u8], new_ends: Vec<u64>) -> LineSearch {
+    let n = old_ends.len()
+    let m = new_ends.len()
+    let order = Vec.with_capacity<u64>(n + m)
+    for i in 0u64..n + m { order.push(i) }
+    order.sort_unstable_by { x, y =>
+        std.bytes.cmp(
+            if x < n { line_at(old, old_ends, x) } else { line_at(new, new_ends, x - n) },
+            if y < n { line_at(old, old_ends, y) } else { line_at(new, new_ends, y - n) },
+        )
+    }
+    let a = Vec.filled<u32>(n, 0)
+    let b = Vec.filled<u32>(m, 0)
+    let id: u32 = 0
+    for k in 0u64..order.len() {
+        let x = order[k]
+        let line = if x < n { line_at(old, old_ends, x) } else { line_at(new, new_ends, x - n) }
+        if k > 0 {
+            let w = order[k - 1]
+            let before = if w < n { line_at(old, old_ends, w) } else { line_at(new, new_ends, w - n) }
+            if !std.bytes.eq(before, line) { id = id + 1 }
+        }
+        if x < n { a[x] = id } else { b[x - n] = id }
+    }
+    let mid = std.num.min(((n + m + 1) / 2).to_i64(), MAX_DEPTH) + 1
+    let size = (2 * mid + 1).to_u64()
+    LineSearch {
+        a, b, removed: Vec.filled<bool>(n, false), added: Vec.filled<bool>(m, false),
+        fwd: Vec.filled<i64>(size, 0), back: Vec.filled<i64>(size, 0), mid, steps: 0,
+    }
+}
+
+/// Marks what differs between lines `a0..a1` and `b0..b1`. This is Myers' algorithm in linear space.
+priv fn mark_changes(mut s: LineSearch, a0: u64, a1: u64, b0: u64, b1: u64) {
+    let i = a0
+    let j = b0
+    let n = a1
+    let m = b1
+    while i < n && j < m && s.a[i] == s.b[j] {
+        i = i + 1
+        j = j + 1
+    }
+    while i < n && j < m && s.a[n - 1] == s.b[m - 1] {
+        n = n - 1
+        m = m - 1
+    }
+    if i < n && j < m {
+        if split_point(mut s, i, n, j, m) is .Some(at) {
+            mark_changes(mut s, i, at.0, j, at.1)
+            mark_changes(mut s, at.0, n, at.1, m)
+            return
+        }
+    }
+    for k in i..n { s.removed[k] = true }
+    for k in j..m { s.added[k] = true }
+}
+
+/// A point on a shortest path, or `None` if a limit was reached first.
+priv fn split_point(mut s: LineSearch, a0: u64, a1: u64, b0: u64, b1: u64) -> Option<(u64, u64)> {
+    let n = (a1 - a0).to_i64()
+    let m = (b1 - b0).to_i64()
+    let delta = n - m
+    let odd = delta % 2 != 0
+    let mid = s.mid
+    s.fwd[(mid + 1).to_u64()] = 0
+    s.back[(mid + 1).to_u64()] = 0
+    for d in 0i64..mid {
+        let k = -d
+        while k <= d {
+            let at = (mid + k).to_u64()
+            let x = if k == -d || (k != d && s.fwd[at - 1] < s.fwd[at + 1]) { s.fwd[at + 1] } else { s.fwd[at - 1] + 1 }
+            let x0 = x
+            while x < n && x - k < m && s.a[a0 + x.to_u64()] == s.b[b0 + (x - k).to_u64()] { x = x + 1 }
+            s.fwd[at] = x
+            s.steps = s.steps + 1 + (x - x0).to_u64()
+            let other = delta - k
+            if odd && other > -d && other < d && x + s.back[(mid + other).to_u64()] >= n {
+                return inner_point(a0, a1, b0, b1, x0, x0 - k)
+            }
+            k = k + 2
+        }
+        k = -d
+        while k <= d {
+            let at = (mid + k).to_u64()
+            let x = if k == -d || (k != d && s.back[at - 1] < s.back[at + 1]) { s.back[at + 1] } else { s.back[at - 1] + 1 }
+            let x0 = x
+            while x < n && x - k < m && s.a[a1 - 1 - x.to_u64()] == s.b[b1 - 1 - (x - k).to_u64()] { x = x + 1 }
+            s.back[at] = x
+            s.steps = s.steps + 1 + (x - x0).to_u64()
+            let other = delta - k
+            if !odd && other >= -d && other <= d && x + s.fwd[(mid + other).to_u64()] >= n {
+                return inner_point(a0, a1, b0, b1, n - x, m - (x - k))
+            }
+            k = k + 2
+        }
+        if s.steps > MAX_STEPS { return Option.None }
+    }
+    Option.None
+}
+
+/// Refuses a corner, because the search would not get smaller.
+priv fn inner_point(a0: u64, a1: u64, b0: u64, b1: u64, x: i64, y: i64) -> Option<(u64, u64)> {
+    if x < 0 || y < 0 { return Option.None }
+    let i = a0 + x.to_u64()
+    let j = b0 + y.to_u64()
+    if i > a1 || j > b1 || (i == a0 && j == b0) || (i == a1 && j == b1) { return Option.None }
+    Option.Some((i, j))
+}

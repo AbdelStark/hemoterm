@@ -28,6 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Nightly parity: 200,000 random frames per target and every mutant. A failure opens one issue with the command that repeats it.
 - Workspace paths: `RelPath` holds a relative path that cannot name anything outside the workspace, and refuses changes under `.git`.
 - Patches: `stage_write` and `stage_edit` compute an exact change in memory as a linear `PendingPatch`, with an exact inverse. Nothing writes to the disk yet.
+- Line diffs: `diff_lines` gives hunks with three lines of context, and says when a final newline is missing. Work is bounded, and a diff that would exceed the bound shows the rest as removed and added.
 
 ### Fixed
 

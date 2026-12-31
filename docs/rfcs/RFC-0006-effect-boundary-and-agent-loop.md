@@ -35,6 +35,7 @@ pub service LlmStream {
     fn open(request: ModelRequest) -> u64 fails { LlmError }
     /// Returns the next event, or `Pending`. Never waits.
     fn poll(stream: u64) -> StreamEvent
+    /// Ends a stream. Does nothing if it has ended.
     fn cancel(stream: u64)
 }
 
@@ -43,6 +44,8 @@ pub service ToolExec {
     fn list_files() -> FileList fails { ToolError }
     /// Computes a change. Writes nothing. `known` is the state of the file that the model saw last.
     fn stage(change: ChangeArgs, known: Option<hemoterm.tx.FileState>) -> hemoterm.tx.PendingPatch fails { ToolError }
+    /// The lines that a change removes and adds, with context. For display.
+    fn preview(patch: hemoterm.tx.Patch) -> Vec<hemoterm.tui.DiffLine> fails { ToolError }
     /// Applies a logged patch. Consumes it on success and on failure.
     fn commit(move p: hemoterm.session.LoggedPatch) -> hemoterm.tx.Receipt fails { hemoterm.tx.CommitError }
     fn spawn(args: BashArgs) -> hemoterm.tx.ChildHandle fails { ToolError }
@@ -57,10 +60,18 @@ pub service ToolExec {
 }
 
 pub service Approval { fn decide(request: ApprovalRequest) -> Verdict }
-pub service Render { fn present(bytes: [u8]) }
+pub service Render {
+    fn present(bytes: [u8])
+    /// Whether everything that was presented is sent. Never waits.
+    fn ready() -> bool
+}
 ```
 
 `SessionLog` is declared in `hemoterm.session` ([RFC-0008](RFC-0008-session-tree-and-log.md#service)), because `LoggedPatch` depends on it. `Verdict` is defined in [RFC-0010](RFC-0010-approval-policy.md).
+
+A frame is a difference to the frame before it, so none can be dropped. The App draws no new frame until `ready`. A terminal that reads slowly gets fewer frames, and what waits for it stays below one frame.
+
+A patch has only the bytes that change, not the lines around them. `preview` reads the file and gives the lines for the approval panel and the tool card.
 
 No signature carries time, randomness or a file descriptor. Lower-level services such as `Store`, `Proc` and `CheckpointSigner` exist below these five. They appear in the `needs` of layers, never in the `needs` of `App`.
 
@@ -105,6 +116,8 @@ A turn is: append the user record; open a stream; on `Done`, append the assistan
 | INV-FIVE | The `needs` row of every function in `agent` is a subset of the five services |
 | INV-BOUND | Event queues are bounded; when a stream outpaces the loop, its reader waits |
 
+The head can move to a node between the calls of a reply. The next message then first records `interrupted` for each call that has no result on the new path.
+
 ### Interrupt
 
 Esc cancels the stream, discards a pending patch, records results for the current and remaining calls, and returns to `Idle` within one step. If a child is running, the App first calls `stop_child`, keeps polling, and calls `reap(Kill)` when the child has exited or after 2 seconds. `App.close` calls `reap(Kill)` at once. It draws nothing, because the host restores the terminal. Partial assistant text is kept and marked `interrupted`.
@@ -134,7 +147,7 @@ The request starts with a fixed text that describes the four tools and the works
 ## Drawbacks
 
 - The loop is written as an explicit state machine.
-- `ToolExec` has eleven operations, which is wide for one service.
+- `ToolExec` has twelve operations, which is wide for one service.
 - An extension call blocks the loop until it ends or runs out of fuel ([RFC-0012](RFC-0012-sandboxed-extensions.md#drawbacks)).
 
 ## Migration / Rollout

@@ -56,7 +56,7 @@ Someone who embeds the core provides layers for `LlmStream`, `ToolExec`, `Sessio
 | `ToolExec` | `stage` writes nothing; `commit` leaves old or new bytes; `reap` leaves no process of the group |
 | `SessionLog` | Ids are consecutive; a returned `Sync` append is durable |
 | `Approval` | Has no side effects; the same request gives the same verdict within a session, except for the session allow list |
-| `Render` | Bytes are written in order and completely, or the layer reports failure at the next step through `Event.Quit` |
+| `Render` | Bytes are written in order and completely, or the layer reports failure at the next step through `Event.Quit`. `ready` is true once all of them are written |
 
 A conformance suite in `agent` runs these checks against any set of layers. The in-memory, scripted and native layers all pass it.
 

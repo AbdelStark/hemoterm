@@ -94,7 +94,9 @@ pub struct ExtReply { pub text: str, pub is_error: bool, pub fuel_left: u64, pub
     Stale, Unread, BadArguments, UnknownTool
     Extension { code: u16 }
 }
-pub struct AppConfig { pub model: ModelRef, pub mode: str, pub max_rounds: u32, pub system_append: str, pub seed: u64, pub size: hemoterm.tui.Size }
+pub struct ModelInfo { pub model: ModelRef, pub max_output: u32 }
+/// The first model is used until `/model` chooses another.
+pub struct AppConfig { pub models: Vec<ModelInfo>, pub mode: str, pub max_rounds: u32, pub system_append: str, pub seed: u64, pub size: hemoterm.tui.Size, pub caps: hemoterm.tui.TermCaps }
 ```
 
 `ExtReply.changes` holds plain patches, because a list of linear values is awkward to return. The App turns each into a `PendingPatch` when it is about to ask for approval, so INV-HOLD still covers the only moment at which one is pending.

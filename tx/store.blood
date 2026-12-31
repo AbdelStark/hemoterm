@@ -23,7 +23,7 @@ pub service Store {
     pub fn publish(temp: TempName, path: RelPath) fails { StoreError }
     pub fn unlink(path: RelPath) fails { StoreError }
     pub fn drop_temp(temp: TempName)
-    /// How many directories `make_parents` would create.
+    /// How many directories `make_parents` would create. Like every change, fails with `Symlink` if there is a link in `path`.
     pub fn missing_parents(path: RelPath) -> u8 fails { StoreError }
     /// How many directories it created. More than 255 is `Denied`.
     pub fn make_parents(path: RelPath) -> u8 fails { StoreError }

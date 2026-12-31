@@ -59,7 +59,10 @@ pub layer Store.Memory(files: view MemoryFiles): Store {
         std.sync.Shared.with_mutex(files.state) { mut t => tree_remove(mut t, temp.text) }
     }
     pub fn missing_parents(path: RelPath) -> u8 fails { StoreError } {
-        std.sync.Shared.with_mutex(files.state) { mut t => tree_missing(t, path)?.len().to_u8() }
+        std.sync.Shared.with_mutex(files.state) { mut t =>
+            if tree_find(t, path.text) is .Some(i) { if t.entries[i].node is .Link { .. } { fail .Symlink } }
+            tree_missing(t, path)?.len().to_u8()
+        }
     }
     pub fn make_parents(path: RelPath) -> u8 fails { StoreError } {
         std.sync.Shared.with_mutex(files.state) { mut t => tree_make_parents(mut t, path)? }

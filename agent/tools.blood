@@ -30,8 +30,8 @@ pub layer Tools(ignore_dirs: Vec<str>): ToolExec needs { hemoterm.tx.Store, hemo
         }
         try { path.check_change()? } catch { e => fail .Path { error: e } }
         let image = loaded(try hemoterm.tx.Store.load(path, hemoterm.tx.MAX_FILE_BYTES))?
-        // A new file may need directories, and an undo removes them again.
-        let made_dirs = if image is .Some(_) { 0 } else { try { hemoterm.tx.Store.missing_parents(path)? } catch { e => fail .Store { error: e } } }
+        // A new file may need directories, and an undo removes them again. This also refuses a link before anyone is asked.
+        let made_dirs = try { hemoterm.tx.Store.missing_parents(path)? } catch { e => fail .Store { error: e } }
         stage_change(change, known, image, made_dirs)?
     }
     pub fn preview(patch: hemoterm.tx.Patch) -> Vec<hemoterm.tui.DiffLine> fails { ToolError } {

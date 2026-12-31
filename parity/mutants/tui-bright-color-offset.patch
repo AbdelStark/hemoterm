@@ -1,0 +1,13 @@
+diff --git a/tui/tui.blood b/tui/tui.blood
+index 23bdaea..c89ed29 100644
+--- a/tui/tui.blood
++++ b/tui/tui.blood
+@@ -507,7 +507,7 @@ priv fn put_color(mut out: Vec<u8>, sep: bool, base: u8, color: Color) -> bool {
+         put_num(mut out, (base + 9).to_u64())
+     } else if color is .Indexed { n } {
+         if n < 8 { put_num(mut out, (base + n).to_u64()) }
+-        else if n < 16 { put_num(mut out, (base + 60 + (n - 8)).to_u64()) }
++        else if n < 16 { put_num(mut out, (base + 60 + n).to_u64()) }
+         else {
+             put_num(mut out, (base + 8).to_u64())
+             out.push(0x3B)

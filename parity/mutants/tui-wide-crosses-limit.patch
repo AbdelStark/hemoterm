@@ -1,0 +1,13 @@
+diff --git a/tui/tui.blood b/tui/tui.blood
+index 23bdaea..5a39ee6 100644
+--- a/tui/tui.blood
++++ b/tui/tui.blood
+@@ -190,7 +190,7 @@ priv fn put_cluster(mut g: Grid, mut t: Tables, row: u16, col: u16, limit: u16,
+     if col >= limit { return col }
+     let text = normalize(cluster)
+     let width = cluster_width(text)
+-    if width == 2 && col + 1 >= limit {
++    if width == 2 && col + 1 > limit {
+         write_glyph(mut g, row, col, 1, 32, style_ix)
+         return col + 1
+     }

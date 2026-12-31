@@ -1,0 +1,13 @@
+diff --git a/tui/tui.blood b/tui/tui.blood
+index 23bdaea..7f99203 100644
+--- a/tui/tui.blood
++++ b/tui/tui.blood
+@@ -429,7 +429,7 @@ priv fn style_at(t: Tables, ix: u16) -> Style {
+ }
+ 
+ priv fn cell_width(cell: Cell) -> u16 {
+-    if cell.kind == 2 { 2 } else { 1 }
++    if cell.kind == 2 { 1 } else { 1 }
+ }
+ 
+ priv fn stable_scalar(cp: u32) -> bool {

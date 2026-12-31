@@ -1,0 +1,13 @@
+diff --git a/tui/tui.blood b/tui/tui.blood
+index 23bdaea..21b8f28 100644
+--- a/tui/tui.blood
++++ b/tui/tui.blood
+@@ -461,7 +461,7 @@ priv fn row_last(prev: Grid, next: Grid, cleared: bool, row: u16) -> u16 {
+     let last: u16 = 0
+     for c in 0u16..next.size.cols {
+         let left = if cleared { blank_cell() } else { cell_at(prev, row, c) }
+-        if left != cell_at(next, row, c) { last = c + 1 }
++        if left != cell_at(next, row, c) { last = c }
+     }
+     last
+ }

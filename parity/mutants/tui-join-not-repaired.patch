@@ -1,0 +1,13 @@
+diff --git a/tui/tui.blood b/tui/tui.blood
+index 23bdaea..6da585b 100644
+--- a/tui/tui.blood
++++ b/tui/tui.blood
+@@ -335,7 +335,7 @@ pub fn Grid.put(mut g: Grid, mut t: Tables, row: u16, col: u16, limit: u16, text
+             // A loaded row can hold cells that join, so the first write checks the whole row.
+             // After that a write can only join the cells beside it. A blank left by a cut wide glyph joins neither side.
+             if c == col { repair_breaks(mut g, t, row, 0, g.size.cols) }
+-            else { repair_breaks(mut g, t, row, c, next + 1) }
++            else { repair_breaks(mut g, t, row, c, next) }
+         }
+         c = next
+         at = end

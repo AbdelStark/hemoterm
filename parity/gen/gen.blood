@@ -367,45 +367,69 @@ priv fn random_cursor(g: hemoterm.tui.Grid, mut rng: std.rand.Rng) -> hemoterm.t
     }
 }
 
+priv struct Case {
+    priv tables: hemoterm.tui.Tables
+    priv prev: hemoterm.tui.Grid
+    priv next: hemoterm.tui.Grid
+    priv cur: hemoterm.tui.Cursor
+    priv cur2: hemoterm.tui.Cursor
+    priv hint: Option<hemoterm.tui.Scroll>
+    priv caps: hemoterm.tui.TermCaps
+    priv fresh: bool
+    priv bytes: Vec<u8>
+}
+
+priv fn random_case(mut rng: std.rand.Rng, first: bool) -> Case {
+    let rows = (1 + rng.below(6)).to_u16()
+    let cols = (2 + rng.below(11)).to_u16()
+    let t = hemoterm.tui.Tables.empty()
+    let prev = hemoterm.tui.Grid.blank(hemoterm.tui.Size { rows, cols })
+    paint_random(mut prev, mut t, mut rng)
+    let next = prev.clone()
+    let kind = rng.below(9)
+    let hint: Option<hemoterm.tui.Scroll> = Option.None
+    // Any change can meet a fresh frame. Kind 7 changes nothing else.
+    let fresh = kind == 7 || first || rng.below(8) == 0
+    if kind == 0 { edit_one(mut next, mut t, mut rng) }
+    else if kind == 1 { edit_near_end(mut next, mut t, mut rng) }
+    else if kind == 2 {
+        let row = (rng.below(rows.to_u64())).to_u16()
+        let col = (rng.below(cols.to_u64())).to_u16()
+        hemoterm.tui.Grid.fill(mut next, mut t, row, col, cols, random_style(mut rng))
+    } else if kind == 3 && rows >= 2 {
+        let n = 1 + rng.below((rows - 1).to_u64())
+        hint = Option.Some(hemoterm.tui.Scroll { top: 0, bottom: rows, n: n.to_u16() })
+        next = scrolled_grid(prev, hemoterm.tui.Scroll { top: 0, bottom: rows, n: n.to_u16() })
+    } else if kind == 4 {
+        let next_cols = (2 + rng.below(11)).to_u16()
+        next = hemoterm.tui.Grid.blank(hemoterm.tui.Size { rows, cols: next_cols })
+        paint_random(mut next, mut t, mut rng)
+        fresh = true
+    } else if kind == 5 {
+        edit_one(mut next, mut t, mut rng)
+        edit_near_end(mut next, mut t, mut rng)
+    } else if kind == 6 {
+        let row = (rng.below(rows.to_u64())).to_u16()
+        hemoterm.tui.Grid.fill(mut next, mut t, row, 0, cols, random_style(mut rng))
+    } else if kind == 8 {
+        // A row that got shorter: a new glyph directly before the erased tail.
+        let row = (rng.below(rows.to_u64())).to_u16()
+        let col = (rng.below(cols.to_u64())).to_u16()
+        let end = hemoterm.tui.Grid.put(mut next, mut t, row, col, cols, random_cluster(mut rng), random_style(mut rng))
+        hemoterm.tui.Grid.fill(mut next, mut t, row, end, cols, hemoterm.tui.Tables.style(t, 0))
+    }
+    let cur = random_cursor(prev, mut rng)
+    let cur2 = random_cursor(next, mut rng)
+    let caps = hemoterm.tui.TermCaps { sync: rng.below(2) == 0 }
+    let bytes = emit_case(t.clone(), prev.clone(), next.clone(), cur, cur2, hint, caps, fresh)
+    Case { tables: t, prev, next, cur, cur2, hint, caps, fresh, bytes }
+}
+
 priv fn run_diff(seed: u64, cases: u64) -> u8 needs { std.sys.Stdio } {
     let rng = std.rand.seeded(seed)
     for i in 0u64..cases {
-        let rows = (1 + rng.below(6)).to_u16()
-        let cols = (2 + rng.below(11)).to_u16()
-        let t = hemoterm.tui.Tables.empty()
-        let prev = hemoterm.tui.Grid.blank(hemoterm.tui.Size { rows, cols })
-        paint_random(mut prev, mut t, mut rng)
-        let next = prev.clone()
-        let kind = rng.below(8)
-        let hint: Option<hemoterm.tui.Scroll> = Option.None
-        let fresh = kind == 7 || i == 0
-        if kind == 0 { edit_one(mut next, mut t, mut rng) }
-        else if kind == 1 { edit_near_end(mut next, mut t, mut rng) }
-        else if kind == 2 {
-            let row = (rng.below(rows.to_u64())).to_u16()
-            let col = (rng.below(cols.to_u64())).to_u16()
-            hemoterm.tui.Grid.fill(mut next, mut t, row, col, cols, random_style(mut rng))
-        } else if kind == 3 && rows >= 2 {
-            let n = 1 + rng.below((rows - 1).to_u64())
-            hint = Option.Some(hemoterm.tui.Scroll { top: 0, bottom: rows, n: n.to_u16() })
-            next = scrolled_grid(prev, hemoterm.tui.Scroll { top: 0, bottom: rows, n: n.to_u16() })
-        } else if kind == 4 {
-            let next_cols = (2 + rng.below(11)).to_u16()
-            next = hemoterm.tui.Grid.blank(hemoterm.tui.Size { rows, cols: next_cols })
-            paint_random(mut next, mut t, mut rng)
-            fresh = true
-        } else if kind == 5 {
-            edit_one(mut next, mut t, mut rng)
-            edit_near_end(mut next, mut t, mut rng)
-        } else if kind == 6 {
-            let row = (rng.below(rows.to_u64())).to_u16()
-            hemoterm.tui.Grid.fill(mut next, mut t, row, 0, cols, random_style(mut rng))
-        }
-        let cur = random_cursor(prev, mut rng)
-        let cur2 = random_cursor(next, mut rng)
-        let caps = hemoterm.tui.TermCaps { sync: rng.below(2) == 0 }
-        let bytes = emit_case(t.clone(), prev.clone(), next.clone(), cur, cur2, hint, caps, fresh)
-        let line = case_line(t, prev, next, cur, cur2, hint, caps, fresh, bytes)
+        let c = random_case(mut rng, i == 0)
+        let line = case_line(c.tables, c.prev, c.next, c.cur, c.cur2, c.hint, c.caps, c.fresh, c.bytes)
         if !write_out("$line\n") { return 1 }
     }
     0
@@ -499,42 +523,8 @@ priv fn run_terminals(seed: u64, cases: u64) -> u8 needs { std.sys.Stdio, std.sy
     if golden != 0 { return golden }
     let rng = std.rand.seeded(seed)
     for i in 0u64..cases {
-        let rows = (1 + rng.below(6)).to_u16()
-        let cols = (2 + rng.below(11)).to_u16()
-        let t = hemoterm.tui.Tables.empty()
-        let prev = hemoterm.tui.Grid.blank(hemoterm.tui.Size { rows, cols })
-        paint_random(mut prev, mut t, mut rng)
-        let next = prev.clone()
-        let kind = rng.below(8)
-        let hint: Option<hemoterm.tui.Scroll> = Option.None
-        let fresh = kind == 7 || i == 0
-        if kind == 0 { edit_one(mut next, mut t, mut rng) }
-        else if kind == 1 { edit_near_end(mut next, mut t, mut rng) }
-        else if kind == 2 {
-            let row = (rng.below(rows.to_u64())).to_u16()
-            let col = (rng.below(cols.to_u64())).to_u16()
-            hemoterm.tui.Grid.fill(mut next, mut t, row, col, cols, random_style(mut rng))
-        } else if kind == 3 && rows >= 2 {
-            let n = 1 + rng.below((rows - 1).to_u64())
-            hint = Option.Some(hemoterm.tui.Scroll { top: 0, bottom: rows, n: n.to_u16() })
-            next = scrolled_grid(prev, hemoterm.tui.Scroll { top: 0, bottom: rows, n: n.to_u16() })
-        } else if kind == 4 {
-            let next_cols = (2 + rng.below(11)).to_u16()
-            next = hemoterm.tui.Grid.blank(hemoterm.tui.Size { rows, cols: next_cols })
-            paint_random(mut next, mut t, mut rng)
-            fresh = true
-        } else if kind == 5 {
-            edit_one(mut next, mut t, mut rng)
-            edit_near_end(mut next, mut t, mut rng)
-        } else if kind == 6 {
-            let row = (rng.below(rows.to_u64())).to_u16()
-            hemoterm.tui.Grid.fill(mut next, mut t, row, 0, cols, random_style(mut rng))
-        }
-        let cur = random_cursor(prev, mut rng)
-        let cur2 = random_cursor(next, mut rng)
-        let caps = hemoterm.tui.TermCaps { sync: rng.below(2) == 0 }
-        let bytes = emit_case(t.clone(), prev.clone(), next.clone(), cur, cur2, hint, caps, fresh)
-        let status = check_terminals(i + 1, t, prev, next, cur, caps, fresh, bytes, seed)
+        let c = random_case(mut rng, i == 0)
+        let status = check_terminals(i + 1, c.tables, c.prev, c.next, c.cur, c.caps, c.fresh, c.bytes, seed)
         if status != 0 { return status }
     }
     if !write_out("$cases terminal cases matched\n") { return 1 }

@@ -3,3 +3,17 @@ namespace hemoterm.bench
 test "loads" {
     assert true
 }
+
+test "unchanged frame emits no bytes" {
+    let size = hemoterm.tui.Size { rows: 24, cols: 80 }
+    let tables = hemoterm.tui.Tables.empty()
+    let grid = hemoterm.tui.Grid.blank(size)
+    let style = hemoterm.tui.Style { fg: hemoterm.tui.Color.Default, bg: hemoterm.tui.Color.Default, attrs: 0 }
+    let _ = hemoterm.tui.Grid.put(mut grid, mut tables, 0, 0, 80, "hemoterm", style)
+    let cursor = hemoterm.tui.Cursor { row: 0, col: 0, visible: true }
+    let caps = hemoterm.tui.TermCaps { sync: true }
+    let renderer = hemoterm.tui.Renderer.ready(grid.clone(), tables, cursor, false)
+    let out = Vec.new<u8>()
+    hemoterm.tui.Renderer.frame(mut renderer, grid, cursor, Option.None, caps, mut out)
+    assert out.len() == 0
+}

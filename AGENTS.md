@@ -4,7 +4,7 @@ For coding agents, and for people in a hurry. [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## What this is
 
-The design of a small coding agent for the terminal, a Lean 4 model of its renderer, and prototypes. **The agent does not exist yet**. The `tui` package holds the cell grid, the row emitter, the frame envelope, the input decoder, the keymap, the command parser, the prompt editor, the screen layout, the transcript line cache, streaming markdown, tool cards and pickers. The `web` package builds `hemoterm.wasm` with test exports around the renderer and JSON diff cases. The `host` package opens the terminal, queries synchronized output, restores the terminal on exit, and runs the event loop with a demo view. Do not write documentation that describes the agent as if it ran.
+The design of a small coding agent for the terminal, a Lean 4 model of its renderer, and prototypes. **The agent does not exist yet**. The `tui` package holds the cell grid, the row emitter, the frame envelope, the input decoder, the keymap, the command parser, the prompt editor, the screen layout, the transcript line cache, streaming markdown, tool cards and pickers. The `web` package builds `hemoterm.wasm` with test exports around the renderer and JSON diff cases. The `host` package opens the terminal, queries synchronized output, restores the terminal on exit, and runs the event loop with a demo view. The `bench` package measures frame bytes for the RFC-0018 workloads. Do not write documentation that describes the agent as if it ran.
 
 ## Which source wins
 
@@ -31,6 +31,7 @@ node parity/run.mjs --kind terminals --cases 2000
 blood build hemoterm.web --target wasm32-unknown-unknown --emit cdylib --release -o hemoterm.wasm
 node --test parity/*.test.mjs tools/fetch.test.mjs
 node parity/wasm.mjs
+node bench/bytes.mjs
 node tools/workflow-lint.mjs
 node tools/keys.mjs                         # docs/keys.md matches the tables
 (cd docs/spec/evidence && blood test)       # the prototypes

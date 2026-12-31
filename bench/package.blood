@@ -7,4 +7,5 @@ Package {
         Dep { name: "hemoterm.agent" }
     ]
     caps: [.Fs, .Stdio, .Env]
+    entry: "hemoterm.bench.main"
 }
